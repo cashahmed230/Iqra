@@ -190,7 +190,9 @@ fun IqraRoot(state: AppState) {
    TouchSparkleOverlay {
     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
       when {
-        state.bootLoading -> BootLoadingScreen(state)
+        !appIntegrityOk() -> TamperedScreen()
+        state.bootLoading || !state.netChecked -> BootLoadingScreen(state)
+        !state.isOnline -> NoInternetScreen(state)
         !state.onboardingSeen -> OnboardingScreen(state)
         // بوابة الإشعارات قبل أول دخول بس: مستخدم مسجل أصلًا لا يُحجب
         // عن التطبيق عند كل رجوع لو الإشعارات اتقفلت من النظام
@@ -200,6 +202,7 @@ fun IqraRoot(state: AppState) {
         else -> MainScaffold(state)
       }
       FlyingGems(state.gemBurst, Modifier.fillMaxSize())
+      TurnstilePool.InvisibleHost()
     }
    }
   }
@@ -659,6 +662,44 @@ fun AuthScreen(state: AppState) {
   }
 }
 
+
+/** لازم نت (قرار أحمد النهائي 1.0.25): بلا نت البرنامج ما يشتغلش */
+@Composable
+fun NoInternetScreen(state: AppState) {
+  val scope = rememberCoroutineScope()
+  Column(
+    Modifier.fillMaxSize().padding(28.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.Center,
+  ) {
+    Image(
+      painter = painterResource(R.drawable.login_hero),
+      contentDescription = "إقرأ",
+      contentScale = ContentScale.Crop,
+      modifier = Modifier.size(190.dp).clip(RoundedCornerShape(34.dp))
+        .border(2.dp, Color(0xFFC9A227).copy(alpha = 0.82f), RoundedCornerShape(34.dp)),
+    )
+    Spacer(Modifier.height(26.dp))
+    Text("لازم نت عشان البرنامج يشتغل", fontSize = 24.sp,
+      fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center,
+      color = MaterialTheme.colorScheme.onSurface)
+    Spacer(Modifier.height(12.dp))
+    Text("شغّل النت وارجع، عشان قراءتك وجواهرك تتاخد على طول مباشر وتثبت عندك",
+      fontSize = 16.sp, textAlign = TextAlign.Center,
+      color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Spacer(Modifier.height(28.dp))
+    Button(
+      onClick = { scope.launch { state.checkConnection() } },
+      enabled = !state.netChecking,
+      modifier = Modifier.fillMaxWidth().height(56.dp),
+      shape = RoundedCornerShape(16.dp),
+    ) {
+      Text(if (state.netChecking) "بنتأكد من النت…" else "حاول تاني",
+        fontWeight = FontWeight.Bold, fontSize = 17.sp)
+    }
+  }
+}
+
 @Composable
 fun MainScaffold(state: AppState) {
   val me = state.me
@@ -707,24 +748,6 @@ fun MainScaffold(state: AppState) {
           LevelBadge(me?.totalGems ?: 0, state.levelGems, serverLevel = me?.level)
         }
       }
-      // شريط أوفلاين مميز في الشاشة نفسها، مش رسالة منبثقة أبدًا:
-      // يعرف إنه مش متصل، والترتيب مش هيتحدث، والقراءة بلا جواهر
-      if (!state.isOnline) {
-        Row(
-          Modifier.fillMaxWidth().padding(horizontal = 14.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFF7F1010))
-            .border(1.dp, Color(0xFFFFC107), RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.Center,
-        ) {
-          Text(
-            "مش متصل بالنت — بتقرأ من غير جواهر، أجرك على الله، وموضعك محفوظ",
-            fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White,
-          )
-        }
-      }
       }
     },
     bottomBar = {
@@ -751,7 +774,7 @@ fun MainScaffold(state: AppState) {
             icon = { NavIcon(Icons.Rounded.EmojiEvents, state.screen == Screen.LEADERBOARD) },
             label = { Text("الترتيب") },
           )
-          if (me?.isAdmin == true) {
+          if (me?.canAdmin == true) {
             NavigationBarItem(
               selected = state.screen == Screen.ADMIN,
               onClick = { state.screen = Screen.ADMIN },
@@ -787,7 +810,7 @@ fun MainScaffold(state: AppState) {
         Screen.LEADERBOARD -> LeaderboardScreen(state)
         Screen.BROADCASTS -> BroadcastsScreen(state)
         Screen.SETTINGS -> SettingsScreen(state)
-        Screen.ADMIN -> if (me?.isAdmin == true) AdminScreen(state) else ReadingScreen(state)
+        Screen.ADMIN -> if (me?.canAdmin == true) AdminScreen(state) else ReadingScreen(state)
       }
         }
       }
@@ -820,4 +843,58 @@ private fun ScreenEnter(content: @Composable () -> Unit) {
         y = ((1f - progress.value) * 14).dp
       )
   ) { content() }
+}
+
+/**
+ * كشف تعديل/نسخ مكررة (أحمد 1.0.25): توقيع التطبيق لازم يكون
+ * توقيعنا والحزمة com.iqra.app، ولو اتعدلت النسخة ما تفتحش خالص.
+ * فحص محلي دفاعي؛ الحماية الأقوى على الخادم (توقيع جهاز +
+ * كابتشا + ربط حساب بجهاز واحد).
+ */
+@Composable
+private fun appIntegrityOk(): Boolean {
+  val context = androidx.compose.ui.platform.LocalContext.current
+  return remember {
+    runCatching {
+      if (context.packageName != "com.iqra.app") return@runCatching false
+      val info = if (Build.VERSION.SDK_INT >= 28) {
+        context.packageManager.getPackageInfo(
+          context.packageName,
+          android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+      } else {
+        @Suppress("DEPRECATION")
+        context.packageManager.getPackageInfo(
+          context.packageName,
+          android.content.pm.PackageManager.GET_SIGNATURES)
+      }
+      val certs = if (Build.VERSION.SDK_INT >= 28) {
+        info.signingInfo?.apkContentsSigners
+      } else {
+        @Suppress("DEPRECATION") info.signatures
+      }
+      val digest = certs?.firstOrNull()?.let {
+        java.security.MessageDigest.getInstance("SHA-256")
+          .digest(it.toByteArray())
+          .joinToString("") { b -> "%02x".format(b) }
+      }
+      digest == "587e5f390d5005b6a11951decb7edc32d1b3fad52ef96f7ade03577678d414a9"
+    }.getOrDefault(true) // فشل الفحص نفسه لا يقفل على شرعي
+  }
+}
+
+@Composable
+private fun TamperedScreen() {
+  Column(
+    Modifier.fillMaxSize().padding(28.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.Center,
+  ) {
+    Text("النسخة دي مش أصلية", fontSize = 24.sp,
+      fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center,
+      color = MaterialTheme.colorScheme.onSurface)
+    Spacer(Modifier.height(12.dp))
+    Text("حمّل «إقرأ» الأصلي من الرابط الرسمي عشان حسابك وجواهرك يبقوا في أمان",
+      fontSize = 16.sp, textAlign = TextAlign.Center,
+      color = MaterialTheme.colorScheme.onSurfaceVariant)
+  }
 }

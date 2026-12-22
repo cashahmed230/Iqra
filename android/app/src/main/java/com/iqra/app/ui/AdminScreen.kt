@@ -56,6 +56,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SpaceDashboard
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -114,22 +115,24 @@ import org.json.JSONObject
  * والتبديل بين الأقسام فوري من الكاش بلا إعادة جلب، والأقسام
  * التي فُتحت تبقى حيّة فلا يضيع بحث أو مسودة رسالة أو موضع تمرير.
  */
-private data class AdminTab(val label: String, val icon: ImageVector)
+private data class AdminTab(val label: String, val icon: ImageVector, val perm: String)
 
 private val ADMIN_TABS = listOf(
-  AdminTab("نظرة عامة", Icons.Rounded.SpaceDashboard),
-  AdminTab("طلبات السحب", Icons.Rounded.Payments),
-  AdminTab("المستخدمين", Icons.Rounded.People),
-  AdminTab("المحظورين", Icons.Rounded.Block),
-  AdminTab("الإذاعة", Icons.Rounded.Campaign),
-  AdminTab("التحكم", Icons.Rounded.Tune),
-  AdminTab("الكلمات", Icons.Rounded.TextFields),
+  AdminTab("نظرة عامة", Icons.Rounded.SpaceDashboard, "stats"),
+  AdminTab("طلبات السحب", Icons.Rounded.Payments, "withdrawals"),
+  AdminTab("المستخدمين", Icons.Rounded.People, "users"),
+  AdminTab("المحظورين", Icons.Rounded.Block, "ban"),
+  AdminTab("الإذاعة", Icons.Rounded.Campaign, "broadcast"),
+  AdminTab("التحكم", Icons.Rounded.Tune, "settings"),
+  AdminTab("الكلمات", Icons.Rounded.TextFields, "words"),
+  AdminTab("تحليل الاستخدام", Icons.Rounded.Warning, "usage"),
 )
 
 @Composable
 fun AdminScreen(state: AppState) {
-  var tab by remember { mutableIntStateOf(0) }
-  var visited by remember { mutableStateOf(setOf(0)) }
+  var tab by remember { mutableIntStateOf(
+    ADMIN_TABS.indexOfFirst { state.me?.hasPerm(it.perm) == true }.coerceAtLeast(0)) }
+  var visited by remember { mutableStateOf(setOf(tab)) }
   fun open(i: Int) { visited = visited + i; tab = i }
   // جلب واحد متوازٍ عند فتح اللوحة؛ العرض من الكاش فورًا بلا دوّار،
   // والتبديل بعدها لا يعيد أي طلب (التحديث الدوري في AppState يكفي)
@@ -160,6 +163,7 @@ fun AdminScreen(state: AppState) {
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       ADMIN_TABS.forEachIndexed { index, adminTab ->
+        if (state.me?.hasPerm(adminTab.perm) != true) return@forEachIndexed
         AdminTabTile(
           tab = adminTab,
           selected = tab == index,
@@ -182,6 +186,7 @@ fun AdminScreen(state: AppState) {
       if (4 in visited) AdminSection(visible = tab == 4) { AdminBroadcasts(state) }
       if (5 in visited) AdminSection(visible = tab == 5) { AdminControl(state) }
       if (6 in visited) AdminSection(visible = tab == 6) { AdminTexts(state) }
+      if (7 in visited) AdminSection(visible = tab == 7) { AdminUsageAnalysis(state) }
     }
   }
 }
@@ -1172,6 +1177,12 @@ fun AdminUserDialog(
             shape = RoundedCornerShape(13.dp),
           ) { Text("رجّع ليفل −1", fontWeight = FontWeight.Bold) }
         }
+        if (state.me?.isAdmin == true) {
+          Spacer(Modifier.height(16.dp))
+          AdminModeratorSection(state, username, u)
+        }
+        Spacer(Modifier.height(16.dp))
+        AdminUserLog(username)
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
           Icon(Icons.Rounded.Send, contentDescription = null,
@@ -2391,5 +2402,183 @@ private fun AdminTextCard(
         }
       },
     )
+  }
+}
+
+// ---------- لوج المستخدم وتحليل الاستخدام (أحمد 1.0.25) ----------
+
+@Composable
+private fun AdminUserLog(username: String) {
+  var data by remember(username) { mutableStateOf<JSONObject?>(null) }
+  LaunchedEffect(username) {
+    data = runCatching { Api.adminUserLog(username) }.getOrNull()
+  }
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    Icon(Icons.Rounded.Warning, contentDescription = null,
+      tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+    Spacer(Modifier.width(7.dp))
+    Text("اللوج (أحدث شهر بس)", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+  }
+  Spacer(Modifier.height(8.dp))
+  val d = data
+  if (d == null) {
+    Text("بنجهز اللوج…", fontSize = 13.sp,
+      color = MaterialTheme.colorScheme.onSurfaceVariant)
+    return
+  }
+  Text("جمع النهاردة ${fmt(d.longOf("gems_today"))} جوهرة في ${fmt(d.longOf("ayahs_today"))} آية",
+    fontSize = 14.sp, fontWeight = FontWeight.Bold)
+  Spacer(Modifier.height(10.dp))
+  Text("سحبه", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+  Spacer(Modifier.height(6.dp))
+  val ws = d.optJSONObject("withdraw_stats")
+  listOf("today" to "النهاردة", "week" to "الأسبوع",
+         "month" to "الشهر", "total" to "الإجمالي كله")
+    .chunked(2).forEach { pair ->
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        pair.forEach { (key, label) ->
+          val w = ws?.optJSONObject(key)
+          Box(
+            Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+              .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+              .padding(10.dp),
+          ) {
+            Column {
+              Text(label, fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+              Text("${w?.optDouble("egp") ?: 0.0} جنيه",
+                fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+              Text("${fmt(w?.longOf("gems") ?: 0)} جوهرة • ${fmt(w?.longOf("count") ?: 0)} طلب",
+                fontSize = 11.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+          }
+        }
+      }
+      Spacer(Modifier.height(8.dp))
+    }
+  val items = d.items("items").take(60)
+  if (items.isEmpty()) Text("مفيش لوج في آخر شهر", fontSize = 13.sp,
+    color = MaterialTheme.colorScheme.onSurfaceVariant)
+  items.forEach { r ->
+    val secs = (r.longOf("duration_ms") / 1000).coerceAtLeast(0)
+    Text(
+      "سورة ${fmt(r.optInt("surah"))} آية ${fmt(r.optInt("ayah"))} • " +
+        "+${fmt(r.longOf("gems"))} جوهرة • قرأها في ${fmt(secs)} ثانية • " +
+        "بدأ ${relativeTime(r.strOf("started_at"))} وخلص ${relativeTime(r.strOf("created_at"))}",
+      fontSize = 12.5.sp,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.padding(vertical = 2.dp),
+    )
+  }
+}
+
+@Composable
+private fun AdminUsageAnalysis(state: AppState) {
+  var data by remember { mutableStateOf<JSONObject?>(null) }
+  LaunchedEffect(Unit) {
+    data = runCatching { Api.adminUsageAnalysis() }.getOrNull()
+  }
+  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    AdminSectionHeader(Icons.Rounded.Warning, "تحليل استخدام المستخدمين",
+      "سرعة غير طبيعية = تحذير سكربت؛ الختمة الطبيعية ربع لنص ساعة كحد أقصى سرعة")
+    Spacer(Modifier.height(12.dp))
+    val d = data
+    if (d == null) {
+      Text("بنجهز التحليل…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+      return@Column
+    }
+    val warnings = d.items("warnings")
+    if (warnings.isEmpty()) {
+      Text("مفيش تحذيرات سرعة غير طبيعية دلوقتي",
+        fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+      Spacer(Modifier.height(12.dp))
+    }
+    d.items("items").forEach { r ->
+      val suspicious = r.optBoolean("suspicious")
+      Box(
+        Modifier.fillMaxWidth().padding(vertical = 5.dp)
+          .clip(RoundedCornerShape(14.dp))
+          .background(if (suspicious) Color(0xFF7F1010)
+            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+          .padding(14.dp),
+      ) {
+        Column {
+          Text(
+            (if (suspicious) "⚠ تحذير سكربت: " else "") + r.strOf("username"),
+            fontWeight = FontWeight.ExtraBold, fontSize = 15.sp,
+            color = if (suspicious) Color.White
+              else MaterialTheme.colorScheme.onSurface)
+          Text(
+            "جمع ${fmt(r.longOf("gems_week"))} جوهرة في ${fmt(r.longOf("ayahs_week"))} آية " +
+              "الأسبوع ده • معدله يخلص الختمة في ${r.optDouble("projected_khatma_minutes")} دقيقة • " +
+              "آخر نشاط ${relativeTime(r.strOf("last_at"))}",
+            fontSize = 13.sp,
+            color = if (suspicious) Color(0xFFFFE4E4)
+              else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+      }
+    }
+  }
+}
+
+private val MODERATOR_PERM_LABELS = listOf(
+  "stats" to "نظرة عامة والإحصائيات",
+  "users" to "شوف المستخدمين وتفاصيلهم",
+  "withdrawals" to "طلبات السحب والدفع",
+  "ban" to "حظر وإلغاء حظر",
+  "balance" to "تعديل رصيد الجواهر",
+  "level" to "تعديل الليفل",
+  "log" to "اللوج وسحب المستخدم",
+  "usage" to "تحليل الاستخدام",
+  "broadcast" to "الإذاعة",
+  "message" to "رسالة خاصة",
+  "words" to "الكلمات وعبارات التحميل",
+  "settings" to "التحكم والإعدادات",
+)
+
+/** صلاحية مشرف يديها الأدمن بس بصلاحيات محددة (أحمد 1.0.25) */
+@Composable
+private fun AdminModeratorSection(state: AppState, username: String, u: JSONObject) {
+  val scope = rememberCoroutineScope()
+  var isMod by remember(u) { mutableStateOf(u.optBoolean("is_moderator")) }
+  var perms by remember(u) {
+    mutableStateOf(
+      u.optJSONArray("permissions")?.let { a ->
+        List(a.length()) { a.optString(it) }.toSet()
+      } ?: emptySet())
+  }
+  var busy by remember { mutableStateOf(false) }
+  fun save(mod: Boolean, p: Set<String>) {
+    busy = true
+    scope.launch {
+      try {
+        Api.adminSetModerator(username, mod, p.toList())
+        isMod = mod; perms = if (mod) p else emptySet()
+        state.showToast(if (mod) "بقى مشرف بصلاحياته" else "اتشالت صلاحية المشرف")
+      } catch (e: Exception) {
+        state.showToast(e.message ?: "معرفناش نحفظ")
+      } finally { busy = false }
+    }
+  }
+  Text("صلاحية مشرف", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+  Spacer(Modifier.height(4.dp))
+  Text("المشرف يشوف ويعمل اللي تحدده بس، والخادم يمنع الباقي",
+    fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    Text("مشرف", modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold)
+    Switch(checked = isMod, enabled = !busy,
+      onCheckedChange = { save(it, perms) })
+  }
+  if (isMod) {
+    MODERATOR_PERM_LABELS.forEach { (key, label) ->
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, modifier = Modifier.weight(1f), fontSize = 13.5.sp)
+        Switch(checked = key in perms, enabled = !busy,
+          onCheckedChange = { on ->
+            save(true, if (on) perms + key else perms - key)
+          })
+      }
+    }
   }
 }

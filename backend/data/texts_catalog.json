@@ -86,12 +86,10 @@
     "الإشعارات",
     "الإعدادات",
     "التحميل والدخول والشرح",
-    "الشريط العلوي والمكونات",
-    "حسابي والسحب والترتيب والإعدادات"
+    "الشريط العلوي والمكونات"
    ],
    "sources": [
     "android/app/src/main/java/com/iqra/app/MainActivity.kt",
-    "android/app/src/main/java/com/iqra/app/ui/Screens.kt",
     "backend/static/app.js"
    ]
   },
@@ -564,8 +562,8 @@
    ]
   },
   {
-   "key": "t_1bc97c7faef7",
-   "default": "إقرأ v1.0.20 — الفلوس دي تشجيع ليك على قراءة القرآن بس، وربنا يتقبل منك ويبارك لك.",
+   "key": "t_239d548add36",
+   "default": "إقرأ v1.0.21 — الفلوس دي تشجيع ليك على قراءة القرآن بس، وربنا يتقبل منك ويبارك لك.",
    "group": "التحميل والدخول",
    "groups": [
     "التحميل والدخول"
@@ -875,6 +873,28 @@
    ]
   },
   {
+   "key": "t_87fe876346bf",
+   "default": "النسخة دي مش أصلية",
+   "group": "التحميل والدخول والشرح",
+   "groups": [
+    "التحميل والدخول والشرح"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/MainActivity.kt"
+   ]
+  },
+  {
+   "key": "t_b32343543f0d",
+   "default": "بنتأكد من النت…",
+   "group": "التحميل والدخول والشرح",
+   "groups": [
+    "التحميل والدخول والشرح"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/MainActivity.kt"
+   ]
+  },
+  {
    "key": "t_76f2b08d8684",
    "default": "بنجهّز محرك التلاوة…",
    "group": "التحميل والدخول والشرح",
@@ -938,6 +958,17 @@
    ]
   },
   {
+   "key": "t_73824087671f",
+   "default": "حاول تاني",
+   "group": "التحميل والدخول والشرح",
+   "groups": [
+    "التحميل والدخول والشرح"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/MainActivity.kt"
+   ]
+  },
+  {
    "key": "t_067795142683",
    "default": "حسابك موقوف",
    "group": "التحميل والدخول والشرح",
@@ -961,6 +992,17 @@
     "android/app/src/main/java/com/iqra/app/MainActivity.kt",
     "android/app/src/main/java/com/iqra/app/ui/Screens.kt",
     "backend/static/app.js"
+   ]
+  },
+  {
+   "key": "t_ff5d21ff5e48",
+   "default": "حمّل «إقرأ» الأصلي من الرابط الرسمي عشان حسابك وجواهرك يبقوا في أمان",
+   "group": "التحميل والدخول والشرح",
+   "groups": [
+    "التحميل والدخول والشرح"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/MainActivity.kt"
    ]
   },
   {
@@ -990,6 +1032,17 @@
   {
    "key": "t_882cd4500bdf",
    "default": "سجل دخولك",
+   "group": "التحميل والدخول والشرح",
+   "groups": [
+    "التحميل والدخول والشرح"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/MainActivity.kt"
+   ]
+  },
+  {
+   "key": "t_b5884c0dfa26",
+   "default": "شغّل النت وارجع، عشان قراءتك وجواهرك تتاخد على طول مباشر وتثبت عندك",
    "group": "التحميل والدخول والشرح",
    "groups": [
     "التحميل والدخول والشرح"
@@ -1069,6 +1122,17 @@
   {
    "key": "t_4340c82a6ec1",
    "default": "لازم تفعّل الإشعارات عشان تستخدم إقرأ",
+   "group": "التحميل والدخول والشرح",
+   "groups": [
+    "التحميل والدخول والشرح"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/MainActivity.kt"
+   ]
+  },
+  {
+   "key": "t_56446484ff26",
+   "default": "لازم نت عشان البرنامج يشتغل",
    "group": "التحميل والدخول والشرح",
    "groups": [
     "التحميل والدخول والشرح"
@@ -1173,9 +1237,11 @@
    "group": "الترتيب",
    "groups": [
     "الترتيب",
-    "حسابي والسحب والترتيب والإعدادات"
+    "حسابي والسحب والترتيب والإعدادات",
+    "لوحة الأدمن"
    ],
    "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt",
     "android/app/src/main/java/com/iqra/app/ui/Screens.kt",
     "backend/static/app.js"
    ]
@@ -1186,9 +1252,11 @@
    "group": "الترتيب",
    "groups": [
     "الترتيب",
-    "حسابي والسحب والترتيب والإعدادات"
+    "حسابي والسحب والترتيب والإعدادات",
+    "لوحة الأدمن"
    ],
    "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt",
     "android/app/src/main/java/com/iqra/app/ui/Screens.kt",
     "backend/static/app.js"
    ]
@@ -2608,10 +2676,12 @@
    "group": "الموقع",
    "groups": [
     "الموقع",
+    "حسابي والسحب والترتيب والإعدادات",
     "لوحة الأدمن"
    ],
    "sources": [
     "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt",
+    "android/app/src/main/java/com/iqra/app/ui/Screens.kt",
     "backend/static/app.js"
    ]
   },
@@ -3856,6 +3926,17 @@
    ]
   },
   {
+   "key": "t_1c807c25c861",
+   "default": "التذكير متعطل، وباقي الإشعارات شغالة زي ما هي",
+   "group": "حسابي والسحب والترتيب والإعدادات",
+   "groups": [
+    "حسابي والسحب والترتيب والإعدادات"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/Screens.kt"
+   ]
+  },
+  {
    "key": "t_c4bf09a4eab2",
    "default": "الجواهر هي الفلوس نفسها مش حاجتين منفصلين: كل حرف صح = جوهرة، وكل",
    "group": "حسابي والسحب والترتيب والإعدادات",
@@ -4001,6 +4082,17 @@
   {
    "key": "t_da3e029e3fe8",
    "default": "تأكيد طلب السحب",
+   "group": "حسابي والسحب والترتيب والإعدادات",
+   "groups": [
+    "حسابي والسحب والترتيب والإعدادات"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/Screens.kt"
+   ]
+  },
+  {
+   "key": "t_ff24c2cf98c7",
+   "default": "تذكير",
    "group": "حسابي والسحب والترتيب والإعدادات",
    "groups": [
     "حسابي والسحب والترتيب والإعدادات"
@@ -4410,6 +4502,61 @@
    ]
   },
   {
+   "key": "t_65b5bb627393",
+   "default": "كل ساعة",
+   "group": "حسابي والسحب والترتيب والإعدادات",
+   "groups": [
+    "حسابي والسحب والترتيب والإعدادات"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/Screens.kt"
+   ]
+  },
+  {
+   "key": "t_f80253d40e93",
+   "default": "كل يوم",
+   "group": "حسابي والسحب والترتيب والإعدادات",
+   "groups": [
+    "حسابي والسحب والترتيب والإعدادات"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/Screens.kt"
+   ]
+  },
+  {
+   "key": "t_2e6846bee3f6",
+   "default": "كل ١٢ ساعة",
+   "group": "حسابي والسحب والترتيب والإعدادات",
+   "groups": [
+    "حسابي والسحب والترتيب والإعدادات"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/Screens.kt"
+   ]
+  },
+  {
+   "key": "t_5e5d6f40c945",
+   "default": "كل ٣ ساعات",
+   "group": "حسابي والسحب والترتيب والإعدادات",
+   "groups": [
+    "حسابي والسحب والترتيب والإعدادات"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/Screens.kt"
+   ]
+  },
+  {
+   "key": "t_ede8fd5ec787",
+   "default": "كل ٦ ساعات",
+   "group": "حسابي والسحب والترتيب والإعدادات",
+   "groups": [
+    "حسابي والسحب والترتيب والإعدادات"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/Screens.kt"
+   ]
+  },
+  {
    "key": "t_9b80bb135ae3",
    "default": "كلمة السر الجديدة (6 حروف على الأقل)",
    "group": "حسابي والسحب والترتيب والإعدادات",
@@ -4566,6 +4713,28 @@
    ]
   },
   {
+   "key": "t_548cd89476c8",
+   "default": "هنفكرك تكمل قراءتك كل",
+   "group": "حسابي والسحب والترتيب والإعدادات",
+   "groups": [
+    "حسابي والسحب والترتيب والإعدادات"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/Screens.kt"
+   ]
+  },
+  {
+   "key": "t_3adccef5d4e8",
+   "default": "هنفكرك تكمل قراءتك كل {…} ساعة",
+   "group": "حسابي والسحب والترتيب والإعدادات",
+   "groups": [
+    "حسابي والسحب والترتيب والإعدادات"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/Screens.kt"
+   ]
+  },
+  {
    "key": "t_4f4080869de8",
    "default": "هيوصلك {…} على رقمك",
    "group": "حسابي والسحب والترتيب والإعدادات",
@@ -4616,6 +4785,17 @@
   {
    "key": "t_c80eaa9caef7",
    "default": "({…} جوهرة). ربنا يتقبل قراءتك.",
+   "group": "رسائل الخادم والإشعارات",
+   "groups": [
+    "رسائل الخادم والإشعارات"
+   ],
+   "sources": [
+    "backend/app.py"
+   ]
+  },
+  {
+   "key": "t_7764c1cf8c7b",
+   "default": "{…} دقيقة تقريبًا. راجع اللوج بتاعه.",
    "group": "رسائل الخادم والإشعارات",
    "groups": [
     "رسائل الخادم والإشعارات"
@@ -4915,6 +5095,17 @@
    ]
   },
   {
+   "key": "t_61c552ff5486",
+   "default": "الأدمن صلاحياته كاملة أصلًا",
+   "group": "رسائل الخادم والإشعارات",
+   "groups": [
+    "رسائل الخادم والإشعارات"
+   ],
+   "sources": [
+    "backend/app.py"
+   ]
+  },
+  {
    "key": "t_d31f72e4d2ce",
    "default": "الإذاعة دي مش موجودة",
    "group": "رسائل الخادم والإشعارات",
@@ -5038,6 +5229,17 @@
    ]
   },
   {
+   "key": "t_1abf2e0c0d29",
+   "default": "الحساب اتفتح على جهاز تاني، سجّل دخولك من جديد",
+   "group": "رسائل الخادم والإشعارات",
+   "groups": [
+    "رسائل الخادم والإشعارات"
+   ],
+   "sources": [
+    "backend/app.py"
+   ]
+  },
+  {
    "key": "t_673f8dc58f22",
    "default": "الحساب مش موجود، سجّل دخولك تاني",
    "group": "رسائل الخادم والإشعارات",
@@ -5062,6 +5264,17 @@
   {
    "key": "t_2e9f2e990ea8",
    "default": "السحب مقفول دلوقتي من الإدارة",
+   "group": "رسائل الخادم والإشعارات",
+   "groups": [
+    "رسائل الخادم والإشعارات"
+   ],
+   "sources": [
+    "backend/app.py"
+   ]
+  },
+  {
+   "key": "t_ea571e2bd1ed",
+   "default": "الصلاحية دي مش معاك، كلّم الأدمن",
    "group": "رسائل الخادم والإشعارات",
    "groups": [
     "رسائل الخادم والإشعارات"
@@ -5205,6 +5418,28 @@
    ]
   },
   {
+   "key": "t_d79fe04a0477",
+   "default": "المستخدم",
+   "group": "رسائل الخادم والإشعارات",
+   "groups": [
+    "رسائل الخادم والإشعارات"
+   ],
+   "sources": [
+    "backend/app.py"
+   ]
+  },
+  {
+   "key": "t_cb7d562e8758",
+   "default": "المستخدم {…} بيقرأ بسرعة غير",
+   "group": "رسائل الخادم والإشعارات",
+   "groups": [
+    "رسائل الخادم والإشعارات"
+   ],
+   "sources": [
+    "backend/app.py"
+   ]
+  },
+  {
    "key": "t_3192d8f08464",
    "default": "المستخدم أصلًا في ليفل صفر",
    "group": "رسائل الخادم والإشعارات",
@@ -5218,6 +5453,17 @@
   {
    "key": "t_44672253f357",
    "default": "المستخدم ده مش موجود",
+   "group": "رسائل الخادم والإشعارات",
+   "groups": [
+    "رسائل الخادم والإشعارات"
+   ],
+   "sources": [
+    "backend/app.py"
+   ]
+  },
+  {
+   "key": "t_6494005da23c",
+   "default": "المستخدم مش موجود",
    "group": "رسائل الخادم والإشعارات",
    "groups": [
     "رسائل الخادم والإشعارات"
@@ -5306,6 +5552,28 @@
   {
    "key": "t_c9a8cf9959d2",
    "default": "بنعمل صيانة سريعة، ارجع لنا كمان شوية يا بطل",
+   "group": "رسائل الخادم والإشعارات",
+   "groups": [
+    "رسائل الخادم والإشعارات"
+   ],
+   "sources": [
+    "backend/app.py"
+   ]
+  },
+  {
+   "key": "t_030c6b859f6e",
+   "default": "بيقرأ بسرعة غير",
+   "group": "رسائل الخادم والإشعارات",
+   "groups": [
+    "رسائل الخادم والإشعارات"
+   ],
+   "sources": [
+    "backend/app.py"
+   ]
+  },
+  {
+   "key": "t_50906f42f904",
+   "default": "تحذير: سرعة قراءة غير طبيعية",
    "group": "رسائل الخادم والإشعارات",
    "groups": [
     "رسائل الخادم والإشعارات"
@@ -5540,6 +5808,17 @@
    ]
   },
   {
+   "key": "t_68538950fa23",
+   "default": "دقيقة تقريبًا. راجع اللوج بتاعه.",
+   "group": "رسائل الخادم والإشعارات",
+   "groups": [
+    "رسائل الخادم والإشعارات"
+   ],
+   "sources": [
+    "backend/app.py"
+   ]
+  },
+  {
    "key": "t_6a2cd05f8d23",
    "default": "دي مش الآية الحالية بتاعتك، كمّل من مكانك",
    "group": "رسائل الخادم والإشعارات",
@@ -5652,6 +5931,17 @@
    ]
   },
   {
+   "key": "t_81ec811b8ce3",
+   "default": "طبيعية، معدله يخلص الختمة في",
+   "group": "رسائل الخادم والإشعارات",
+   "groups": [
+    "رسائل الخادم والإشعارات"
+   ],
+   "sources": [
+    "backend/app.py"
+   ]
+  },
+  {
    "key": "t_b8bc5a6a47e0",
    "default": "طلب السحب اتبعت وبيتراجع، هيوصلك على فودافون كاش بعد الموافقة",
    "group": "رسائل الخادم والإشعارات",
@@ -5698,6 +5988,17 @@
   {
    "key": "t_56d460eddb3f",
    "default": "طلب مكرر",
+   "group": "رسائل الخادم والإشعارات",
+   "groups": [
+    "رسائل الخادم والإشعارات"
+   ],
+   "sources": [
+    "backend/app.py"
+   ]
+  },
+  {
+   "key": "t_ded6f9dfd8a5",
+   "default": "طلبك ما اتأكدش، حاول تاني",
    "group": "رسائل الخادم والإشعارات",
    "groups": [
     "رسائل الخادم والإشعارات"
@@ -5957,6 +6258,17 @@
   {
    "key": "t_26e89bad8085",
    "default": "معرّف الجهاز ناقص، حدّث التطبيق أو المتصفح وجرّب تاني",
+   "group": "رسائل الخادم والإشعارات",
+   "groups": [
+    "رسائل الخادم والإشعارات"
+   ],
+   "sources": [
+    "backend/app.py"
+   ]
+  },
+  {
+   "key": "t_f2459d69fb64",
+   "default": "مفتاح الجهاز مش سليم",
    "group": "رسائل الخادم والإشعارات",
    "groups": [
     "رسائل الخادم والإشعارات"
@@ -6420,6 +6732,17 @@
    ]
   },
   {
+   "key": "t_aec598491d26",
+   "default": "اتشالت صلاحية المشرف",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
    "key": "t_416ae4d691a3",
    "default": "اتصل بكود التحويل",
    "group": "لوحة الأدمن",
@@ -6608,6 +6931,17 @@
    ]
   },
   {
+   "key": "t_2e26bce194ad",
+   "default": "اضغط للتعديل",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
    "key": "t_cb11eb63c3f7",
    "default": "اقفل",
    "group": "لوحة الأدمن",
@@ -6651,6 +6985,17 @@
    "sources": [
     "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt",
     "backend/static/app.js"
+   ]
+  },
+  {
+   "key": "t_137e94035ff2",
+   "default": "الإجمالي كله",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
    ]
   },
   {
@@ -6711,6 +7056,17 @@
   {
    "key": "t_9ece2ed77568",
    "default": "التحكم",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
+   "key": "t_0990fcece3e8",
+   "default": "التحكم والإعدادات",
    "group": "لوحة الأدمن",
    "groups": [
     "لوحة الأدمن"
@@ -6876,6 +7232,39 @@
    ]
   },
   {
+   "key": "t_b5bf4688f1ef",
+   "default": "الكلمات وعبارات التحميل",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
+   "key": "t_fb404afd3114",
+   "default": "اللوج (أحدث شهر بس)",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
+   "key": "t_bc7e83ea06b7",
+   "default": "اللوج وسحب المستخدم",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
    "key": "t_7c6c2c8bd159",
    "default": "اللي اتبعت قبل كده",
    "group": "لوحة الأدمن",
@@ -6946,6 +7335,17 @@
   {
    "key": "t_85b58bf317b3",
    "default": "المستخدمين والجدد والمحظورين",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
+   "key": "t_9ea105b47ef2",
+   "default": "المشرف يشوف ويعمل اللي تحدده بس، والخادم يمنع الباقي",
    "group": "لوحة الأدمن",
    "groups": [
     "لوحة الأدمن"
@@ -7114,8 +7514,63 @@
    ]
   },
   {
+   "key": "t_fc08bf6f1758",
+   "default": "بقى مشرف بصلاحياته",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
+   "key": "t_177d01dcd749",
+   "default": "بنجهز التحليل…",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
+   "key": "t_0748bbbcc863",
+   "default": "بنجهز اللوج…",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
    "key": "t_ed7b25e1c162",
    "default": "بيتحفظ…",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
+   "key": "t_1cdfed408596",
+   "default": "تحليل استخدام المستخدمين",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
+   "key": "t_6c5a74a72e6c",
+   "default": "تحليل الاستخدام",
    "group": "لوحة الأدمن",
    "groups": [
     "لوحة الأدمن"
@@ -7147,8 +7602,30 @@
    ]
   },
   {
+   "key": "t_2ad54a1e9fa6",
+   "default": "تعديل الليفل",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
    "key": "t_35a0ec334f60",
    "default": "تعديل الليفل (منفصل عن الجواهر)",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
+   "key": "t_225a5d9d9704",
+   "default": "تعديل رصيد الجواهر",
    "group": "لوحة الأدمن",
    "groups": [
     "لوحة الأدمن"
@@ -7370,6 +7847,17 @@
    ]
   },
   {
+   "key": "t_5cf4a9d8bf41",
+   "default": "حظر وإلغاء حظر",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
    "key": "t_fbad9307fa22",
    "default": "حوّلت، أكّد",
    "group": "لوحة الأدمن",
@@ -7569,6 +8057,17 @@
    ]
   },
   {
+   "key": "t_76dc33283220",
+   "default": "رسالة خاصة",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
    "key": "t_7810b41df376",
    "default": "رسالة خاصة لـ",
    "group": "لوحة الأدمن",
@@ -7613,8 +8112,8 @@
    ]
   },
   {
-   "key": "t_33d692309462",
-   "default": "سجل يوم",
+   "key": "t_1e96229a0a77",
+   "default": "سجل",
    "group": "لوحة الأدمن",
    "groups": [
     "لوحة الأدمن"
@@ -7646,6 +8145,17 @@
    ]
   },
   {
+   "key": "t_00fc1228f285",
+   "default": "سحبه",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
    "key": "t_ca1eb8aa7bf6",
    "default": "سحبوا الشهر ده",
    "group": "لوحة الأدمن",
@@ -7659,6 +8169,17 @@
   {
    "key": "t_927ed70ddbd8",
    "default": "سحبوا النهاردة",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
+   "key": "t_8ae96eb86d33",
+   "default": "سرعة غير طبيعية = تحذير سكربت؛ الختمة الطبيعية ربع لنص ساعة كحد أقصى سرعة",
    "group": "لوحة الأدمن",
    "groups": [
     "لوحة الأدمن"
@@ -7723,6 +8244,28 @@
    ]
   },
   {
+   "key": "t_697bbcf2a9f7",
+   "default": "شوف المستخدمين وتفاصيلهم",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
+   "key": "t_aef581aa3feb",
+   "default": "صلاحية مشرف",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
    "key": "t_f06a00cd55c8",
    "default": "ضيف العبارة",
    "group": "لوحة الأدمن",
@@ -7770,6 +8313,17 @@
   {
    "key": "t_d8be04890e14",
    "default": "طلب • المستني يتحوّل من هنا",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
+   "key": "t_3e0d5634ddca",
+   "default": "طلبات السحب والدفع",
    "group": "لوحة الأدمن",
    "groups": [
     "لوحة الأدمن"
@@ -8212,6 +8766,17 @@
    ]
   },
   {
+   "key": "t_e36a99cc097e",
+   "default": "مشرف",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
    "key": "t_4b22517c5180",
    "default": "معرفناش نأكد",
    "group": "لوحة الأدمن",
@@ -8421,6 +8986,17 @@
    ]
   },
   {
+   "key": "t_076389be0c63",
+   "default": "مفيش تحذيرات سرعة غير طبيعية دلوقتي",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
    "key": "t_76fa973d9d90",
    "default": "مفيش تغيير لسه",
    "group": "لوحة الأدمن",
@@ -8489,6 +9065,17 @@
   {
    "key": "t_74815bba1dae",
    "default": "مفيش كلمة مطابقة لبحثك، جرّب كلمة تانية",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
+   "key": "t_1d13e5a04bca",
+   "default": "مفيش لوج في آخر شهر",
    "group": "لوحة الأدمن",
    "groups": [
     "لوحة الأدمن"
@@ -8632,6 +9219,17 @@
   {
    "key": "t_50aa60b7171c",
    "default": "نص متعدل عن الافتراضي",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
+   ]
+  },
+  {
+   "key": "t_4d573f4ab76c",
+   "default": "نظرة عامة والإحصائيات",
    "group": "لوحة الأدمن",
    "groups": [
     "لوحة الأدمن"
@@ -9034,6 +9632,17 @@
    ],
    "sources": [
     "backend/static/app.js"
+   ]
+  },
+  {
+   "key": "t_a7e6ddf84d29",
+   "default": "⚠ تحذير سكربت:",
+   "group": "لوحة الأدمن",
+   "groups": [
+    "لوحة الأدمن"
+   ],
+   "sources": [
+    "android/app/src/main/java/com/iqra/app/ui/AdminScreen.kt"
    ]
   }
  ]

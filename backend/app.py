@@ -32,12 +32,16 @@ from pydantic import BaseModel, Field
 
 BASE = Path(__file__).resolve().parent
 CAIRO = ZoneInfo("Africa/Cairo")
-VERSION = "1.0.24"
+VERSION = "1.0.25"
 
 MONGODB_URI = os.environ.get("MONGODB_URI", "")
 JWT_SECRET = os.environ.get("JWT_SECRET", "")
-ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "ADMIN_USERNAME_PLACEHOLDER").strip().lower()
+ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "ahmedhassn5566").strip().lower()
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+# كابتشا Cloudflare Turnstile مخفية (أحمد 1.0.25): المفاتيح من
+# أسرار الخادم فقط؛ بلا مفاتيح النظام نايم ولا يدعي حماية.
+TURNSTILE_SITEKEY = os.environ.get("TURNSTILE_SITEKEY", "").strip()
+TURNSTILE_SECRET = os.environ.get("TURNSTILE_SECRET", "").strip()
 
 # folder = النسخة الخفيفة الأسرع (64/40kbps حيث وُجدت وتُحقّق منها
 # فعليًا بأول وآخر آية — دراسة 04)، hq نسخة أعلى على EveryAyah،
@@ -84,7 +88,7 @@ DEFAULT_SETTINGS = {
     "level_gems": 10000,
     "earning_enabled": True,
     "daily_withdraw_egp_limit": 50,  # حد سحب الشخص في اليوم بالجنيه، صفر = بلا حد
-    "max_accounts_per_device": 3,
+    "max_accounts_per_device": 1,
 }
 
 # ---------------- بيانات القرآن ----------------
@@ -245,6 +249,107 @@ if client is not None and db is not None and db.name in ("admin", "test", ""):
 
 app = FastAPI(title="إقرأ", version=VERSION)
 app.add_middleware(GZipMiddleware, minimum_size=400)
+
+# ---- توقيع ريكوستات الجهاز (أحمد 1.0.25): EC P-256 + منع إعادة ----
+_SIGN_EXEMPT = {"/api/health", "/api/config", "/health",
+                "/api/auth/login", "/api/auth/register",
+                "/api/me/device-key"}
+
+@app.middleware("http")
+async def device_signature_guard(request: Request, call_next):
+    path = request.url.path
+    if (request.method == "OPTIONS" or path in _SIGN_EXEMPT
+            or not path.startswith("/api/")
+            or (request.method == "GET" and "/avatar" in path)):
+        return await call_next(request)
+    auth = request.headers.get("authorization", "")
+    username = parse_token(auth[7:].strip()) if auth.lower().startswith("bearer ") else None
+    if not username or db is None:
+        return await call_next(request)  # المصادقة نفسها هترفض
+    user = await db.users.find_one({"_id": username}, {"device_public_key": 1})
+    pub = (user or {}).get("device_public_key")
+    if not pub:
+        return await call_next(request)  # لسه ما سجلش مفتاحه
+    ts = request.headers.get("x-device-timestamp", "")
+    nonce = request.headers.get("x-device-nonce", "")
+    signature = request.headers.get("x-device-signature", "")
+    body = await request.body()
+    ok = False
+    try:
+        if abs(time.time() - int(ts)) <= 300 and nonce and signature:
+            digest = hashlib.sha256(nonce.encode()).hexdigest()
+            await db.request_nonces.insert_one(
+                {"_id": digest, "username": username, "used_at": now()})
+            from cryptography.hazmat.primitives.asymmetric import ec
+            from cryptography.hazmat.primitives import hashes, serialization
+            from cryptography.exceptions import InvalidSignature
+            key = serialization.load_der_public_key(base64.b64decode(pub))
+            canonical = "\n".join([
+                request.method, path, ts, nonce,
+                hashlib.sha256(body).hexdigest()]).encode()
+            try:
+                key.verify(base64.b64decode(signature), canonical,
+                           ec.ECDSA(hashes.SHA256()))
+                ok = True
+            except InvalidSignature:
+                ok = False
+    except DuplicateKeyError:
+        ok = False  # إعادة نفس الريكوست
+    except Exception:
+        ok = False
+    if not ok:
+        return JSONResponse(status_code=403, content={
+            "detail": "طلبك ما اتأكدش، حاول تاني"})
+    return await call_next(request)
+
+# ---- حماية Turnstile: توكن مخفي جديد لكل ريكوست، لمرة واحدة ----
+_TURNSTILE_EXEMPT = {"/api/health", "/api/config", "/health"}
+
+def _siteverify(token: str, remoteip: str) -> bool:
+    import urllib.parse, urllib.request
+    data = urllib.parse.urlencode({
+        "secret": TURNSTILE_SECRET, "response": token,
+        "remoteip": remoteip or "",
+    }).encode()
+    req = urllib.request.Request(
+        "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+        data=data, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return bool(json.load(r).get("success"))
+    except Exception:
+        return False
+
+@app.middleware("http")
+async def turnstile_guard(request: Request, call_next):
+    path = request.url.path
+    if (not TURNSTILE_SECRET or request.method == "OPTIONS"
+            or path in _TURNSTILE_EXEMPT or not path.startswith("/api/")
+            or (request.method == "GET" and "/avatar" in path)):
+        return await call_next(request)
+    token = (request.headers.get("x-turnstile-token") or "").strip()
+    if not token or len(token) > 2048:
+        return JSONResponse(status_code=403, content={
+            "detail": "طلبك ما اتأكدش، حاول تاني"})
+    # إعادة نفس التوكن خطأ وما يكملش خالص: بصمته تتسجل قبل التحقق
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    try:
+        await db.turnstile_used.insert_one(
+            {"_id": digest, "used_at": now()})
+    except DuplicateKeyError:
+        return JSONResponse(status_code=403, content={
+            "detail": "طلبك ما اتأكدش، حاول تاني"})
+    except Exception:
+        return JSONResponse(status_code=403, content={
+            "detail": "طلبك ما اتأكدش، حاول تاني"})
+    ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() \
+        or (request.client.host if request.client else "")
+    if not await asyncio.to_thread(_siteverify, token, ip):
+        return JSONResponse(status_code=403, content={
+            "detail": "طلبك ما اتأكدش، حاول تاني"})
+    return await call_next(request)
+
+
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
@@ -277,10 +382,11 @@ def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def make_token(username: str) -> str:
+def make_token(username: str, device_id: str = "") -> str:
     header = b64url(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
     payload = b64url(json.dumps(
-        {"sub": username, "iat": int(time.time()), "exp": int(time.time()) + 30 * 86400}).encode())
+        {"sub": username, "dev": device_id,
+         "iat": int(time.time()), "exp": int(time.time()) + 30 * 86400}).encode())
     sig = b64url(hmac.new(JWT_SECRET.encode(), f"{header}.{payload}".encode(), hashlib.sha256).digest())
     return f"{header}.{payload}.{sig}"
 
@@ -434,6 +540,8 @@ def public_user(user: dict, settings: dict) -> dict:
         "settings": {"mushaf_dark": False, **user.get("settings", {"theme": "light", "shape": "classic", "reciter": "alafasy"})},
         "banned": bool(user.get("banned")),
         "is_admin": bool(user.get("is_admin")),
+        "is_moderator": bool(user.get("is_moderator")),
+        "permissions": list(user.get("permissions") or []),
         "avatar_url": avatar_url(user["username"], user.get("avatar_updated_at")),
         "created_at": user.get("created_at").isoformat() if user.get("created_at") else None,
     }
@@ -481,14 +589,50 @@ async def current_user(request: Request) -> dict:
     user = await db.users.find_one({"_id": username})
     if not user:
         raise HTTPException(401, "الحساب مش موجود، سجّل دخولك تاني")
+    # توكن جهاز قديم بعد ربط جهاز جديد ما يكملش (نسخ متعددة ممنوعة)
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(
+            token.split(".")[1] + "=" * (-len(token.split(".")[1]) % 4)))
+        tok_dev = payload.get("dev") or ""
+    except Exception:
+        tok_dev = ""
+    bound = user.get("bound_device") or ""
+    if tok_dev and bound and tok_dev != bound:
+        raise HTTPException(401, "الحساب اتفتح على جهاز تاني، سجّل دخولك من جديد")
     return user
 
+
+MODERATOR_PERMISSIONS = [
+    "stats", "users", "ban", "balance", "level", "log", "usage",
+    "withdrawals", "broadcast", "words", "settings", "message",
+]
+
+def _perm_for_path(path: str, method: str) -> str:
+    if "/moderator" in path: return "moderators"  # الأدمن بس
+    if path.endswith("/stats"): return "stats"
+    if "/usage-analysis" in path: return "usage"
+    if path.endswith("/log"): return "log"
+    if "/withdrawals" in path: return "withdrawals"
+    if "/broadcasts" in path: return "broadcast"
+    if "/texts" in path or "/boot-phrases" in path: return "words"
+    if "/settings" in path: return "settings"
+    if path.endswith("/ban"): return "ban"
+    if path.endswith("/gems"): return "balance"
+    if "/level" in path: return "level"
+    if "/message" in path: return "message"
+    return "users"
 
 async def admin_user(request: Request) -> dict:
     user = await current_user(request)
-    if not user.get("is_admin"):
-        raise HTTPException(403, "دي منطقة الأدمن بس")
-    return user
+    if user.get("is_admin"):
+        return user
+    # مشرف بصلاحيات محددة من الأدمن بس (أحمد 1.0.25)، والخادم يفرضها
+    if user.get("is_moderator"):
+        perm = _perm_for_path(request.url.path, request.method)
+        if perm in (user.get("permissions") or []):
+            return user
+        raise HTTPException(403, "الصلاحية دي مش معاك، كلّم الأدمن")
+    raise HTTPException(403, "دي منطقة الأدمن بس")
 
 
 def ensure_not_banned(user: dict):
@@ -532,6 +676,15 @@ async def startup():
          {"name": "status_decided_amount"}),
         (db.withdrawals, [("created_at", -1)], {}),
         (db.broadcasts, [("created_at", -1)], {}),
+        # بصمات توكنات Turnstile المستعملة تتمسح بعد يوم (التوكن 5 دقائق)
+        # لوج المستخدم أحدث شهر بس ويتحذف تلقائيًا (أحمد 1.0.25)
+        (db.user_log, [("created_at", 1)],
+         {"expireAfterSeconds": 2592000, "name": "user_log_ttl"}),
+        (db.user_log, [("username", 1), ("created_at", -1)], {}),
+        (db.request_nonces, [("used_at", 1)],
+         {"expireAfterSeconds": 3600, "name": "nonce_ttl"}),
+        (db.turnstile_used, [("used_at", 1)],
+         {"expireAfterSeconds": 86400, "name": "turnstile_ttl"}),
     ]
     for coll, keys, opts in index_specs:
         try:
@@ -598,7 +751,7 @@ async def register(body: AuthIn):
         "created_at": now(), "last_seen": now(), "nonce": None,
     }
     await db.users.insert_one(user)
-    return {"token": make_token(username), "user": public_user(user, settings)}
+    return {"token": make_token(username, device_id), "user": public_user(user, settings)}
 
 
 @app.post("/api/auth/login")
@@ -609,14 +762,15 @@ async def login(body: AuthIn):
         raise HTTPException(401, "اسم المستخدم أو كلمة السر غلط")
     ensure_not_banned(user)
     device_id = (body.device_id or "").strip()[:128]
+    # حساب واحد على جهاز واحد (أحمد 1.0.25): الدخول من جهاز جديد
+    # يربط الحساب بيه ويطرد القديم، فلا نسخ متعددة شغالة معًا.
     update = {"last_seen": now()}
-    if device_id and device_id not in user.get("device_ids", []):
-        await db.users.update_one({"_id": username},
-                                  {"$set": update, "$addToSet": {"device_ids": device_id}})
-    else:
-        await db.users.update_one({"_id": username}, {"$set": update})
+    if device_id:
+        update["device_ids"] = [device_id]
+        update["bound_device"] = device_id
+    await db.users.update_one({"_id": username}, {"$set": update})
     settings = await get_settings()
-    return {"token": make_token(username), "user": public_user(user, settings)}
+    return {"token": make_token(username, device_id), "user": public_user(user, settings)}
 
 
 @app.get("/api/me")
@@ -625,6 +779,24 @@ async def me(user: dict = Depends(current_user)):
     return {**public_user(user, settings),
             **await withdraw_availability(user, settings)}
 
+
+class DeviceKeyIn(BaseModel):
+    public_key: str = Field(min_length=40, max_length=2000)
+    device_id: str = Field(default="", max_length=128)
+
+@app.post("/api/me/device-key")
+async def register_device_key(body: DeviceKeyIn,
+                              user: dict = Depends(current_user)):
+    try:
+        from cryptography.hazmat.primitives import serialization
+        serialization.load_der_public_key(base64.b64decode(body.public_key))
+    except Exception:
+        raise HTTPException(422, "مفتاح الجهاز مش سليم")
+    await db.users.update_one(
+        {"_id": user["_id"]},
+        {"$set": {"device_public_key": body.public_key}})
+    await log_event(user["_id"], "device_key_registered")
+    return {"ok": True}
 
 @app.put("/api/me/settings")
 async def update_my_settings(body: SettingsIn, user: dict = Depends(current_user)):
@@ -724,6 +896,7 @@ async def config():
                        if k not in ("text_overrides", "boot_phrases")}
     return {
         "app": "إقرأ", "version": VERSION,
+        "turnstile_sitekey": TURNSTILE_SITEKEY if TURNSTILE_SECRET else "",
         "settings": public_settings,
         "texts": text_overrides(settings),
         "boot_phrases": boot_phrases(settings),
@@ -945,6 +1118,40 @@ async def reading_complete(body: CompleteIn, user: dict = Depends(current_user))
         "device_id": device_id,
         "idempotency_key": body.idempotency_key, "created_at": now(),
     })
+    await log_event(user["_id"], "reading", gems=awarded,
+                    surah=pos["surah"], ayah=pos["ayah"],
+                    duration_ms=duration_ms,
+                    started_at=now() - timedelta(milliseconds=duration_ms))
+    # تحذير سرعة غير طبيعية للأدمن بالمستخدم نفسه (مرة في الساعة)
+    try:
+        since = now() - timedelta(hours=1)
+        agg = await db.ledger.aggregate([
+            {"$match": {"username": user["_id"], "type": "reading",
+                        "created_at": {"$gte": since}}},
+            {"$group": {"_id": None, "gems": {"$sum": "$delta"},
+                        "duration_ms": {"$sum": "$duration_ms"}}},
+        ]).to_list(1)
+        if agg and (agg[0].get("gems") or 0) >= 3000:
+            mins = max((agg[0].get("duration_ms") or 0) / 60000.0, 0.01)
+            projected = KHATMA_LETTERS / ((agg[0]["gems"]) / mins)
+            if projected < 15:
+                recent = await db.broadcasts.find_one({
+                    "kind": "usage_warning", "about_username": user["_id"],
+                    "created_at": {"$gte": since}})
+                if not recent and ADMIN_USERNAME:
+                    await db.broadcasts.insert_one({
+                        "title": "تحذير: سرعة قراءة غير طبيعية",
+                        "body": (f"المستخدم {user['_id']} بيقرأ بسرعة غير "
+                                 f"طبيعية، معدله يخلص الختمة في "
+                                 f"{projected:.0f} دقيقة تقريبًا. راجع اللوج بتاعه."),
+                        "image_url": "", "link_url": "",
+                        "target_username": ADMIN_USERNAME,
+                        "about_username": user["_id"],
+                        "kind": "usage_warning",
+                        "created_at": now(),
+                        "expires_at": now() + timedelta(days=7)})
+    except Exception:
+        pass
     fresh = await db.users.find_one({"_id": user["_id"]})
     level, _ = level_of(fresh.get("total_gems", 0), settings, fresh.get("level_bonus", 0))
     return {"awarded": awarded, "gems": fresh.get("gems", 0),
@@ -1167,6 +1374,30 @@ async def broadcast_read(broadcast_id: str, user: dict = Depends(current_user)):
 
 
 # ---------------- الأدمن ----------------
+class ModeratorIn(BaseModel):
+    is_moderator: bool
+    permissions: list[str] = []
+
+@app.post("/api/admin/users/{username}/moderator")
+async def admin_set_moderator(username: str, body: ModeratorIn,
+                              user: dict = Depends(admin_user)):
+    # admin_user يرفض المشرف هنا لأن perm=moderators مش في صلاحياته
+    target = await db.users.find_one({"_id": username})
+    if not target:
+        raise HTTPException(404, "المستخدم مش موجود")
+    if target.get("is_admin"):
+        raise HTTPException(400, "الأدمن صلاحياته كاملة أصلًا")
+    perms = [x for x in body.permissions if x in MODERATOR_PERMISSIONS]
+    await db.users.update_one({"_id": username}, {"$set": {
+        "is_moderator": bool(body.is_moderator),
+        "permissions": perms if body.is_moderator else [],
+    }})
+    await log_event(username, "moderator_set",
+                    by=user["_id"], is_moderator=bool(body.is_moderator),
+                    permissions=perms)
+    return {"ok": True, "is_moderator": bool(body.is_moderator),
+            "permissions": perms if body.is_moderator else []}
+
 @app.get("/api/admin/stats")
 async def admin_stats(user: dict = Depends(admin_user)):
     settings = await get_settings()
@@ -1252,6 +1483,8 @@ async def admin_user_detail(username: str, user: dict = Depends(admin_user)):
     )
     detail = public_user(target, settings)
     detail["device_ids"] = target.get("device_ids", [])
+    detail["is_moderator"] = bool(target.get("is_moderator"))
+    detail["permissions"] = list(target.get("permissions") or [])
     detail["last_seen"] = target["last_seen"].isoformat() if target.get("last_seen") else None
     detail["ledger"] = [{
         "delta": r["delta"], "type": r["type"], "surah": r.get("surah"), "ayah": r.get("ayah"),
@@ -1357,6 +1590,105 @@ async def admin_level_set(username: str, body: LevelSetIn,
     fresh = await db.users.find_one({"_id": target["_id"]})
     return {"user": public_user(fresh, settings), "level": body.level}
 
+
+
+async def log_event(username: str, kind: str, **kw):
+    """لوج مستخدم لا يُعدَّل: يُكتب من الخادم بس ويعيش شهرًا واحدًا."""
+    try:
+        await db.user_log.insert_one(
+            {"username": username, "kind": kind, "created_at": now(), **kw})
+    except Exception:
+        pass
+
+def _log_view(r: dict) -> dict:
+    return {
+        "kind": r.get("kind"), "gems": r.get("gems", r.get("delta")),
+        "surah": r.get("surah"), "ayah": r.get("ayah"),
+        "duration_ms": r.get("duration_ms"),
+        "started_at": r["started_at"].isoformat() if r.get("started_at") else None,
+        "created_at": r["created_at"].isoformat() if r.get("created_at") else None,
+    }
+
+@app.get("/api/admin/users/{username}/log")
+async def admin_user_log(username: str, user: dict = Depends(admin_user)):
+    target = username.lower()
+    month_ago = now() - timedelta(days=30)
+    rows = await db.user_log.find(
+        {"username": target, "created_at": {"$gte": month_ago}}
+    ).sort("created_at", -1).limit(300).to_list(300)
+    if not rows:  # لوج قديم من دفتر الجواهر قبل مجموعة اللوج
+        old = await db.ledger.find(
+            {"username": target, "type": "reading",
+             "created_at": {"$gte": month_ago}}
+        ).sort("created_at", -1).limit(300).to_list(300)
+        rows = [{"kind": "reading", "gems": r.get("delta"),
+                 "surah": r.get("surah"), "ayah": r.get("ayah"),
+                 "duration_ms": r.get("duration_ms"),
+                 "started_at": (r["created_at"] - timedelta(
+                     milliseconds=r.get("duration_ms") or 0))
+                 if r.get("created_at") else None,
+                 "created_at": r.get("created_at")} for r in old]
+    today = [r for r in rows if r.get("created_at")
+             and r["created_at"].replace(tzinfo=timezone.utc)
+             >= cairo_day_start().replace(tzinfo=timezone.utc)]
+    # سحب المستخدم ده بالتحديد: النهاردة/الأسبوع/الشهر/الإجمالي
+    wrows = await db.withdrawals.find(
+        {"username": target, "status": "approved"}).to_list(1000)
+    def wsum(since):
+        sel = [w for w in wrows if w.get("created_at")
+               and w["created_at"].replace(tzinfo=timezone.utc) >= since]
+        return {"egp": round(sum(float(w.get("amount_egp") or 0) for w in sel), 2),
+                "gems": sum(int(w.get("amount_gems") or 0) for w in sel),
+                "count": len(sel)}
+    day = cairo_day_start().replace(tzinfo=timezone.utc)
+    withdraw_stats = {
+        "today": wsum(day),
+        "week": wsum(now() - timedelta(days=7)),
+        "month": wsum(now() - timedelta(days=30)),
+        "total": wsum(datetime.min.replace(tzinfo=timezone.utc)),
+    }
+    return {
+        "username": target,
+        "withdraw_stats": withdraw_stats,
+        "gems_today": sum(r.get("gems") or 0 for r in today
+                          if r.get("kind") == "reading"),
+        "ayahs_today": sum(1 for r in today if r.get("kind") == "reading"),
+        "items": [_log_view(r) for r in rows],
+    }
+
+KHATMA_LETTERS = 325665
+
+@app.get("/api/admin/usage-analysis")
+async def admin_usage_analysis(user: dict = Depends(admin_user)):
+    """تحليل استخدام المستخدمين: سرعة غير طبيعية = تحذير سكربت.
+    مثال أحمد: الختمة الطبيعية ربع لنص ساعة كحد أقصى سرعة،
+    فاللي معدله يخلصها في أقل من 15 دقيقة مشتبه فيه."""
+    since = now() - timedelta(days=7)
+    rows = await db.ledger.aggregate([
+        {"$match": {"type": "reading", "created_at": {"$gte": since}}},
+        {"$group": {"_id": "$username", "gems": {"$sum": "$delta"},
+                    "ayahs": {"$sum": 1},
+                    "duration_ms": {"$sum": "$duration_ms"},
+                    "last_at": {"$max": "$created_at"}}},
+        {"$sort": {"gems": -1}}, {"$limit": 100},
+    ]).to_list(100)
+    items = []
+    for r in rows:
+        minutes = max((r.get("duration_ms") or 0) / 60000.0, 0.01)
+        rate = (r.get("gems") or 0) / minutes  # حرف/جوهرة في الدقيقة
+        projected = KHATMA_LETTERS / rate if rate else 0
+        suspicious = (r.get("gems") or 0) >= 3000 and projected < 15
+        items.append({
+            "username": r["_id"], "gems_week": r.get("gems") or 0,
+            "ayahs_week": r.get("ayahs") or 0,
+            "reading_minutes": round(minutes, 1),
+            "letters_per_minute": round(rate),
+            "projected_khatma_minutes": round(projected, 1),
+            "suspicious": suspicious,
+            "last_at": r["last_at"].isoformat() if r.get("last_at") else None,
+        })
+    return {"items": items,
+            "warnings": [i for i in items if i["suspicious"]]}
 
 @app.get("/api/admin/withdrawals")
 async def admin_withdrawals(status: str = Query("all"), user: dict = Depends(admin_user)):

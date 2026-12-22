@@ -1,5 +1,7 @@
 package com.iqra.app.data
 
+import com.iqra.app.DeviceKey
+import com.iqra.app.TurnstilePool
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -35,8 +37,15 @@ object Api {
     path: String,
     body: JSONObject? = null,
     auth: Boolean = true,
-  ): JSONObject = withContext(Dispatchers.IO) {
+  ): JSONObject {
+    // توكن كابتشا مخفي جديد لكل ريكوست (عدا فحص الصحة والإعدادات)
+    val turnstile = if (path == "/api/health" || path == "/api/config") null
+      else TurnstilePool.nextToken()
+    return withContext(Dispatchers.IO) {
     val conn = (URL(BASE + path).openConnection() as HttpURLConnection).apply {
+      turnstile?.let { setRequestProperty("X-Turnstile-Token", it) }
+      DeviceKey.signHeaders(method, path, body?.toString())
+        .forEach { (k, v) -> setRequestProperty(k, v) }
       requestMethod = method
       connectTimeout = 20_000
       readTimeout = 30_000
@@ -73,6 +82,7 @@ object Api {
     } finally {
       conn.disconnect()
     }
+    }
   }
 
   fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
@@ -85,6 +95,20 @@ object Api {
   suspend fun login(username: String, password: String, deviceId: String) =
     request("POST", "/api/auth/login", JSONObject()
       .put("username", username).put("password", password).put("device_id", deviceId), auth = false)
+
+  /** فحص اتصال حقيقي بالخادم بمهلة قصيرة (أحمد 1.0.25) */
+  suspend fun health(): Boolean = withContext(Dispatchers.IO) {
+    val conn = (URL(BASE + "/api/health").openConnection() as HttpURLConnection).apply {
+      requestMethod = "GET"; connectTimeout = 6_000; readTimeout = 6_000
+      setRequestProperty("Accept", "application/json")
+    }
+    try { conn.responseCode in 200..299 } catch (e: Exception) { false }
+    finally { conn.disconnect() }
+  }
+
+  suspend fun registerDeviceKey(publicKey: String, deviceId: String) =
+    request("POST", "/api/me/device-key", JSONObject()
+      .put("public_key", publicKey).put("device_id", deviceId))
 
   suspend fun me() = request("GET", "/api/me")
   suspend fun config() = request("GET", "/api/config", auth = false)
@@ -166,10 +190,17 @@ object Api {
     request("POST", "/api/broadcasts/${enc(id)}/read", JSONObject())
 
   // ---- Admin ----
+  suspend fun adminSetModerator(username: String, isMod: Boolean, perms: List<String>) =
+    request("POST", "/api/admin/users/${enc(username)}/moderator",
+      JSONObject().put("is_moderator", isMod)
+        .put("permissions", org.json.JSONArray(perms)))
   suspend fun adminStats() = request("GET", "/api/admin/stats")
   suspend fun adminUsers(q: String, banned: Boolean = false) =
     request("GET", "/api/admin/users?q=${enc(q)}&banned=$banned")
   suspend fun adminUser(username: String) = request("GET", "/api/admin/users/${enc(username)}")
+  suspend fun adminUserLog(username: String) =
+    request("GET", "/api/admin/users/${enc(username)}/log")
+  suspend fun adminUsageAnalysis() = request("GET", "/api/admin/usage-analysis")
   suspend fun adminLevel(username: String, delta: Int) =
     request("POST", "/api/admin/users/${enc(username)}/level",
       JSONObject().put("delta", delta))

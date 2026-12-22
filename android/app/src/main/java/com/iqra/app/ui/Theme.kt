@@ -31,10 +31,21 @@ val UthmanicHafs = FontFamily(Font(R.font.uthmanic_hafs, FontWeight.Normal))
 // خطوط قرآنية اختيارية مرخصة OFL من google/fonts: شهرزاد الجديد ولطيف
 val ScheherazadeNew = FontFamily(Font(R.font.scheherazade_new, FontWeight.Normal))
 val Lateef = FontFamily(Font(R.font.lateef, FontWeight.Normal))
+// نسخ عادي عريض واضح (Noto Naskh Arabic OFL): القاهرة الافتراضي
+// بالتحديد عريض زي المصحف (أحمد 1.0.25: الحالي رفيع وحاسه رقعة)
+val NaskhBold = FontFamily(Font(R.font.noto_naskh_bold, FontWeight.Bold))
+val NaskhSemiBold = FontFamily(Font(R.font.noto_naskh_semibold, FontWeight.SemiBold))
+/** خط المصحف حسب شكل الصفحة: متنوع وفيهم العريض، مش كلها رفيعة */
 fun quranFontFor(shape: String): FontFamily = when (shape) {
+  "emerald" -> NaskhBold // القاهرة الفيروزية الافتراضية: نسخ عريض
   "scheherazade" -> ScheherazadeNew
   "lateef" -> Lateef
-  else -> AmiriQuran
+  "night", "violet", "lilac" -> AmiriQuran
+  "sand", "peach", "gold" -> NaskhSemiBold
+  "rose", "blossom", "ruby" -> ScheherazadeNew
+  "mint", "sky", "classic" -> NaskhBold
+  "paper", "minimal" -> UthmanicHafs
+  else -> NaskhBold
 }
 
 /** شكل صفحة: ألوان وزخرفة. كل شكل له نسخة فاتحة وداكنة */

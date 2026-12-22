@@ -10,6 +10,8 @@ data class Me(
   val totalGems: Long = 0,
   val banned: Boolean = false,
   val isAdmin: Boolean = false,
+  val isModerator: Boolean = false,
+  val permissions: List<String> = emptyList(),
   val surah: Int = 1,
   val ayah: Int = 1,
   val khatma: Int = 1,
@@ -24,6 +26,8 @@ data class Me(
   val withdrawPending: Boolean = false,
 ) {
   // الليفل من الخادم (طبيعي + تعديل أدمن يدوي) ولو غاب نحسبه محليًا
+  val canAdmin: Boolean get() = isAdmin || isModerator
+  fun hasPerm(p: String) = isAdmin || p in permissions
   val level: Long get() = serverLevel ?: maxOf(0, totalGems / 10_000 + levelBonus)
   val levelProgress: Long get() = totalGems % 10_000
 }
@@ -40,6 +44,8 @@ fun parseMe(root: JSONObject): Me {
     totalGems = maxOf(total, gems),
     banned = o.boolOf("banned", "is_banned"),
     isAdmin = o.boolOf("is_admin", "isAdmin", "admin"),
+    isModerator = o.boolOf("is_moderator"),
+    permissions = o.optJSONArray("permissions")?.let { a -> List(a.length()) { a.optString(it) } } ?: emptyList(),
     surah = pos.intOf("surah", default = o.intOf("surah", "current_surah", default = 1)).coerceIn(1, 114),
     ayah = pos.intOf("ayah", default = o.intOf("ayah", "current_ayah", default = 1))
       .coerceIn(1, AYAH_COUNTS[(pos.intOf("surah", default = o.intOf("surah", "current_surah", default = 1)).coerceIn(1, 114)) - 1]),

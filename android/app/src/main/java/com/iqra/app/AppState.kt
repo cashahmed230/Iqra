@@ -53,31 +53,53 @@ class AppState(context: Context) {
   var config by mutableStateOf<JSONObject?>(runCatching { store.cachedConfig }.getOrNull())
   var loggedIn by mutableStateOf(runCatching { store.token != null }.getOrDefault(false))
   var loading by mutableStateOf(false)
-  // حالة النت لحظيًا (أحمد 1.0.24): أوفلاين يقرأ بلا جواهر وموضعه
-  // يتحفظ محليًا، وأول ما النت يرجع يتزامن الموضع ويكمل من مكانه
+  // قرار أحمد النهائي 1.0.25 يلغي أوفلاين 1.0.24: لازم نت،
+  // ما عندوش نت البرنامج ما يفتحش وما يشتغلش خالص. الحكم بفحص
+  // حقيقي للخادم لا بإشارة الجهاز بس (النت المهيس كان بيحسب غلط).
   var isOnline by mutableStateOf(true)
-  init {
+  var netChecked by mutableStateOf(false)
+  var netChecking by mutableStateOf(false)
+  private fun hasNetwork(): Boolean = runCatching {
     val cm = appContext.getSystemService(ConnectivityManager::class.java)
-    fun currentOnline(): Boolean = runCatching {
-      val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
-      caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-    }.getOrDefault(true)
-    isOnline = currentOnline()
+    val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+    caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+  }.getOrDefault(false)
+
+  /** فحص اتصال حقيقي بالخادم؛ عند رجوعه تتزامن الإتمامات فورًا */
+  suspend fun checkConnection(): Boolean {
+    if (netChecking) return isOnline
+    netChecking = true
+    try {
+      var ok = hasNetwork() && Api.health()
+      if (!ok && hasNetwork()) { // مهيس لحظي: محاولة تانية قبل الحكم
+        kotlinx.coroutines.delay(900)
+        ok = Api.health()
+      }
+      val wasOffline = netChecked && !isOnline
+      isOnline = ok
+      netChecked = true
+      if (ok && wasOffline && loggedIn) {
+        flushPending(); syncOfflinePosition(); refreshMe()
+      }
+      return ok
+    } finally { netChecking = false }
+  }
+
+  init {
+    isOnline = hasNetwork()
+    scope.launch { checkConnection() }
     runCatching {
+      val cm = appContext.getSystemService(ConnectivityManager::class.java)
       cm?.registerNetworkCallback(
         NetworkRequest.Builder()
           .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
         object : ConnectivityManager.NetworkCallback() {
           override fun onAvailable(network: Network) {
-            val wasOffline = !isOnline
-            isOnline = true
-            if (wasOffline && loggedIn) scope.launch {
-              flushPending()
-              syncOfflinePosition()
-              refreshMe()
-            }
+            scope.launch { checkConnection() }
           }
-          override fun onLost(network: Network) { isOnline = currentOnline() }
+          override fun onLost(network: Network) {
+            if (!hasNetwork()) { isOnline = false; netChecked = true }
+          }
         },
       )
     }
@@ -304,6 +326,7 @@ class AppState(context: Context) {
     // كلمات الأدمن المعدلة من آخر config محفوظ تظهر من أول رسم،
     // والافتراضي في الكود يفضل متاحًا لو الكاش تالف أو بلا تعديلات
     AppTexts.install(config)
+    config?.optString("turnstile_sitekey")?.let { TurnstilePool.configure(it) }
     // استعادة فورية لأتقدم موضع محلي قبل أول رسم، حتى بلا نت
     runCatching { me?.let { m ->
       (store.loadProgress(m.username) ?: db.loadProgress(m.username))?.let { (s, a, k) ->
@@ -313,6 +336,13 @@ class AppState(context: Context) {
       }
     } }
     Api.token = store.token
+    DeviceKey.init(appContext)
+    if (loggedIn && !DeviceKey.registered) scope.launch {
+      runCatching {
+        Api.registerDeviceKey(DeviceKey.publicKeyBase64(), store.deviceId)
+        DeviceKey.markRegistered(appContext)
+      }
+    }
     runCatching { Reminder.schedule(appContext) }
     // تحميل القرآن والتجويد والصفحات كله عن الخيط الرئيسي: أول رسم لحظي
     scope.launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -350,7 +380,8 @@ class AppState(context: Context) {
       var first = true
       while (true) {
         try {
-        if (loggedIn) {
+        checkConnection()
+        if (loggedIn && isOnline) {
           // رصيد/ليفل/حظر من الأدمن ينعكس لحظيًا بلا خروج ودخول:
           // كان /api/me بيتجاب عند الفتح بس فالتعديل ما يظهرش إلا بعد رجوع
           if (!first) refreshMe()
@@ -451,7 +482,7 @@ class AppState(context: Context) {
       merged = merged.copy(avatarUrl = localBefore.avatarUrl)
     }
     me = merged
-    if (!merged.isAdmin && screen == Screen.ADMIN) screen = Screen.SETTINGS
+    if (!merged.canAdmin && screen == Screen.ADMIN) screen = Screen.SETTINGS
     store.cachedMe = JSONObject()
       .put("username", merged.username).put("gems", merged.gems)
       .put("total_gems", merged.totalGems).put("level", merged.level)
@@ -513,6 +544,7 @@ class AppState(context: Context) {
     runCatching {
       val c = Api.config()
       config = c
+      TurnstilePool.configure(c.optString("turnstile_sitekey"))
       store.cachedConfig = c
       AppTexts.install(c)
     }
@@ -556,8 +588,14 @@ class AppState(context: Context) {
     loggedIn = true
     val userJson = json.optJSONObject("user")
     if (userJson != null) applyMe(userJson)
-    // دخول فوري بلا انتظار أي طلب: كله بيكمل في الخلفية بالتوازي
-    scope.launch { refreshMe() }
+    // تسجيل مفتاح توقيع الجهاز أولًا ثم باقي الطلبات موقعة
+    scope.launch {
+      runCatching {
+        Api.registerDeviceKey(DeviceKey.publicKeyBase64(), store.deviceId)
+        DeviceKey.markRegistered(appContext)
+      }
+      refreshMe()
+    }
     scope.launch { refreshConfig() }
     scope.launch { flushPending() }
     scope.launch { refreshBroadcasts(notify = false) }
@@ -659,11 +697,9 @@ class AppState(context: Context) {
             }
           }.getOrDefault(false)
           // غير المسترد يفضل في القائمة كما هو
-        } else if (e.code != 0 && e.code != 401) {
-          // رفض آخر (حظر/صيانة) لا يعاد للأبد؛ انقطاع النت وانتهاء
-          // الجلسة لا يضيّعان إتمامًا مكتملًا أبدًا.
-          store.removePending(key)
         }
+        // أي رفض/قطع آخر: الإتمام يفضل محفوظًا ويتعاد، ما يضيعش
+        // جواهر آية اتقرت صح أبدًا (أحمد 1.0.25)
       } catch (e: Exception) {
         // عنصر معلق تالف لا يعطّل الإقلاع ولا باقي المزامنة؛ يفضل مكانه
       }

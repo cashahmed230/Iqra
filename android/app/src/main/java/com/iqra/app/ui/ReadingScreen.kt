@@ -360,15 +360,6 @@ fun ReadingScreen(state: AppState) {
             .put("correct_letters", correct)
             .put("idempotency_key", UUID.randomUUID().toString())
             .put("device_id", state.store.deviceId)
-        if (!state.isOnline) {
-            // أوفلاين (أحمد 1.0.24 زي مشكاة): يقرأ ويكمل التسلسل
-            // عادي أجره على الله، بلا جواهر خالص وبلا إتمام معلق
-            // يكسبه بعدين؛ موضعه يتحفظ محليًا ويتزامن عند رجوع
-            // النت للأمام فقط ويبدأ الجواهر من هناك.
-            state.store.offlinePositionPending = true
-            state.localAdvance(ref.surah, ref.ayah, state.me?.khatma ?: 1, 0L)
-            return
-        }
         // كتابة مسبقة على القرص + تقدم محلي فوري: الخروج أو قتل التطبيق
         // في أي لحظة لا يضيع الآية ولا يرجع بالموضع للبداية.
         state.store.addPending(body)
@@ -479,9 +470,10 @@ fun ReadingScreen(state: AppState) {
                 val (ns, na, _) = Quran.nextPosition(c.ref.surah, c.ref.ayah, 1)
                 prefetchNonce(AyahRef(ns, na))
             } catch (e: ApiException) {
-                // الشبكة لا تعطل القراءة: الإتمام محفوظ أصلًا للمزامنة،
-                // والموضع والجواهر تقدموا محليًا من لحظة الإتمام.
+                // قطع لحظي: الإتمام محفوظ على القرص بمفتاحه، يتعاد
+                // بعد ثواني ويتحسب مرة واحدة بس بـidempotency.
                 state.pendingCount = state.store.pendingCompletions().size
+                scope.launch { delay(4_000); state.flushPending() }
             }
         }
     }
@@ -666,6 +658,7 @@ fun ReadingScreen(state: AppState) {
     }
 
     fun startSession() {
+        if (!state.isOnline) return // لازم نت (أحمد 1.0.25)
         listenGen++
         listenJob?.cancel(); listenJob = null
         if (playingReciter) {
@@ -704,6 +697,19 @@ fun ReadingScreen(state: AppState) {
                 // Tilawa تعذر: محرك احتياطي بنفس البوابة الصارمة
                 startFallbackSession()
             }
+        }
+    }
+
+    // النت قطع أثناء الجلسة: نقف فورًا من غير رجوع بالتقدم،
+    // وشاشة لازم نت هتظهر مكان البرنامج كله.
+    LaunchedEffect(state.isOnline) {
+        if (!state.isOnline && phase != ReadPhase.IDLE) {
+            listenGen++; listenJob?.cancel(); listenJob = null
+            if (playingReciter) { state.reciterPlayer.stop(); playingReciter = false }
+            fallback?.stop(); fallback = null
+            runCatching { state.tilawa.stopSession() }
+            phase = ReadPhase.IDLE
+            state.readingActive = false
         }
     }
 
@@ -903,6 +909,7 @@ fun ReadingScreen(state: AppState) {
                             highlightWord = if (playingReciter) listenHighlightWord else -1,
                             playingReciter = playingReciter,
                             mushafDark = state.mushafDark,
+                            shape = state.shape,
                             extrasReady = state.extrasReady,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             onFontFailed = { fontFailed = true },

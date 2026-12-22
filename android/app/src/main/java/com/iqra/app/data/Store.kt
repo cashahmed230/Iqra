@@ -77,9 +77,21 @@ class Store(context: Context) {
         runCatching { prefs.edit().remove(key).commit() }; mutableSetOf()
       } ?: mutableSetOf()
 
+  // معرّف جهاز ثابت (حساب واحد لجهاز واحد، أحمد 1.0.25):
+  // ANDROID_ID ثابت بعد مسح التطبيق وإعادة تثبيته بنفس التوقيع،
+  // ومختلف في النسخ المكررة/المستخدمين المتعددين.
   val deviceId: String
-    get() = safeString("device_id")?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString().also {
-      prefs.edit().putString("device_id", it).commit()
+    get() {
+      val androidId = runCatching {
+        android.provider.Settings.Secure.getString(
+          appContext.contentResolver,
+          android.provider.Settings.Secure.ANDROID_ID)
+      }.getOrNull()?.takeIf { it.isNotBlank() && it != "9774d56d682e549c" }
+      if (androidId != null) return "and-" + androidId
+      return safeString("device_id")?.takeIf { it.isNotBlank() }
+        ?: UUID.randomUUID().toString().also {
+          prefs.edit().putString("device_id", it).commit()
+        }
     }
 
   var token: String?

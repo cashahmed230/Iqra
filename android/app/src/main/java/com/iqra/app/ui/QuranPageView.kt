@@ -104,15 +104,17 @@ fun QuranPageView(
     highlightWord: Int,
     playingReciter: Boolean,
     mushafDark: Boolean,
+    shape: String = "emerald",
     extrasReady: Int,
     modifier: Modifier = Modifier,
     onFontFailed: () -> Unit,
 ) {
     val context = LocalContext.current
     // تحقق فعلي من تحميل الخط على الجهاز قبل الاعتماد عليه
-    val fontOk = remember {
+    val pageFont = quranFontFor(shape)
+    val fontOk = remember(shape) {
         runCatching {
-            ResourcesCompat.getFont(context, R.font.uthmanic_hafs) != null
+            ResourcesCompat.getFont(context, R.font.noto_naskh_bold) != null
         }.getOrDefault(false)
     }
     if (!fontOk) {
@@ -198,7 +200,7 @@ fun QuranPageView(
         val headerReserve = if (surahStarts.isNotEmpty()) 92.dp else 0.dp
         // مقاس خط تلقائي يملأ الصفحة بارتفاع سطر 2.2 كامل بلا قص:
         // أكبر مقاس يكفي النص كله داخل الصفحة
-        val fontSize = remember(annotated.text, maxW, maxH) {
+        val fontSize = remember(annotated.text, maxW, maxH, shape) {
             var lo = 13f
             var hi = 34f
             val widthPx = with(density) { maxW.toPx() }.toInt()
@@ -208,7 +210,7 @@ fun QuranPageView(
                 val layout = measurer.measure(
                     annotated,
                     style = TextStyle(
-                        fontFamily = UthmanicHafs,
+                        fontFamily = pageFont,
                         fontSize = mid.sp,
                         lineHeight = (mid * 2.2f).sp,
                         textAlign = TextAlign.Justify,
@@ -238,7 +240,7 @@ fun QuranPageView(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         "سورة ${Quran.surah(s).name}",
-                        fontFamily = UthmanicHafs, fontSize = 19.sp,
+                        fontFamily = pageFont, fontSize = 19.sp,
                         color = Color(0xFFFFF6DC),
                     )
                     Spacer(Modifier.width(8.dp))
@@ -248,7 +250,7 @@ fun QuranPageView(
             // نص القرآن نفسه لا يمر بنظام كلمات الأدمن أبدًا
             Text(
                 annotated,
-                fontFamily = UthmanicHafs,
+                fontFamily = pageFont,
                 fontSize = fontSize,
                 lineHeight = fontSize * 2.2f,
                 textAlign = TextAlign.Justify,
