@@ -472,10 +472,19 @@ class AppState(context: Context) {
     val local = me
     val uname = merged.username.ifBlank { local?.username ?: "" }
     val stored = store.loadProgress(uname) ?: db.loadProgress(uname)
+    val pendingNext = store.pendingCompletions()
+      .filter { it.optString("username").isBlank() ||
+        it.optString("username") == uname }
+      .map { item ->
+        val (ns, na, nk) = Quran.nextPosition(
+          item.optInt("surah"), item.optInt("ayah"),
+          item.optInt("khatma", merged.khatma))
+        Triple(ns, na, nk)
+      }
     val candidates = listOfNotNull(
       local?.let { Triple(it.surah, it.ayah, it.khatma) },
       stored,
-    )
+    ) + pendingNext
     for ((s, a, k) in candidates) {
       if (aheadOf(s, a, k, merged.surah, merged.ayah, merged.khatma)) {
         merged = merged.copy(surah = s, ayah = a, khatma = k)
@@ -665,12 +674,16 @@ class AppState(context: Context) {
     for (item in list) {
       val key = item.optString("idempotency_key")
       try {
-        if (item.isNull("nonce")) {
+        if (item.isNull("nonce") || item.optString("nonce").isBlank()) {
           val next = Api.readingNext()
           if (next.optInt("surah") == item.optInt("surah") &&
             next.optInt("ayah") == item.optInt("ayah")
           ) {
             item.put("nonce", next.strOf("nonce"))
+          } else {
+            // الخادم لسه ورا الإتمام ده: لا نرسل جسمًا ناقصًا يترفض
+            // 422 ويحجب الطابور؛ يفضل محفوظًا ويتعاد في المزامنة الجاية
+            break
           }
         }
         val res = Api.readingComplete(item)

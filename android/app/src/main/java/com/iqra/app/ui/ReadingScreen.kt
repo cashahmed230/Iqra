@@ -349,7 +349,7 @@ fun ReadingScreen(state: AppState) {
         else Quran.ayahLetters(ref.surah, ref.ayah) -
             if (Quran.basmalaOffset(ref.surah, ref.ayah) > 0)
                 Quran.lettersOf("بسم الله الرحمن الرحيم") else 0
-        val correct = totalLetters.coerceAtLeast(0)
+        val correct = totalLetters.coerceAtLeast(1)
         val duration = (finished - started).coerceAtLeast(1)
         val body = JSONObject()
             .put("nonce", nonce ?: JSONObject.NULL)
@@ -360,6 +360,8 @@ fun ReadingScreen(state: AppState) {
             .put("correct_letters", correct)
             .put("idempotency_key", UUID.randomUUID().toString())
             .put("device_id", state.store.deviceId)
+            .put("username", state.me?.username ?: "")
+            .put("khatma", state.me?.khatma ?: 1)
         // كتابة مسبقة على القرص + تقدم محلي فوري: الخروج أو قتل التطبيق
         // في أي لحظة لا يضيع الآية ولا يرجع بالموضع للبداية.
         state.store.addPending(body)
@@ -424,6 +426,8 @@ fun ReadingScreen(state: AppState) {
         if (playingReciter) { state.reciterPlayer.stop(); playingReciter = false }
         listenHighlightWord = -1
         sessionBroken = true
+        gate?.let { applyGateDecision(it.finish()) }
+        scope.launch { state.flushPending() }
         state.tilawa.stopSession()
         phase = ReadPhase.IDLE
         state.readingActive = false
@@ -719,6 +723,8 @@ fun ReadingScreen(state: AppState) {
             listenGen++; listenJob?.cancel(); listenJob = null
             if (playingReciter) { state.reciterPlayer.stop(); playingReciter = false }
             fallback?.stop(); fallback = null
+            gate?.let { applyGateDecision(it.finish()) }
+            scope.launch { state.flushPending() }
             runCatching { state.tilawa.stopSession() }
             phase = ReadPhase.IDLE
             state.readingActive = false
@@ -838,6 +844,7 @@ fun ReadingScreen(state: AppState) {
     DisposableEffect(Unit) {
         onDispose {
             listenJob?.cancel()
+            gate?.let { applyGateDecision(it.finish()) }
             state.tilawa.stopSession()
             state.reciterPlayer.stop()
             state.readingActive = false
