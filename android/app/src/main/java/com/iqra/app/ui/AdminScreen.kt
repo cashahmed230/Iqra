@@ -101,7 +101,6 @@ import com.iqra.app.data.egpText
 import com.iqra.app.data.fmt
 import com.iqra.app.data.items
 import com.iqra.app.data.longOf
-import com.iqra.app.data.prettyDate
 import com.iqra.app.data.relativeTime
 import com.iqra.app.data.remainingTime
 import com.iqra.app.data.strOf
@@ -1085,7 +1084,7 @@ fun AdminUserDialog(
               fmt(pos?.optInt("khatma", u.optInt("khatma", 1)) ?: 1))
             DetailRow("الحالة", if (banned) "محظور" else "شغال")
             u.strOf("created_at").takeIf { it.isNotBlank() }?.let {
-              DetailRow("سجل يوم", prettyDate(it))
+              DetailRow("سجل", relativeTime(it))
             }
             u.strOf("device_id").takeIf { it.isNotBlank() }?.let {
               DetailRow("الجهاز", it.take(18) + "…")

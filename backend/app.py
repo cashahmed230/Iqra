@@ -32,11 +32,11 @@ from pydantic import BaseModel, Field
 
 BASE = Path(__file__).resolve().parent
 CAIRO = ZoneInfo("Africa/Cairo")
-VERSION = "1.0.21"
+VERSION = "1.0.22"
 
 MONGODB_URI = os.environ.get("MONGODB_URI", "")
 JWT_SECRET = os.environ.get("JWT_SECRET", "")
-ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin-username-example").strip().lower()
+ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "ahmedhassn5566").strip().lower()
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 
 # folder = النسخة الخفيفة الأسرع (64/40kbps حيث وُجدت وتُحقّق منها

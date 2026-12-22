@@ -38,12 +38,14 @@ import java.net.URL
  * أي فشل (أول مرة بلا نت مثلًا) يرجع للنص الاحتياطي دون كسر القراءة.
  */
 private const val QVP_VERSION = "v0.8.0"
+// 1.0.22: مجلد كاش جديد عشان أي صفحة قديمة ما ترجعش بالشرطة
+private const val QVP_CACHE_DIR = "qvp-v0.8.0-noalif-1.0.22"
 private const val CDN_QVP = "https://cdn.quran.ws/qvp/$QVP_VERSION/"
 
 private fun pageFile(context: Context, pageNo: Int, ext: String): File {
     // كاش بإصدار ثابت لا يُكتب فوقه (دراسة 06: quran-svg/quran-ios):
     // تحديث المحرك يفتح مجلدًا جديدًا ولا يخلط صفحات إصدارين
-    val dir = File(context.filesDir, "qvp-$QVP_VERSION").apply { mkdirs() }
+    val dir = File(context.filesDir, QVP_CACHE_DIR).apply { mkdirs() }
     return File(dir, "%03d.%s".format(pageNo, ext))
 }
 
@@ -122,6 +124,7 @@ private fun preparePage(context: Context, pageNo: Int): QvpPage? {
         val page = runCatching {
             val p = QvpPage(qvp)
             if (qvl != null) runCatching { p.attachLetters(qvl) }
+            hideExtraStrokes(p)
             p
         }.getOrNull()
         SafeBoot.endNative(context, "qvp")
@@ -143,6 +146,23 @@ private fun preparePage(context: Context, pageNo: Int): QvpPage? {
  * يبدّل القنوات فيطلع الحبر شبه شفاف/أسود على ورقة المصحف السوداء.
  */
 private fun qvpColor(color: Color): Int = QvpColor.rgba(color.toArgb())
+
+/**
+ * طلب أحمد النهائي 1.0.22: الشرطة الزيادة (الألف الخنجرية omitted_alif)
+ * وأشباهها الصغيرة اللي بتظهر كشرطة (واو/ياء/نون صغيرة) تتشال من
+ * العرض خالص في كل حتة. إخفاء بصري فقط: نص الآيات وعدّ الحروف
+ * والجواهر والبوابة والتجويد كما هي. بنخفي وبنلوّن شفاف بطبقة عالية
+ * معًا، وبنعيد التثبيت بعد أي clearStyles/reveal/تلوين، لأن مسح
+ * الأنماط كان بيرجعها (اتحقق بمحرك الويب: clearStyles يعيد alpha).
+ */
+private val HIDDEN_MARKS = listOf("omitted_alif", "small_waw", "small_yaa", "small_noon")
+
+private fun hideExtraStrokes(p: QvpPage) {
+    for (mark in HIDDEN_MARKS) {
+        runCatching { p.hide(Selector.mark(mark)) }
+        runCatching { p.style(Selector.mark(mark), 0, 0, 99) }
+    }
+}
 
 /** ألوان تجويد بمفتاح صورة المصحف المرجعية */
 private fun tjColor(code: Char?): Int? = when (code) {
@@ -199,6 +219,7 @@ fun MushafEnginePage(
     // مقابض تلوين التجويد لكل كلمة لسه ما اتقالتش، عشان نشيل لون
     // الكلمة لحظة ما تتقال فتبهت، من غير مسح وإعادة تلوين الصفحة كلها
     val appliedTajweed = remember { mutableMapOf<String, List<Int>>() }
+    var strokesHiddenFor by remember { mutableStateOf<QvpPage?>(null) }
 
     fun engineIndex(p: QvpPage): Int =
         runCatching { p.findWord(curSurah, curAyah, curWord + 1) }.getOrDefault(-1)
@@ -209,6 +230,10 @@ fun MushafEnginePage(
         } else engineIndex(p)
 
     fun paint(p: QvpPage) {
+        if (strokesHiddenFor !== p) {
+            hideExtraStrokes(p)
+            strokesHiddenFor = p
+        }
         runCatching {
             p.setDefaultColor(
                 qvpColor(if (mushafDark) Color.White else Color(0xFF17150F)))
@@ -313,6 +338,10 @@ fun MushafEnginePage(
                 runCatching { p.moveHighlight(h, Target.word(hi)) }
             }
         }
+        if (strokesHiddenFor !== p) {
+            hideExtraStrokes(p)
+            strokesHiddenFor = p
+        }
         view?.invalidate()
     }
 
@@ -332,10 +361,9 @@ fun MushafEnginePage(
         if (loaded != null) runCatching {
             loaded.revealStop()
             loaded.clearStyles()
-            // طلب أحمد 1.0.21: إخفاء الألف الخنجرية (الشرطة الصغيرة فوق
-            // الحرف، علامة omitted_alif في المحرك) من العرض خالص.
-            // إخفاء بصري فقط: نص الآيات وعدّ الحروف والبوابة كما هي.
-            runCatching { loaded.hide(Selector.mark("omitted_alif")) }
+            strokesHiddenFor = null
+            hideExtraStrokes(loaded)
+            strokesHiddenFor = loaded
             loaded.clearHighlights()
             loaded.setDefaultColor(
                 qvpColor(if (mushafDark) Color.White else Color(0xFF17150F)))
@@ -355,6 +383,9 @@ fun MushafEnginePage(
                 )
             }
             runCatching { paint(loaded) }
+            hideExtraStrokes(loaded)
+            strokesHiddenFor = loaded
+            view?.invalidate()
             onReady(true)
             // تحضير السابقة والتالية محلّلة في الخلفية لقلب لحظي
             launch(Dispatchers.IO) {

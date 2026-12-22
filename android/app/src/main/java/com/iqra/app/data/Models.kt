@@ -81,18 +81,6 @@ fun egpShort(gems: Long, gemsPerEgp: Long = 5_000): String {
   else String.format(Locale.US, "%.2f ج", value)
 }
 
-/** تاريخ بسيط من ISO */
-fun prettyDate(iso: String): String {
-  if (iso.isBlank()) return ""
-  val date = iso.take(10)
-  val parts = date.split("-")
-  if (parts.size != 3) return iso.take(16)
-  val months = listOf("", "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
-    "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر")
-  val m = parts[1].toIntOrNull() ?: return date
-  return "${parts[2].toIntOrNull() ?: parts[2]} ${months.getOrElse(m) { "" }} ${parts[0]}"
-}
-
 /** وقت نسبي بالتوقيت الصح: منذ دقيقة/ساعة/يوم/شهر بدل التاريخ */
 fun relativeTime(iso: String): String {
   if (iso.isBlank()) return ""
@@ -103,7 +91,7 @@ fun relativeTime(iso: String): String {
       java.time.Instant.parse(iso).toEpochMilli()
     }.getOrDefault(0L)
   }
-  if (millis <= 0L) return prettyDate(iso)
+  if (millis <= 0L) return "" // مفيش تاريخ مكتوب خالص (أحمد 1.0.22)
   val seconds = ((System.currentTimeMillis() - millis) / 1000)
     .coerceAtLeast(0)
   fun unit(n: Long, one: String, two: String, few: String, many: String): String =
@@ -114,13 +102,15 @@ fun relativeTime(iso: String): String {
       else -> "منذ ${fmt(n)} $many"
     }
   return when {
-    seconds < 45 -> "الآن"
+    seconds < 60 -> unit(seconds, "ثانية", "ثانيتين", "ثواني", "ثانية")
     seconds < 90 -> "منذ دقيقة"
     seconds < 3600 -> unit(seconds / 60, "دقيقة", "دقيقتين", "دقائق", "دقيقة")
     seconds < 5400 -> "منذ ساعة"
     seconds < 86400 -> unit(seconds / 3600, "ساعة", "ساعتين", "ساعات", "ساعة")
     seconds < 172800 -> "منذ يوم"
-    seconds < 2592000 -> unit(seconds / 86400, "يوم", "يومين", "أيام", "يوم")
+    seconds < 604800 -> unit(seconds / 86400, "يوم", "يومين", "أيام", "يوم")
+    seconds < 1209600 -> "منذ أسبوع"
+    seconds < 2592000 -> unit(seconds / 604800, "أسبوع", "أسبوعين", "أسابيع", "أسبوع")
     seconds < 5184000 -> "منذ شهر"
     seconds < 31536000 -> unit(seconds / 2592000, "شهر", "شهرين", "شهور", "شهر")
     else -> unit(seconds / 31536000, "سنة", "سنتين", "سنين", "سنة")
@@ -146,12 +136,15 @@ fun remainingTime(iso: String): String {
       else -> "متبقي ${fmt(n)} $many"
     }
   return when {
+    seconds < 60 -> unit(seconds, "ثانية", "ثانيتين", "ثواني", "ثانية")
     seconds < 90 -> "متبقي دقيقة"
     seconds < 3600 -> unit(seconds / 60, "دقيقة", "دقيقتين", "دقائق", "دقيقة")
     seconds < 5400 -> "متبقي ساعة"
     seconds < 86400 -> unit(seconds / 3600, "ساعة", "ساعتين", "ساعات", "ساعة")
     seconds < 172800 -> "متبقي يوم"
-    seconds < 2592000 -> unit(seconds / 86400, "يوم", "يومين", "أيام", "يوم")
+    seconds < 604800 -> unit(seconds / 86400, "يوم", "يومين", "أيام", "يوم")
+    seconds < 1209600 -> "متبقي أسبوع"
+    seconds < 2592000 -> unit(seconds / 604800, "أسبوع", "أسبوعين", "أسابيع", "أسبوع")
     seconds < 5184000 -> "متبقي شهر"
     else -> unit(seconds / 2592000, "شهر", "شهرين", "شهور", "شهر")
   }

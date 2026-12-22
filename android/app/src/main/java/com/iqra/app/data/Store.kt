@@ -109,6 +109,20 @@ class Store(context: Context) {
     get() = safeBoolean("mushaf_dark", false)
     set(v) { prefs.edit().putBoolean("mushaf_dark", v).commit() }
 
+  // تذكير الورد الاختياري: مفعّل افتراضيًا كل ساعة (أحمد 1.0.22)
+  var reminderEnabled: Boolean
+    get() = safeBoolean("reminder_enabled", true)
+    set(v) { prefs.edit().putBoolean("reminder_enabled", v).commit() }
+
+  var reminderIntervalHours: Int
+    get() = safeInt("reminder_interval_hours", 1).coerceIn(1, 24)
+    set(v) { prefs.edit().putInt("reminder_interval_hours", v.coerceIn(1, 24)).commit() }
+
+  // وقت التسجيل لمرساة التذكير الثابت كل 24 ساعة
+  var registeredAtMs: Long
+    get() = runCatching { prefs.getLong("registered_at_ms", 0L) }.getOrDefault(0L)
+    set(v) { prefs.edit().putLong("registered_at_ms", v).commit() }
+
   var reciter: String
     get() = safeString("reciter")?.takeIf { it.isNotBlank() } ?: "Alafasy_64kbps"
     set(v) { prefs.edit().putString("reciter", v).commit() }

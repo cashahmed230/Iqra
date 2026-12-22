@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.iqra.app.audio.ReciterPlayer
 import com.iqra.app.audio.TilawaController
+import com.iqra.app.data.relativeTime
 import com.iqra.app.data.Api
 import com.iqra.app.data.ApiException
 import com.iqra.app.data.IqraDb
@@ -57,6 +58,8 @@ class AppState(context: Context) {
   var shape by mutableStateOf(runCatching { store.shape }.getOrDefault("emerald"))
   var reciter by mutableStateOf(runCatching { ReciterPlayer.normalizeFolder(store.reciter) }.getOrDefault("Alafasy_64kbps"))
   var mushafDark by mutableStateOf(runCatching { store.mushafDark }.getOrDefault(false))
+  var reminderEnabled by mutableStateOf(runCatching { store.reminderEnabled }.getOrDefault(true))
+  var reminderIntervalHours by mutableIntStateOf(runCatching { store.reminderIntervalHours }.getOrDefault(1))
   var broadcasts by mutableStateOf<List<JSONObject>>(emptyList())
   var unreadBroadcasts by mutableIntStateOf(0)
   // كاش شاشات محفوظ على الجهاز: الشاشة تفتح بآخر نسخة فورًا بلا
@@ -252,6 +255,7 @@ class AppState(context: Context) {
       }
     } }
     Api.token = store.token
+    runCatching { Reminder.schedule(appContext) }
     // تحميل القرآن والتجويد والصفحات كله عن الخيط الرئيسي: أول رسم لحظي
     scope.launch(kotlinx.coroutines.Dispatchers.IO) {
       // أي فشل تحميل بيانات لا ينهار بالإقلاع؛ الشاشة تفضل شغالة
@@ -400,6 +404,18 @@ class AppState(context: Context) {
     if (merged.username.isNotBlank()) {
       store.saveProgress(merged.username, merged.surah, merged.ayah, merged.khatma)
       db.saveProgress(merged.username, merged.surah, merged.ayah, merged.khatma, merged.gems, merged.totalGems)
+    }
+    // مرساة التذكير الثابت: وقت التسجيل من الخادم لو وصل
+    runCatching {
+      val created = json.optJSONObject("user")?.optString("created_at")
+        ?: json.optString("created_at")
+      val ms = runCatching {
+        java.time.OffsetDateTime.parse(created).toInstant().toEpochMilli()
+      }.getOrElse {
+        runCatching { java.time.Instant.parse(created).toEpochMilli() }.getOrDefault(0L)
+      }
+      if (ms > 0) store.registeredAtMs = ms
+      Reminder.schedule(appContext)
     }
     // أول ما نعرف إنه أدمن (من كاش أو رد خادم) نجهز لوحته في الخلفية
     if (merged.isAdmin && loggedIn && !adminPrefetchStarted) {
@@ -746,7 +762,7 @@ class AppState(context: Context) {
     if (adminUsersPrimed) {
       list.filter { it.strOf("username", "user") !in knownUserIds }.forEach { u ->
         Notifier.show(appContext, "مستخدم جديد سجل في إقرأ",
-          "${u.strOf("username", "user")} عمل حساب جديد دلوقتي",
+          "${u.strOf("username", "user")} عمل حساب جديد • ${relativeTime(u.strOf("created_at"))}",
           ("user_" + u.strOf("username", "user")).hashCode())
       }
     }
@@ -767,7 +783,7 @@ class AppState(context: Context) {
         Notifier.show(
           appContext,
           "طلب سحب جديد في إقرأ",
-          "${w.strOf("username", "user")} طلب سحب ${w.longOf("amount_gems", "gems", "amount")} جوهرة",
+          "${w.strOf("username", "user")} طلب سحب ${w.longOf("amount_gems", "gems", "amount")} جوهرة • ${relativeTime(w.strOf("created_at"))}",
           ("wd_" + w.strOf("id", "_id")).hashCode(),
         )
       }

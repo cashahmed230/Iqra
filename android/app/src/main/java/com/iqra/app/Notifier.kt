@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -40,7 +41,8 @@ object Notifier {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
     val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-      .setSmallIcon(android.R.drawable.ic_dialog_info)
+      .setSmallIcon(R.mipmap.ic_launcher)
+      .setLargeIcon(BitmapFactory.decodeResource(context.resources, R.drawable.login_hero))
       .setContentTitle(AppTexts.transform(title))
       .setContentText(AppTexts.transform(body))
       .setStyle(NotificationCompat.BigTextStyle().bigText(AppTexts.transform(body)))

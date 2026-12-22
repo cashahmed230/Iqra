@@ -163,7 +163,7 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendTajweedWord(
 ) {
     var prevBase = ' '
     for (c in word) {
-        if (c == '\u0670') continue // ألف خنجرية مخفية بعرض أحمد 1.0.21
+        if (c in setOf('\u0670','\u06E5','\u06E6','\u06E8')) continue // شرطة زيادة مخفية بعرض أحمد 1.0.22
         // اللون على الحرف الأساسي فقط؛ علامات التشكيل الصغيرة تفضل
         // بلون الحبر حتى لا تظهر علامات برتقالية شاذة فوق الحروف
         val isBase = c in '\u0621'..'\u064A' || c == '\u0671'
@@ -949,14 +949,14 @@ fun ReadingScreen(state: AppState) {
                                         val render: androidx.compose.ui.text.AnnotatedString.Builder.() -> Unit = {
                                             if (allah) {
                                                 withStyle(SpanStyle(color = (if (state.mushafDark) Color(0xFFFF5252) else AllahRed).copy(alpha = alpha))) {
-                                                    append(word.replace("\u0670", ""))
+                                                    append(word.filterNot { it in setOf('\u0670','\u06E5','\u06E6','\u06E8') })
                                                 }
                                             } else if (segments != null) {
                                                 segments.forEach { (text, code) ->
                                                     // الحرف الأساسي يتلون، وعلامات
                                                     // التشكيل تفضل بلون الحبر
                                                     text.forEach { c ->
-                                                        if (c == '\u0670') return@forEach // ألف خنجرية مخفية بعرض أحمد 1.0.21
+                                                        if (c in setOf('\u0670','\u06E5','\u06E6','\u06E8')) return@forEach // شرطة زيادة مخفية 1.0.22
                                                         val isBase = c in '\u0621'..'\u064A' || c == '\u0671'
                                                         val ink = if (state.mushafDark) Color.White else MushafInk
                                                         val col = if (state.mushafDark) ink else if (isBase) tajweedColor(code, ink) else ink

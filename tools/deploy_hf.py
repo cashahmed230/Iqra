@@ -2,7 +2,7 @@
 
 التوكن من متغير البيئة HF_TOKEN فقط، لا يُكتب في ملف ولا يُطبع.
 التشغيل: HF_TOKEN=... python3 tools/deploy_hf.py
-يرفع الخادم/الموقع وAPK 1.0.21، ثم يختبر health ورابط APK بطلب جزئي.
+يرفع الخادم/الموقع وAPK 1.0.22، ثم يختبر health ورابط APK بطلب جزئي.
 """
 import os
 import sys
@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 REPO = "ahmedhassn5513/Iqra"
-APK = ROOT / "iqra-v1.0.21-arm64.apk"
+APK = ROOT / "iqra-v1.0.22-arm64.apk"
 
 
 def main():
@@ -28,12 +28,12 @@ def main():
     api = HfApi(token=token)
     api.upload_folder(
         repo_id=REPO, repo_type="space", folder_path=str(ROOT / "backend"),
-        commit_message="اقراء 1.0.21: إصلاحات تطبيق وموقع وخادم",
+        commit_message="اقراء 1.0.22: إصلاحات تطبيق وموقع وخادم",
         ignore_patterns=["__pycache__/*", "scripts/__pycache__/*"],
     )
     api.upload_file(
         repo_id=REPO, repo_type="space", path_or_fileobj=str(APK),
-        path_in_repo=APK.name, commit_message="اقراء 1.0.21 APK",
+        path_in_repo=APK.name, commit_message="اقراء 1.0.22 APK",
     )
     print("uploaded; waiting for space rebuild...")
     for _ in range(60):
@@ -43,7 +43,7 @@ def main():
                     "https://ahmedhassn5513-iqra.hf.space/health", timeout=15) as r:
                 body = r.read().decode()
             print("health:", body)
-            if '"1.0.21"' in body:
+            if '"1.0.22"' in body:
                 break
         except Exception as e:
             print("health not ready:", type(e).__name__)

@@ -99,7 +99,6 @@ import com.iqra.app.data.egpText
 import com.iqra.app.data.fmt
 import com.iqra.app.data.items
 import com.iqra.app.data.longOf
-import com.iqra.app.data.prettyDate
 import com.iqra.app.data.relativeTime
 import com.iqra.app.data.remainingTime
 import com.iqra.app.data.strOf
@@ -1399,6 +1398,69 @@ fun SettingsScreen(state: AppState) {
           state.mushafDark = it
           state.saveSettings()
         })
+      }
+    }
+
+    Spacer(Modifier.height(12.dp))
+    GlassCard(Modifier.fillMaxWidth()) {
+      Column(Modifier.padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Icon(Icons.Rounded.Notifications,
+            contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+          Spacer(Modifier.width(12.dp))
+          Column(Modifier.weight(1f)) {
+            Text("تذكير", fontWeight = FontWeight.SemiBold)
+            Text(
+              if (state.reminderEnabled)
+                "هنفكرك تكمل قراءتك كل ${state.reminderIntervalHours} ساعة"
+              else "التذكير متعطل، وباقي الإشعارات شغالة زي ما هي",
+              fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+          Switch(checked = state.reminderEnabled, onCheckedChange = {
+            state.reminderEnabled = it
+            state.store.reminderEnabled = it
+            com.iqra.app.Reminder.schedule(state.appContext)
+          })
+        }
+        if (state.reminderEnabled) {
+          Spacer(Modifier.height(10.dp))
+          var reminderMenu by remember { mutableStateOf(false) }
+          val reminderOptions = listOf(
+            1 to "كل ساعة", 3 to "كل ٣ ساعات", 6 to "كل ٦ ساعات",
+            12 to "كل ١٢ ساعة", 24 to "كل يوم",
+          )
+          Box(Modifier.fillMaxWidth()) {
+            Card(
+              Modifier.fillMaxWidth().clickable { reminderMenu = true },
+              shape = RoundedCornerShape(14.dp),
+            ) {
+              Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                  reminderOptions.firstOrNull { it.first == state.reminderIntervalHours }?.second
+                    ?: "كل ساعة",
+                  fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("▾", fontSize = 18.sp,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+            }
+            DropdownMenu(expanded = reminderMenu,
+              onDismissRequest = { reminderMenu = false }) {
+              reminderOptions.forEach { (hours, label) ->
+                DropdownMenuItem(
+                  text = { Text(label,
+                    fontWeight = if (state.reminderIntervalHours == hours)
+                      FontWeight.Bold else FontWeight.Normal) },
+                  onClick = {
+                    state.reminderIntervalHours = hours
+                    state.store.reminderIntervalHours = hours
+                    com.iqra.app.Reminder.schedule(state.appContext)
+                    reminderMenu = false
+                  },
+                )
+              }
+            }
+          }
+        }
       }
     }
 
