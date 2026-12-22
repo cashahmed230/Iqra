@@ -26,7 +26,7 @@ import kotlinx.coroutines.delay
 /**
  * بنر Monetag ثابت فوق شريط التنقل فقط.
  * WebView واحد معزول، تحميل كسول، وبلا دوّار أو رسائل.
- * داخل القرآن/القراءة يختفي ويتوقف، ولا يعيد تحميل نفسه عند التنقل.
+ * وقت جلسة الميكروفون يختفي مع التنقل ويتوقف، ولا يعيد تحميل نفسه عند التنقل.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -55,7 +55,6 @@ fun FixedAdBanner(visible: Boolean) {
         allowUniversalAccessFromFileURLs = false
         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         safeBrowsingEnabled = true
-        userAgentString = "$userAgentString IqraAndroid/1.0.31"
       }
       CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
       setDownloadListener { _, _, _, _, _ -> Unit }
@@ -107,7 +106,7 @@ fun FixedAdBanner(visible: Boolean) {
     }
   }
 
-  Box(Modifier.fillMaxWidth().height(if (visible) 62.dp else 0.dp)) {
-    AndroidView(factory = { webView }, modifier = Modifier.fillMaxWidth().height(62.dp))
+  Box(Modifier.fillMaxWidth().height(if (visible) 90.dp else 0.dp)) {
+    AndroidView(factory = { webView }, modifier = Modifier.fillMaxWidth().height(90.dp))
   }
 }

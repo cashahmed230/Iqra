@@ -85,7 +85,6 @@ import com.iqra.app.data.RECITERS
 import com.iqra.app.data.fmt
 import com.iqra.app.data.reciterName
 import com.iqra.app.data.strOf
-import com.iqra.app.audio.FallbackRecognizer
 import com.iqra.app.audio.GateAyah
 import com.iqra.app.audio.GateCandidate
 import com.iqra.app.audio.GateChecker
@@ -220,7 +219,6 @@ fun ReadingScreen(state: AppState) {
     var sessionBroken by remember { mutableStateOf(false) }
     var lowAudio by remember { mutableStateOf(false) }
     var dbSessionId by remember { mutableStateOf(-1L) }
-    var fallback by remember { mutableStateOf<FallbackRecognizer?>(null) }
     var segmentEnd by remember { mutableStateOf(AyahRef(1, 1)) }
 
     val ayahStart = remember { mutableMapOf<String, Long>() }
@@ -580,24 +578,21 @@ fun ReadingScreen(state: AppState) {
         )
     }
 
-    fun startSegment(from: AyahRef) {
-        // مقطع أطول يقلل قلب الجلسة؛ البوابة نفسها لا تعتمد على طول المقطع.
+    suspend fun startSegmentNow(from: AyahRef): Boolean {
         val endAyah = minOf(Quran.ayahCount(from.surah), from.ayah + 39)
         segmentEnd = AyahRef(from.surah, endAyah)
+        return runCatching {
+            state.tilawa.startPassage(
+                scope = scope, surah = from.surah, fromAyah = from.ayah, toAyah = endAyah,
+                onPosition = { event -> scope.launch(eventDispatcher) { onPosition(event) } },
+                onChecker = { event -> scope.launch(eventDispatcher) { onChecker(event) } },
+                onError = { msg -> scope.launch { breakSession(msg) } },
+            )
+        }.getOrDefault(false)
+    }
+    fun startSegment(from: AyahRef) {
         scope.launch {
-            runCatching {
-                state.tilawa.startPassage(
-                    scope = scope,
-                    surah = from.surah,
-                    fromAyah = from.ayah,
-                    toAyah = endAyah,
-                    onPosition = { event -> scope.launch(eventDispatcher) { onPosition(event) } },
-                    onChecker = { event -> scope.launch(eventDispatcher) { onChecker(event) } },
-                    onError = { msg -> scope.launch { breakSession(msg) } },
-                )
-            }.onFailure {
-                breakSession("معرفناش نشغّل محرك التلاوة. اتأكد من النت أول مرة ومن إذن الميكروفون، وحاول تاني")
-            }
+            if (!startSegmentNow(from)) breakSession("معرفناش نشغّل محرك التلاوة. اتأكد من النت أول مرة ومن إذن الميكروفون، وحاول تاني")
         }
     }
 
@@ -613,76 +608,6 @@ fun ReadingScreen(state: AppState) {
     }
 
 
-    // محرك احتياطي: مطابقة متوقع مقابل منطوق كلمة كلمة بالترتيب داخل
-    // نفس البوابة الصارمة؛ كلمة لم تُقل لا تُتجاوز أبدًا.
-    fun normalizeWord(w: String): String = w
-        .filter { it in '\u0621'..'\u064A' || it == '\u0671' }
-        .replace('\u0671', '\u0627').replace('\u0622', '\u0627')
-        .replace('\u0623', '\u0627').replace('\u0625', '\u0627')
-        .replace('\u0629', '\u0647').replace('\u0649', '\u064A')
-        .replace('\u0624', '\u0648').replace('\u0626', '\u064A')
-
-    fun wordMatches(spoken: String, expected: String): Boolean {
-        val a = normalizeWord(spoken)
-        val b = normalizeWord(expected)
-        if (a.isEmpty() || b.isEmpty()) return false
-        if (a == b) return true
-        if (kotlin.math.abs(a.length - b.length) > 1) return false
-        // مسافة تحرير 1 لكلمات أطول من 3 حروف (تسامح صوتي بلا تجويد)
-        if (b.length <= 3) return false
-        var diff = 0
-        val n = minOf(a.length, b.length)
-        for (i in 0 until n) if (a[i] != b[i]) diff++
-        return diff + kotlin.math.abs(a.length - b.length) <= 1
-    }
-
-    fun onFallbackWords(words: List<String>) {
-        if (playingReciter || phase != ReadPhase.LISTENING) return
-        val g = gate ?: return
-        for (spoken in words) {
-            val ref = AyahRef(curSurah, curAyah)
-            val offset = Quran.basmalaOffset(ref.surah, ref.ayah)
-            val expected = Quran.words(ref.surah, ref.ayah)
-                .getOrNull(offset + curWord) ?: break
-            if (!wordMatches(spoken, expected)) continue
-            val wordRef = GateWord(ref.surah, ref.ayah, curWord + 1)
-            applyGateDecision(
-                g.onPosition(
-                    GatePosition(
-                        timeMs = System.currentTimeMillis(),
-                        state = "locked",
-                        expected = wordRef,
-                        candidate = GateCandidate(wordRef, wordRef, wordRef),
-                    )
-                )
-            )
-        }
-    }
-
-    fun startFallbackSession() {
-        gate = gate ?: newGate(curRef)
-        doneAyahs = emptySet()
-        attemptByRef.clear()
-        curWord = gate?.acceptedWords ?: curWord
-        ayahStart[curRef.key] = System.currentTimeMillis()
-        dbSessionId = state.db.startSession(state.me?.username ?: "", curSurah, curAyah)
-        val fb = FallbackRecognizer(
-            context,
-            onWords = { words -> scope.launch(eventDispatcher) { onFallbackWords(words) } },
-            onUnavailable = {
-                phase = ReadPhase.IDLE
-                state.readingActive = false
-                statusText = "معرفناش نشغّل محرك التلاوة. اتأكد من النت أول مرة ومن إذن الميكروفون، وحاول تاني"
-            },
-        )
-        fallback = fb
-        if (fb.start()) {
-            phase = ReadPhase.LISTENING
-            state.readingActive = true
-            statusText = ""
-        }
-    }
-
     fun startSession() {
         if (!state.isOnline) return // لازم نت (أحمد 1.0.25)
         listenGen++
@@ -691,6 +616,10 @@ fun ReadingScreen(state: AppState) {
             state.reciterPlayer.stop(); playingReciter = false
         }
         sessionBroken = false
+        // أول ضغطة تتحرك فورًا (1.0.34): PREPARING تزامنيًا قبل أي
+        // تعليق، فالزرار ينبض والضغطة التانية ما تلغيش البدء الأول.
+        phase = ReadPhase.PREPARING
+        state.readingActive = true
         val gen = listenGen
         sessionJob?.cancel()
         sessionJob = scope.launch {
@@ -724,13 +653,20 @@ fun ReadingScreen(state: AppState) {
                 dbSessionId = state.db.startSession(
                     state.me?.username ?: "", curSurah, curAyah,
                 )
-                startSegment(curRef)
+                // ما نقولش LISTENING إلا والمسجل شغال فعليًا
+                if (!startSegmentNow(curRef)) throw IllegalStateException("recorder unavailable")
+                if (gen != listenGen) return@launch
                 phase = ReadPhase.LISTENING
                 state.readingActive = true
                 statusText = ""
             } catch (e: Exception) {
-                // Tilawa تعذر: محرك احتياطي بنفس البوابة الصارمة
-                if (gen == listenGen) startFallbackSession()
+                // النموذج الكبير وحده (أحمد 1.0.33): مفيش احتياطي،
+                // والميكروفون ما يفتحش على محرك ميت.
+                if (gen == listenGen) {
+                    phase = ReadPhase.IDLE
+                    state.readingActive = false
+                    statusText = "محرك التلاوة لسه بيجهز، استنى لحظات ودوس الميكروفون تاني"
+                }
             }
         }
     }
@@ -741,8 +677,7 @@ fun ReadingScreen(state: AppState) {
         if (!state.isOnline && phase != ReadPhase.IDLE) {
             listenGen++; listenJob?.cancel(); listenJob = null
             if (playingReciter) { state.reciterPlayer.stop(); playingReciter = false }
-            fallback?.stop(); fallback = null
-            gate?.let { applyGateDecision(it.finish()) }
+                        gate?.let { applyGateDecision(it.finish()) }
             scope.launch { state.flushPending() }
             runCatching { state.tilawa.stopSession() }
             phase = ReadPhase.IDLE
@@ -760,8 +695,7 @@ fun ReadingScreen(state: AppState) {
         listenJob?.cancel(); listenJob = null
         if (playingReciter) { state.reciterPlayer.stop(); playingReciter = false }
         listenHighlightWord = -1
-        fallback?.stop(); fallback = null
-        runCatching { state.tilawa.stopSession() }
+                runCatching { state.tilawa.stopSession() }
         phase = ReadPhase.IDLE
         state.readingActive = false
         val g = gate
@@ -777,8 +711,7 @@ fun ReadingScreen(state: AppState) {
 
     fun resumeAfterReciter() {
         if (phase != ReadPhase.LISTENING) return
-        fallback?.resume()
-        // استئناف فوري على نفس جلسة Tilawa الحية (ذيل كتم 400ms داخلها)
+                // استئناف فوري على نفس جلسة Tilawa الحية (ذيل كتم 400ms داخلها)
         runCatching { state.tilawa.resumeListening() }
     }
 
@@ -806,8 +739,7 @@ fun ReadingScreen(state: AppState) {
         playingReciter = true // حراسة تزامنية فورية قبل أي صوت أو تعليق
         if (phase == ReadPhase.LISTENING) {
             runCatching { state.tilawa.pauseListening() }
-            fallback?.pause()
-        }
+                    }
         listenJob = scope.launch {
             val fromCursor = phase == ReadPhase.LISTENING && !fullAyah
             val finishListen = {
@@ -853,8 +785,7 @@ fun ReadingScreen(state: AppState) {
             listenGen++
             sessionJob?.cancel(); sessionJob = null
             listenJob?.cancel(); listenJob = null
-            fallback?.stop(); fallback = null
-            gate?.let { applyGateDecision(it.finish()) }
+                        gate?.let { applyGateDecision(it.finish()) }
             gate = null
             runCatching { state.tilawa.stopSession() }
             state.reciterPlayer.stop()

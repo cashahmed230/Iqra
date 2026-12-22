@@ -64,6 +64,7 @@ data class GateDecision(
 class StrictReadingGate(
     private val ayahs: List<GateAyah>,
     start: GateAyah,
+    startWord: Int = 0,
 ) {
     init {
         require(ayahs.isNotEmpty()) { "gate needs ayahs" }
@@ -86,7 +87,9 @@ class StrictReadingGate(
         }
     }
 
-    private var pointer: Int = ayahStartIndex[indexOfAyah(start)]
+    // استئناف عند نفس الكلمة بعد خروج ودخول (أحمد 1.0.30)
+    private var pointer: Int = ayahStartIndex[indexOfAyah(start)] +
+        startWord.coerceIn(0, ayahs[indexOfAyah(start)].wordCount)
     private var boundaryCursor: Int = indexOfAyah(start)
 
     private val completedAwaitingReview = linkedSetOf<Int>()
@@ -154,10 +157,9 @@ class StrictReadingGate(
                 boundaryCursor++
                 continue
             }
-            if (isDirty(ai)) {
-                heldCompletions.add(ai)
-                break // لا نتجاوز آية موقوفة للمراجعة حتى لا تختل سلسلة الجواهر
-            }
+            // جواهر وقتي فورًا لحظيًا (أحمد 1.0.30): آية عدّاها المؤشر
+            // كلمة كلمة بالترتيب إتمامها يطلع فورًا ولا يتحجز بشبهة
+            // Checker؛ الغلط أصلًا لا يحرّك المؤشر فلا يعدي للي بعدها.
             heldCompletions.remove(ai)
             completedAwaitingReview.add(ai)
             out.add(ayahs[ai])
@@ -186,11 +188,16 @@ class StrictReadingGate(
         // المؤشر يقف عند أبعد نقطة وصلها ويكمل عادي من هناك.
 
         val candidate = event.candidate
-        if (event.state != "locked" || candidate == null || event.hold != null ||
-            event.spanHold
-        ) {
+        if (event.state != "locked" || candidate == null) {
             return GateDecision(invalidated = invalidated, changed = changed)
         }
+        // إصلاح وقوف «تنظرون» وأشباهها (1.0.33): المحرك كان يبعت
+        // الكلمة الصح ملتقطة locked لكن مع hold/spanHold (تردد
+        // نطقي في ظ/ن)، فالبوابة ترمي الحدث كله والمؤشر يقف مهما
+        // كررها صح. دلوقتي hold ما يمنعش تقدمًا صغيرًا (كلمة أو
+        // اتنين) مداه بيغطي الكلمة المطلوبة؛ القفز والغلط الواضح
+        // لسه مرفوضين بفحوص المدى وexpected والزمن تحت.
+        val held = event.hold != null || event.spanHold
 
         val endIdx = wordIndex[candidate.word] ?: return GateDecision(
             invalidated = invalidated, changed = changed, rejectedJump = true,
@@ -237,6 +244,9 @@ class StrictReadingGate(
 
         val advance = endIdx + 1 - pointer
         if (advance <= 0) return GateDecision(invalidated = invalidated, changed = changed)
+        if (held && advance > 2) {
+            return GateDecision(invalidated = invalidated, changed = changed)
+        }
 
         // حماية إضافية من مدى مُلصق غلط يغطي آية طويلة في زمن مستحيل:
         // القراءة السريعة الصحيحة المتجمعة تمر لأن زمن الصوت نفسه يكفيها.
@@ -305,7 +315,9 @@ class StrictReadingGate(
                     return GateDecision()
                 }
                 suspectedDue[event.id] = event
-                if (event.timeMs > 0) suspectedSinceMs[event.id] = event.timeMs
+                // مهلة الحسم بساعة الحائط لا بزمن الصوت: خلطهما كان
+                // يجعل الشبهة إما تنتهي فورًا أو تحجز الإتمام للأبد.
+                suspectedSinceMs[event.id] = System.currentTimeMillis()
                 GateDecision(changed = true)
             }
             "confirmed" -> {
@@ -318,12 +330,14 @@ class StrictReadingGate(
                 // (دوشة/كلام جنبه) يتحسم بالمهلة، وبثقة عالية
                 // (غلط واضح) يفضل محجوز لحد ما يتحسم بقراءة صح
                 // (resolved) فلا جواهر عن غلط، والتقدم ثابت.
-                val threshold = if (event.errorClass.lowercase()
-                        .startsWith("consonant_")) 0.80 else 0.60
                 suspectedDue[event.id] = event
-                if (event.confidence in 0.0..threshold && event.timeMs > 0) {
-                    suspectedSinceMs[event.id] = event.timeMs
-                }
+                // سبب ضياع جواهر أحمد المتكرر (1.0.30): خطأ Checker
+                // «مؤكد» عالي الثقة كان يحجز إتمام آية كاملة للأبد
+                // بلا مهلة، فلا جواهر ولا تقدم بعد الخروج والدخول.
+                // الحجز مؤقت بساعة الحائط؛ لو القارئ كمّل بالترتيب
+                // وعدّى الآية فدليل الكلمات الإيجابي أقوى من إشارة
+                // Checker واحدة قد تكون دوشة أو كلامًا جانبيًا.
+                suspectedSinceMs[event.id] = System.currentTimeMillis()
                 GateDecision(changed = true)
             }
             else -> GateDecision()
@@ -370,9 +384,10 @@ class StrictReadingGate(
     }
 
     fun finish(): GateDecision {
-        // الشبهات منخفضة الثقة بس تُنسى عند الإيقاف؛ المحجوز بغلط
-        // مؤكد عالي الثقة يفضل محجوزًا فلا جواهر عنه ولا رجوع لورا.
-        suspectedDue.entries.removeAll { it.key in suspectedSinceMs }
+        // عند الإيقاف: آية عدّاها المؤشر كلمة كلمة بالترتيب إتمامها
+        // لا يضيع بسبب شبهة/خطأ Checker لم يتحسم. ده الحل النهائي
+        // لضياع الجواهر المتكرر؛ القفز أصلًا لا يحرّك المؤشر.
+        suspectedDue.clear()
         suspectedSinceMs.clear()
         suspectedCountByAyah.clear()
         // سبب ضياع آخر آية (أحمد 1.0.26): تقدم متجمع معلّق للتأكيد

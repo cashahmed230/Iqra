@@ -32,7 +32,7 @@ from pydantic import BaseModel, Field
 
 BASE = Path(__file__).resolve().parent
 CAIRO = ZoneInfo("Africa/Cairo")
-VERSION = "1.0.31"
+VERSION = "1.0.34"
 
 MONGODB_URI = os.environ.get("MONGODB_URI", "")
 JWT_SECRET = os.environ.get("JWT_SECRET", "")
@@ -1683,14 +1683,16 @@ def _log_view(r: dict) -> dict:
 async def admin_user_log(username: str, user: dict = Depends(admin_user)):
     target = username.lower()
     month_ago = now() - timedelta(days=30)
+    # اللي فات عليه شهر يتحذف عند الكل (أحمد 1.0.32)، فوق TTL التلقائي
+    await db.user_log.delete_many({"created_at": {"$lt": month_ago}})
     rows = await db.user_log.find(
         {"username": target, "created_at": {"$gte": month_ago}}
-    ).sort("created_at", -1).limit(300).to_list(300)
+    ).sort("created_at", -1).to_list(None)
     if not rows:  # لوج قديم من دفتر الجواهر قبل مجموعة اللوج
         old = await db.ledger.find(
             {"username": target, "type": "reading",
              "created_at": {"$gte": month_ago}}
-        ).sort("created_at", -1).limit(300).to_list(300)
+        ).sort("created_at", -1).to_list(None)
         rows = [{"kind": "reading", "gems": r.get("delta"),
                  "surah": r.get("surah"), "ayah": r.get("ayah"),
                  "duration_ms": r.get("duration_ms"),
@@ -2096,10 +2098,29 @@ async def ad_banner():
     html = f"""<!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>إعلان</title><style>
-html,body{{margin:0;padding:0;width:100%;height:62px;overflow:hidden;background:transparent}}
-body{{display:flex;align-items:center;justify-content:center}}
-</style></head><body>{script}</body></html>"""
+<title>إعلان</title>{script}<style>
+html,body{{margin:0;padding:0;width:100%;min-height:90px;background:transparent}}
+</style></head><body></body></html>"""
+    return Response(html, media_type="text/html", headers={
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+    })
+
+
+MONETAG_VIDEO_SCRIPT = "<script>(function(s){s.dataset.zone='12549487',s.src='https://n6wxm.com/vignette.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>"
+
+
+@app.get("/ad/video")
+async def ad_video():
+    settings = await get_settings()
+    script = MONETAG_VIDEO_SCRIPT if settings.get("ads_enabled", True) else ""
+    html = f"""<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>إعلان</title>{script}<style>
+html,body{{margin:0;padding:0;width:100%;height:100%;background:#000}}
+</style></head><body></body></html>"""
     return Response(html, media_type="text/html", headers={
         "Cache-Control": "no-store",
         "X-Content-Type-Options": "nosniff",

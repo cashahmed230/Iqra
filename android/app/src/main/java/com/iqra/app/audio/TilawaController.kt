@@ -87,7 +87,7 @@ class TilawaController(private val context: Context) {
               tilawa = Tilawa.create(
                 context.applicationContext,
                 TilawaOptions(
-                  tier = "lite",
+                  tier = "full",
                   providers = listOf("cpu"),
                   telemetry = false,
                   onProgress = { p ->
@@ -123,9 +123,8 @@ class TilawaController(private val context: Context) {
     onPosition: (event: TilawaEvent.Position) -> Unit,
     onChecker: (event: TilawaEvent.Checker) -> Unit,
     onError: (String) -> Unit,
-  ) {
-    // بلا رسالة تجهيز أبدًا عند الميكروفون (أحمد 1.0.26)
-    val engine = tilawa ?: run { onError(""); return }
+  ): Boolean {
+    val engine = tilawa ?: run { onError(""); return false }
     stopSession()
     val gen = generation
     val s = withContext(Dispatchers.Default) { engine.startMemorization(
@@ -133,17 +132,18 @@ class TilawaController(private val context: Context) {
       SessionPolicy(
         // حساسية تتبع أعلى في الدوشة/الصوت الواطي؛ البوابة الصارمة
         // هي اللي تحمي التقدم، لا عتبة المحرك وحدها.
-        minConfidence = 0.25,
+        confirm = SessionPolicy.Confirm.AfterNextWord,
+        minConfidence = 0.6,
         countSelfCorrections = false,
         // الصرامة في حروف الكلمة فقط: بدائل الحروف، بلا تشكيل/شدة/مد/غنة.
-        pronunciation = SessionPolicy.Pronunciation.Only(
-          StrictReadingGate.CONSONANT_CLASSES
-        ),
+        // Pronunciation مطفي (فريق البحث): حمل وإنذارات كاذبة،
+        // وبوابتنا حروف الكلمة بلا تجويد.
+        pronunciation = SessionPolicy.Pronunciation.Only(emptyList()),
       ),
     ) }
     if (gen != generation) {
       runCatching { s.dispose() }
-      return
+      return false
     }
     session = s
     muted = false
@@ -162,7 +162,7 @@ class TilawaController(private val context: Context) {
         if (gen == generation) onError("حصلت مشكلة في محرك التلاوة، جرّب تاني")
       }
     }
-    startRecorder(s, gen, onError)
+    return startRecorder(s, gen, onError)
   }
 
   @SuppressLint("MissingPermission") // الإذن يُطلب ويُتحقق منه في الشاشة قبل البدء
@@ -170,7 +170,7 @@ class TilawaController(private val context: Context) {
     s: TilawaSession,
     gen: Int,
     onError: (String) -> Unit,
-  ) {
+  ): Boolean {
     val minBuffer = AudioRecord.getMinBufferSize(
       SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
     )
@@ -184,7 +184,7 @@ class TilawaController(private val context: Context) {
     if (rec.state != AudioRecord.STATE_INITIALIZED) {
       runCatching { rec.release() }
       onError("معرفناش نشغّل الميكروفون، اتأكد من إذن الميكروفون وحاول تاني")
-      return
+      return false
     }
     recorder = rec
     // مؤثرات الجهاز لو متاحة: كسب تلقائي وكتم ضوضاء وصدى، فوق
@@ -204,7 +204,12 @@ class TilawaController(private val context: Context) {
     runCatching { rec.startRecording() }.onFailure {
       recording = false
       onError("معرفناش نشغّل الميكروفون، اتأكد من إذن الميكروفون وحاول تاني")
-      return
+      return false
+    }
+    if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+      recording = false; runCatching { rec.release() }; recorder = null
+      onError("معرفناش نشغّل الميكروفون، اتأكد من إذن الميكروفون وحاول تاني")
+      return false
     }
     readerThread = Thread({
       val shorts = ShortArray(FRAME_SAMPLES)
@@ -226,6 +231,7 @@ class TilawaController(private val context: Context) {
       isDaemon = true
       start()
     }
+    return true
   }
 
   private fun stopRecorder() {

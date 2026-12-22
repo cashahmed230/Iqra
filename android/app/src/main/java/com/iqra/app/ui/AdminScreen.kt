@@ -2341,66 +2341,88 @@ private fun AdminTextCard(
 
 @Composable
 private fun AdminUserLog(username: String) {
+  var open by remember(username) { mutableStateOf(false) }
   var data by remember(username) { mutableStateOf<JSONObject?>(null) }
-  LaunchedEffect(username) {
-    data = runCatching { Api.adminUserLog(username) }.getOrNull()
+  LaunchedEffect(username, open) {
+    if (open && data == null) {
+      data = runCatching { Api.adminUserLog(username) }.getOrNull()
+    }
   }
-  Row(verticalAlignment = Alignment.CenterVertically) {
-    Icon(Icons.Rounded.Warning, contentDescription = null,
-      tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-    Spacer(Modifier.width(7.dp))
-    Text("اللوج (أحدث شهر بس)", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+  Button(
+    onClick = { open = true },
+    modifier = Modifier.fillMaxWidth().height(52.dp),
+    shape = RoundedCornerShape(13.dp),
+  ) {
+    Icon(Icons.Rounded.Warning, contentDescription = null, modifier = Modifier.size(20.dp))
+    Spacer(Modifier.width(8.dp))
+    Text("اللوج", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
   }
-  Spacer(Modifier.height(8.dp))
-  val d = data
-  if (d == null) {
-    Text("بنجهز اللوج…", fontSize = 13.sp,
-      color = MaterialTheme.colorScheme.onSurfaceVariant)
-    return
-  }
-  Text("جمع النهاردة ${fmt(d.longOf("gems_today"))} جوهرة في ${fmt(d.longOf("ayahs_today"))} آية",
-    fontSize = 14.sp, fontWeight = FontWeight.Bold)
-  Spacer(Modifier.height(10.dp))
-  Text("سحبه", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
-  Spacer(Modifier.height(6.dp))
-  val ws = d.optJSONObject("withdraw_stats")
-  listOf("today" to "النهاردة", "week" to "الأسبوع",
-         "month" to "الشهر", "total" to "الإجمالي كله")
-    .chunked(2).forEach { pair ->
-      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        pair.forEach { (key, label) ->
-          val w = ws?.optJSONObject(key)
-          Box(
-            Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-              .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-              .padding(10.dp),
-          ) {
-            Column {
-              Text(label, fontSize = 12.sp,
+  if (open) {
+    AlertDialog(
+      onDismissRequest = { open = false },
+      title = { Text("لوج $username", fontWeight = FontWeight.ExtraBold) },
+      text = {
+        val d = data
+        if (d == null) {
+          Text("بنجهز اللوج…", fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+          val items = d.items("items")
+          LazyColumn(Modifier.fillMaxWidth().height(520.dp)) {
+            item {
+              Text("جمع النهاردة ${fmt(d.longOf("gems_today"))} جوهرة في ${fmt(d.longOf("ayahs_today"))} آية",
+                fontSize = 14.sp, fontWeight = FontWeight.Bold)
+              Spacer(Modifier.height(10.dp))
+              Text("سحبه", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+              Spacer(Modifier.height(6.dp))
+              val ws = d.optJSONObject("withdraw_stats")
+              listOf("today" to "النهاردة", "week" to "الأسبوع",
+                     "month" to "الشهر", "total" to "الإجمالي كله")
+                .chunked(2).forEach { pair ->
+                  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEach { (key, label) ->
+                      val w = ws?.optJSONObject(key)
+                      Box(
+                        Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
+                          .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                          .padding(10.dp),
+                      ) {
+                        Column {
+                          Text(label, fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                          Text("${w?.optDouble("egp") ?: 0.0} جنيه",
+                            fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                          Text("${fmt(w?.longOf("gems") ?: 0)} جوهرة • ${fmt(w?.longOf("count") ?: 0)} طلب",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                      }
+                    }
+                  }
+                  Spacer(Modifier.height(8.dp))
+                }
+              Text("اللوج (أحدث شهر بس)", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
+              Spacer(Modifier.height(6.dp))
+              if (items.isEmpty()) Text("مفيش لوج في آخر شهر", fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-              Text("${w?.optDouble("egp") ?: 0.0} جنيه",
-                fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-              Text("${fmt(w?.longOf("gems") ?: 0)} جوهرة • ${fmt(w?.longOf("count") ?: 0)} طلب",
-                fontSize = 11.5.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            items(items) { r ->
+              val secs = (r.longOf("duration_ms") / 1000).coerceAtLeast(0)
+              Text(
+                "سورة ${fmt(r.optInt("surah"))} آية ${fmt(r.optInt("ayah"))} • " +
+                  "+${fmt(r.longOf("gems"))} جوهرة • قرأها في ${fmt(secs)} ثانية • " +
+                  "بدأ ${relativeTime(r.strOf("started_at"))} وخلص ${relativeTime(r.strOf("created_at"))}",
+                fontSize = 12.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 3.dp),
+              )
             }
           }
         }
-      }
-      Spacer(Modifier.height(8.dp))
-    }
-  val items = d.items("items").take(60)
-  if (items.isEmpty()) Text("مفيش لوج في آخر شهر", fontSize = 13.sp,
-    color = MaterialTheme.colorScheme.onSurfaceVariant)
-  items.forEach { r ->
-    val secs = (r.longOf("duration_ms") / 1000).coerceAtLeast(0)
-    Text(
-      "سورة ${fmt(r.optInt("surah"))} آية ${fmt(r.optInt("ayah"))} • " +
-        "+${fmt(r.longOf("gems"))} جوهرة • قرأها في ${fmt(secs)} ثانية • " +
-        "بدأ ${relativeTime(r.strOf("started_at"))} وخلص ${relativeTime(r.strOf("created_at"))}",
-      fontSize = 12.5.sp,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(vertical = 2.dp),
+      },
+      confirmButton = {
+        TextButton(onClick = { open = false }) { Text("اقفل") }
+      },
     )
   }
 }

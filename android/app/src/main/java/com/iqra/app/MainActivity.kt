@@ -107,6 +107,8 @@ import androidx.core.content.ContextCompat
 import com.iqra.app.data.Api
 import com.iqra.app.ui.AccountScreen
 import com.iqra.app.ui.FixedAdBanner
+import com.iqra.app.ui.VideoAdGate
+import com.iqra.app.ui.VideoAdOverlay
 import com.iqra.app.ui.AdminScreen
 import com.iqra.app.ui.BroadcastsScreen
 import com.iqra.app.ui.FlyingGems
@@ -197,18 +199,25 @@ fun IqraRoot(state: AppState) {
     }
   }
 
+  // تجهيز التلاوة وكل حاجة في الخلفية من أول فتح، وهو بيسجل
+  // دخوله، فبعد الدخول يخش التحميل قرب يخلص (أحمد 1.0.32)
+  LaunchedEffect(Unit) { state.startBootPreparation() }
   PageBackground(style, state.dark) {
    TouchSparkleOverlay {
     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
       when {
         !appIntegrityOk() -> TamperedScreen()
+        // تسجيل الدخول الأول قبل شريط التحميل (أحمد 1.0.32)
+        !state.loggedIn && state.netChecked && !state.isOnline -> NoInternetScreen(state)
+        state.adBlocked -> AdBlockScreen(state)
+        // إشعارات إجبارية (أحمد 1.0.33): فحص عند كل فتح وعند
+        // الرجوع من الإعدادات، ولو مقفولة ما يدخلش خالص.
+        !notificationsEnabled() -> NotificationGate(state)
+        !state.loggedIn -> AuthScreen(state)
         state.bootLoading || !state.netChecked -> BootLoadingScreen(state)
         !state.isOnline -> NoInternetScreen(state)
+        state.adBlocked -> AdBlockScreen(state)
         !state.onboardingSeen -> OnboardingScreen(state)
-        // بوابة الإشعارات قبل أول دخول بس: مستخدم مسجل أصلًا لا يُحجب
-        // عن التطبيق عند كل رجوع لو الإشعارات اتقفلت من النظام
-        !state.loggedIn && !notificationsEnabled() -> NotificationGate(state)
-        !state.loggedIn -> AuthScreen(state)
         state.me?.banned == true -> BannedScreen(state)
         else -> MainScaffold(state)
       }
@@ -711,9 +720,82 @@ fun NoInternetScreen(state: AppState) {
   }
 }
 
+
+/** مانع إعلانات إجباري (أحمد 1.0.33): شاشة كاملة في مكانها، بلا رسائل طايرة ولا اهتزاز */
+@Composable
+fun AdBlockScreen(state: AppState) {
+  val scope = rememberCoroutineScope()
+  val context = LocalContext.current
+  Column(
+    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.Center,
+  ) {
+    Image(
+      painter = painterResource(R.drawable.login_hero),
+      contentDescription = "إقرأ",
+      contentScale = ContentScale.Crop,
+      modifier = Modifier.size(170.dp).clip(RoundedCornerShape(34.dp))
+        .border(2.dp, Color(0xFFC9A227).copy(alpha = 0.82f), RoundedCornerShape(34.dp)),
+    )
+    Spacer(Modifier.height(24.dp))
+    Text("اقفل مانع الإعلانات عشان البرنامج يشتغل", fontSize = 23.sp,
+      fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center,
+      color = MaterialTheme.colorScheme.onSurface)
+    Spacer(Modifier.height(14.dp))
+    Text(
+      "الإعلانات هي اللي بتموّل جواهر القراءة، فالبرنامج ما بيشتغلش ومانع الإعلانات شغال.\n\n" +
+      "اعمل كده خطوة خطوة:\n" +
+      "1) افتح إعدادات الموبايل\n" +
+      "2) الشبكة والإنترنت (أو الاتصالات)\n" +
+      "3) DNS الخاص\n" +
+      "4) اختار «إيقاف» أو «تلقائي»\n" +
+      "5) اقفل أي تطبيق حجب إعلانات أو VPN مانع شغال عندك\n\n" +
+      "وبعدين دوس «حاول تاني» وهيدخلك على طول.",
+      fontSize = 16.sp, textAlign = TextAlign.Center,
+      color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Spacer(Modifier.height(24.dp))
+    Button(
+      onClick = { scope.launch { state.checkConnection(); state.checkAdBlock() } },
+      enabled = !state.adBlockChecking,
+      modifier = Modifier.fillMaxWidth().height(56.dp),
+      shape = RoundedCornerShape(16.dp),
+    ) {
+      Text(if (state.adBlockChecking) "بنتأكد…" else "حاول تاني",
+        fontWeight = FontWeight.Bold, fontSize = 17.sp)
+    }
+    Spacer(Modifier.height(10.dp))
+    TextButton(onClick = {
+      runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW,
+          Uri.parse("https://www.youtube.com/results?search_query=" +
+            Uri.encode("طريقة إيقاف مانع الإعلانات DNS الخاص أندرويد"))))
+      }
+    }) { Text("شوف شرح بالفيديو على يوتيوب") }
+  }
+}
+
 @Composable
 fun MainScaffold(state: AppState) {
   val me = state.me
+  // إعلان فيديو مرة واحدة بس كل ساعة عند التنقل بين الخانات،
+  // ومستحيل يظهر داخل جلسة الميكروفون/القراءة حتى لو الساعة جت.
+  val adContext = LocalContext.current
+  var showVideoAd by remember { mutableStateOf(false) }
+  var lastScreen by remember { mutableStateOf(state.screen) }
+  LaunchedEffect(state.screen) {
+    val navigated = state.screen != lastScreen
+    lastScreen = state.screen
+    if (navigated && !state.readingActive &&
+      state.featureEnabled("ads_enabled") &&
+      VideoAdGate.due(adContext, me?.username ?: "")) {
+      VideoAdGate.markShown(adContext, me?.username ?: "")
+      showVideoAd = true
+    }
+  }
+  LaunchedEffect(state.readingActive) {
+    if (state.readingActive) showVideoAd = false
+  }
   // زر الرجوع يرجع لشاشة القراءة بدل الخروج من التطبيق
   BackHandler(enabled = state.screen != Screen.READING) {
     state.screen = Screen.READING
@@ -763,10 +845,9 @@ fun MainScaffold(state: AppState) {
     },
     bottomBar = {
       if (!state.readingActive) Column {
-        FixedAdBanner(
-          visible = state.screen != Screen.READING &&
-            state.featureEnabled("ads_enabled"),
-        )
+        // البنر في كل الخانات ومنها إقرأ، وبيختفي مع التنقل
+        // أول ما جلسة الميكروفون تبدأ (readingActive)
+        FixedAdBanner(visible = state.featureEnabled("ads_enabled"))
         NavigationBar(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)) {
           NavigationBarItem(
             selected = state.screen == Screen.READING,
@@ -828,6 +909,9 @@ fun MainScaffold(state: AppState) {
       }
       }
     }
+  }
+  if (showVideoAd && !state.readingActive) {
+    VideoAdOverlay(onClose = { showVideoAd = false })
   }
 }
 

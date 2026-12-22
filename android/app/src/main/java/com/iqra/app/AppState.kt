@@ -59,6 +59,42 @@ class AppState(context: Context) {
   var isOnline by mutableStateOf(true)
   var netChecked by mutableStateOf(false)
   var netChecking by mutableStateOf(false)
+  // كشف مانع إعلانات إجباري (أحمد 1.0.33): حجب مؤكد بس يمنع،
+  // وعدم ظهور الإعلان لسبب تاني (ضعف نت/منطقة جديدة) ما يمنعش.
+  var adBlocked by mutableStateOf(false)
+  var adBlockChecking by mutableStateOf(false)
+
+  /** نطاق إعلان واحد يوصل = مفيش حجب. الحجب المؤكد: النطاقين
+   *  محجوبين DNS (0.0.0.0 أو ما بيتحلش) وخادمنا شغال، مرتين. */
+  private suspend fun probeAdBlock(): Boolean {
+    suspend fun reachable(host: String): Boolean =
+      kotlinx.coroutines.withContext(Dispatchers.IO) {
+        runCatching {
+          val addrs = java.net.InetAddress.getAllByName(host)
+          if (addrs.isEmpty() || addrs.all {
+              it.hostAddress == "0.0.0.0" || it.hostAddress == "::" }) {
+            return@runCatching false
+          }
+          val conn = java.net.URL("https://$host/").openConnection()
+            as java.net.HttpURLConnection
+          conn.connectTimeout = 4000; conn.readTimeout = 4000
+          conn.requestMethod = "HEAD"
+          conn.instanceFollowRedirects = false
+          conn.responseCode // أي رد HTTP يعني النطاق وصل
+          conn.disconnect()
+          true
+        }.getOrDefault(false)
+      }
+    if (reachable("nap5k.com") || reachable("n6wxm.com")) return false
+    kotlinx.coroutines.delay(800)
+    return !(reachable("nap5k.com") || reachable("n6wxm.com"))
+  }
+
+  suspend fun checkAdBlock() {
+    if (adBlockChecking || !isOnline) return
+    adBlockChecking = true
+    try { adBlocked = probeAdBlock() } finally { adBlockChecking = false }
+  }
   private fun hasNetwork(): Boolean = runCatching {
     val cm = appContext.getSystemService(ConnectivityManager::class.java)
     val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
@@ -77,6 +113,7 @@ class AppState(context: Context) {
       }
       val wasOffline = netChecked && !isOnline
       isOnline = ok
+      if (ok) scope.launch { checkAdBlock() }
       netChecked = true
       if (ok && wasOffline && loggedIn) {
         flushPending(); syncOfflinePosition(); refreshMe()
@@ -281,11 +318,7 @@ class AppState(context: Context) {
       bootProgress = maxOf(bootProgress, 22)
       bootMessage = "بنجهّز محرك التلاوة…"
 
-      if (SafeBoot.tilawaNeedsRecheck) {
-        // حماية من حلقة انهيار: هذا الإقلاع بالاحتياطي، وضغطة
-        // الميكروفون اليدوية تظل قادرة على إعادة المحاولة لاحقًا.
-        bootMessage = "جاهز"
-      } else {
+      run {
         val preparing = async {
           runCatching {
             tilawa.ensureReadyPercent { pct ->
@@ -301,13 +334,10 @@ class AppState(context: Context) {
         // نستنى التجهيز طول ما التنزيل بيتحرك فعليًا (الموديل
         // الخفيف أول مرة ~33MB)؛ لو وقف التقدم 25 ثانية بلا حركة
         // ندخل والتجهيز يكمل في الخلفية، فلا حبس للمستخدم أبدًا.
-        var lastPct = bootProgress
-        var stallMs = 0L
-        while (!preparing.isCompleted && stallMs < 25_000L) {
-          kotlinx.coroutines.delay(500)
-          if (bootProgress > lastPct) { lastPct = bootProgress; stallMs = 0 }
-          else stallMs += 500
-        }
+        // النموذج الكبير وحده (أحمد 1.0.33): صفحة التحميل تستنى
+        // بنسبة حقيقية لحد اكتمال التجهيز فعليًا، والميكروفون
+        // ما يفتحش إلا على محرك جاهز.
+        preparing.await()
         bootMessage = "جاهز"
       }
 
