@@ -32,7 +32,7 @@ from pydantic import BaseModel, Field
 
 BASE = Path(__file__).resolve().parent
 CAIRO = ZoneInfo("Africa/Cairo")
-VERSION = "1.0.22"
+VERSION = "1.0.23"
 
 MONGODB_URI = os.environ.get("MONGODB_URI", "")
 JWT_SECRET = os.environ.get("JWT_SECRET", "")

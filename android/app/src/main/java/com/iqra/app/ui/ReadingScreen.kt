@@ -879,177 +879,41 @@ fun ReadingScreen(state: AppState) {
                         Modifier.fillMaxWidth().height(1.dp)
                             .background(Gold.copy(alpha = 0.55f))
                     )
-                    // صفحة المحرك الحقيقية 15 سطرًا؛ النص تحتها احتياطي فوري
-                    // لا تصفير مع كل صفحة: الصفحة السابقة تفضل ظاهرة حتى
-                    // تجهز التالية، فلا وميض نص احتياطي عند القلب
-                    var engineReady by remember { mutableStateOf(false) }
-                    Box(Modifier.then(if (engineReady) Modifier.weight(1f) else Modifier.height(0.dp)).fillMaxWidth()) {
-                        pageInfo?.first?.let { pageNo ->
-                            MushafEnginePage(
-                                pageNo = pageNo,
-                                curSurah = curSurah,
-                                curAyah = curAyah,
-                                curWord = curWord,
-                                listening = phase == ReadPhase.LISTENING || playingReciter,
-                                highlightWord = if (playingReciter) listenHighlightWord else -1,
-                                mushafDark = state.mushafDark,
-                                modifier = Modifier.fillMaxSize(),
-                                onReady = { engineReady = it },
-                            )
-                        }
-                    }
-                    if (!engineReady) BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                        val maxW = maxWidth
-                        val maxH = maxHeight
-                        // خرطوشات السور التي تبدأ داخل الصفحة
-                        val surahStarts = window.filter { it.ayah == 1 }
-                        val annotated = remember(
-                            window, curSurah, curAyah, curWord, listenHighlightWord, playingReciter, doneAyahs, phase,
-                            state.extrasReady, state.mushafDark,
-                        ) {
-                            buildAnnotatedString {
-                                window.forEach { ref ->
-                                    if (ref.ayah == 1 && ref != window.first()) append("\n")
-                                    val words = Quran.words(ref.surah, ref.ayah)
-                                    val offset = Quran.basmalaOffset(ref.surah, ref.ayah)
-                                    val isCurrent = ref == curRef
-                                    val isDone = ref.key in doneAyahs ||
-                                        linearIndex(ref.surah, ref.ayah) <
-                                        linearIndex(curSurah, curAyah)
-                                    val tajWords = Quran.tajweedWords(ref.surah, ref.ayah)
-                                    if (offset > 0) {
-                                        // البسملة فوق لوحدها في سطر مستقل،
-                                        // ولا تُحسب من الحروف ولا الجواهر
-                                        withStyle(
-                                            SpanStyle(
-                                                color = (if (state.mushafDark) Color(0xFFF3D27A) else Burgundy).copy(alpha = 0.92f),
-                                                fontSize = 0.92.em,
-                                            )
-                                        ) { append("بِسْمِ ٱللَّهِ ٱلرَّحْمَنِ ٱلرَّحِيمِ\n") }
-                                    }
-                                    words.forEachIndexed { i, word ->
-                                        if (i < offset) return@forEachIndexed
-                                        val refIdx = i - offset + 1
-                                        val isBasmala = i < offset
-                                        val read = isDone ||
-                                            (isCurrent && !isBasmala && refIdx in 1..curWord) ||
-                                            (isCurrent && isBasmala && curWord > 0)
-                                        val isNext = isCurrent && !isBasmala &&
-                                            ((playingReciter && listenHighlightWord >= 0 &&
-                                                refIdx == listenHighlightWord + 1) ||
-                                                (!playingReciter && refIdx == curWord + 1 &&
-                                                    phase == ReadPhase.LISTENING))
-                                        // عكس الإبهات: اللي اتقال يبهت، واللي
-                                        // لسه هيتقال ظاهر واضح بألوان تجويده
-                                        val alpha = if (read) 0.35f else 1f
-                                        val segments =
-                                            if (!isBasmala) tajWords.getOrNull(refIdx - 1)
-                                            else null
-                                        val allah = isAllahWord(word)
-                                        val render: androidx.compose.ui.text.AnnotatedString.Builder.() -> Unit = {
-                                            if (allah) {
-                                                withStyle(SpanStyle(color = (if (state.mushafDark) Color(0xFFFF5252) else AllahRed).copy(alpha = alpha))) {
-                                                    append(word.filterNot { it in setOf('\u0670','\u06E5','\u06E6','\u06E8') })
-                                                }
-                                            } else if (segments != null) {
-                                                segments.forEach { (text, code) ->
-                                                    // الحرف الأساسي يتلون، وعلامات
-                                                    // التشكيل تفضل بلون الحبر
-                                                    text.forEach { c ->
-                                                        if (c in setOf('\u0670','\u06E5','\u06E6','\u06E8')) return@forEach // شرطة زيادة مخفية 1.0.22
-                                                        val isBase = c in '\u0621'..'\u064A' || c == '\u0671'
-                                                        val ink = if (state.mushafDark) Color.White else MushafInk
-                                                        val col = if (state.mushafDark) ink else if (isBase) tajweedColor(code, ink) else ink
-                                                        withStyle(SpanStyle(color = col.copy(alpha = alpha))) {
-                                                            append(c.toString())
-                                                        }
-                                                    }
-                                                }
-                                            } else {
-                                                appendTajweedWord(word, if (state.mushafDark) Color.White else MushafInk, alpha, false)
-                                            }
-                                        }
-                                        if (isNext) {
-                                            withStyle(
-                                                SpanStyle(background = Gold.copy(alpha = 0.20f))
-                                            ) { render() }
-                                        } else render()
-                                        append(" ")
-                                    }
-                                    withStyle(
-                                        SpanStyle(color = (if (state.mushafDark) Color(0xFFF3D27A) else Burgundy).copy(alpha = if (isDone) 0.35f else 1f), fontSize = 0.72.em)
-                                    ) { append("﴿${fmt(ref.ayah)}﴾ ") }
-                                }
-                            }
-                        }
-                        val density = androidx.compose.ui.platform.LocalDensity.current
-                        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-                        val headerReserve = if (surahStarts.isNotEmpty()) 92.dp else 0.dp
-                        val fontSize = remember(annotated.text, maxW, maxH) {
-                            var lo = 13f
-                            var hi = 34f
-                            val widthPx = with(density) { maxW.toPx() }.toInt()
-                            val heightPx = with(density) { (maxH - headerReserve).toPx() }
-                            repeat(9) {
-                                val mid = (lo + hi) / 2f
-                                val layout = measurer.measure(
-                                    annotated,
-                                    style = androidx.compose.ui.text.TextStyle(
-                                        fontFamily = quranFontFor(state.shape),
-                                        fontSize = mid.sp,
-                                        lineHeight = (mid * 1.95f).sp,
-                                        textAlign = TextAlign.Justify,
-                                    ),
-                                    constraints = androidx.compose.ui.unit.Constraints(
-                                        maxWidth = widthPx,
-                                    ),
+                    // صفحة المصحف بمكون QuranPageView المنفصل (1.0.23):
+                    // خط Uthmanic Hafs وارتفاع سطر 2.2 وتلوين spans دقيقة،
+                    // ولو فشل تحميل الخط على الجهاز نرجع لمحرك QVP الفيكتور
+                    var fontFailed by remember { mutableStateOf(false) }
+                    if (!fontFailed) {
+                        QuranPageView(
+                            window = window.map { it.surah to it.ayah },
+                            curSurah = curSurah,
+                            curAyah = curAyah,
+                            curWord = curWord,
+                            doneKeys = doneAyahs,
+                            listening = phase == ReadPhase.LISTENING,
+                            highlightWord = if (playingReciter) listenHighlightWord else -1,
+                            playingReciter = playingReciter,
+                            mushafDark = state.mushafDark,
+                            extrasReady = state.extrasReady,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            onFontFailed = { fontFailed = true },
+                        )
+                    } else {
+                        var engineReady by remember { mutableStateOf(false) }
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            pageInfo?.first?.let { pageNo ->
+                                MushafEnginePage(
+                                    pageNo = pageNo,
+                                    curSurah = curSurah,
+                                    curAyah = curAyah,
+                                    curWord = curWord,
+                                    listening = phase == ReadPhase.LISTENING || playingReciter,
+                                    highlightWord = if (playingReciter) listenHighlightWord else -1,
+                                    mushafDark = state.mushafDark,
+                                    modifier = Modifier.fillMaxSize(),
+                                    onReady = { engineReady = it },
                                 )
-                                if (layout.size.height <= heightPx) lo = mid else hi = mid
                             }
-                            lo.sp
-                        }
-                        Column(Modifier.fillMaxSize()) {
-                            surahStarts.forEach { ref ->
-                                Row(
-                                    Modifier.fillMaxWidth().padding(vertical = 3.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(
-                                            androidx.compose.ui.graphics.Brush.horizontalGradient(
-                                                listOf(
-                                                    Color(0xFF0A6B64),
-                                                    Color(0xFF12A594),
-                                                    Color(0xFF0A6B64),
-                                                )
-                                            )
-                                        )
-                                        .border(
-                                            1.dp, Gold.copy(alpha = 0.8f),
-                                            RoundedCornerShape(10.dp),
-                                        )
-                                        .padding(vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text("۞", color = Color(0xFFF3D27A), fontSize = 15.sp)
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        "سورة ${Quran.surah(ref.surah).name}",
-                                        fontFamily = quranFontFor(state.shape), fontSize = 19.sp,
-                                        color = Color(0xFFFFF6DC),
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text("۞", color = Color(0xFFF3D27A), fontSize = 15.sp)
-                                }
-                            }
-                            // نص القرآن نفسه لا يمر بنظام كلمات الأدمن أبدًا
-                            androidx.compose.material3.Text(
-                                annotated,
-                                fontFamily = quranFontFor(state.shape),
-                                fontSize = fontSize,
-                                lineHeight = fontSize * 1.95f,
-                                textAlign = TextAlign.Justify,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
                         }
                     }
                     // تذييل الصفحة

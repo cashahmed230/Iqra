@@ -25,6 +25,9 @@ val PlexArabic = FontFamily(
 )
 
 val AmiriQuran = FontFamily(Font(R.font.amiri_quran, FontWeight.Normal))
+// خط المصحف KFGQPC Uthmanic Hafs Ver18 (Quran Foundation) (مجمع الملك فهد): GPOS/GSUB
+// لعلامات الضبط والألف الخنجرية في مكانها الصحيح (حل 1.0.23)
+val UthmanicHafs = FontFamily(Font(R.font.uthmanic_hafs, FontWeight.Normal))
 // خطوط قرآنية اختيارية مرخصة OFL من google/fonts: شهرزاد الجديد ولطيف
 val ScheherazadeNew = FontFamily(Font(R.font.scheherazade_new, FontWeight.Normal))
 val Lateef = FontFamily(Font(R.font.lateef, FontWeight.Normal))
