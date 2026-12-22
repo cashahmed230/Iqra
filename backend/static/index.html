@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>إقرأ — القرآن الكريم</title>
+<meta name="description" content="إقرأ: اقرأ القرآن آية آية من الفاتحة للناس، واجمع جواهر تشجيعية على قراءتك.">
+<meta name="theme-color" content="#000000">
+<link rel="icon" type="image/webp" href="/static/login-hero.webp">
+<link rel="apple-touch-icon" href="/static/login-hero.webp">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Amiri:wght@400;700&family=Scheherazade+New&family=Lateef&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="preload" href="/static/style.css?v=27" as="style">
+<link rel="stylesheet" href="/static/style.css?v=27">
+</head>
+<body>
+<div id="bootScreen" class="boot-screen" role="status" aria-live="polite">
+  <div class="boot-card">
+    <img class="boot-img" src="/static/login-hero.webp" alt="إقرأ — القرآن الكريم">
+    <div class="boot-name">إقرأ</div>
+    <div class="boot-title">تدبّر القرآن… ما تقراش وخلاص</div>
+    <p class="boot-sub">نيتك تقرأ لربنا، والمكافأة دعم وتحفيز ليك على الاستمرار</p>
+    <div class="boot-bar" aria-label="تقدم التحميل">
+      <div class="boot-fill" id="bootFill"></div>
+      <span class="boot-pct" id="bootPct">0%</span>
+    </div>
+    <div class="boot-phrase" id="bootPhrase">تدبّر القرآن… ما تقراش وخلاص</div>
+    <div class="boot-status" id="bootStatus">بنجهّز المصحف…</div>
+  </div>
+</div>
+<noscript><style>#bootScreen{display:none}</style></noscript>
+<header class="top">
+  <div class="top-in">
+    <div class="gems-pill" id="gemsPill" title="جواهرك">
+      <svg class="gem-svg" viewBox="0 0 24 24" aria-hidden="true"><polygon points="4.3,1.9 19.7,1.9 24,9.1 0,9.1" fill="#67e8f9"/><polygon points="4.3,1.9 9.1,9.1 0,9.1" fill="#22d3ee"/><polygon points="19.7,1.9 24,9.1 14.9,9.1" fill="#0891b2"/><polygon points="9.1,9.1 14.9,9.1 12,23.5" fill="#06b6d4"/><polygon points="0,9.1 9.1,9.1 12,23.5" fill="#0e7490"/><polygon points="24,9.1 14.9,9.1 12,23.5" fill="#155e75"/><polygon points="7.2,1.9 16.8,1.9 14.9,9.1 9.1,9.1" fill="#cffafe"/><circle cx="7.2" cy="4.8" r="1.7" fill="#fff"/><path d="M3.8 7.2 10 2.9" stroke="#fff" stroke-width="1.1" stroke-linecap="round"/></svg>
+      <span id="gemsCount">0</span>
+    </div>
+    <div class="brand">
+      <div class="name">إقرأ</div>
+      <div class="sub">القرآن الكريم</div>
+    </div>
+    <button class="icon-btn hidden" id="bellBtn" title="الإشعارات" aria-label="الإشعارات">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+      <span class="badge hidden" id="bellBadge">0</span>
+    </button>
+    <div class="level-box" id="levelBox" title="مستواك">
+      <span class="level-badge" id="levelBadge">
+        <span class="lv">LV</span><b id="levelNum">0</b>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2.5 2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z" fill="#ffd600" stroke="#b45309" stroke-width="1"/></svg>
+      </span>
+      <div class="level-bar"><div class="level-fill" id="levelFill"></div><span class="level-remain" id="levelRemain">10,000</span></div>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+  <nav class="tabs hidden" id="mainTabs" aria-label="التنقل الرئيسي"></nav>
+  <main id="view"></main>
+  <div class="ad-banner" id="adBanner"><span class="ad-tag">إعلان</span>مساحة إعلانية</div>
+</div>
+
+<footer>
+  <div class="foot-ornament" aria-hidden="true">۞</div>
+  إقرأ v1.0.19 — الفلوس دي تشجيع ليك على قراءة القرآن بس، وربنا يتقبل منك ويبارك لك.<br>
+</footer>
+
+<div id="modalRoot"></div>
+<div id="toastRoot"></div>
+<script src="/static/app.js?v=27"></script>
+</body>
+</html>

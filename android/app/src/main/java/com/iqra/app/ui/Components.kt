@@ -1,0 +1,738 @@
+package com.iqra.app.ui
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Diamond
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.WorkspacePremium
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.iqra.app.data.fmt
+import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+/** خلفية مزخرفة حسب شكل الصفحة المختار */
+@Composable
+fun PageBackground(style: PageStyle, dark: Boolean, content: @Composable () -> Unit) {
+  val colors = if (dark) style.darkBg else style.lightBg
+  Box(
+    Modifier.fillMaxSize().background(Brush.verticalGradient(colors))
+  ) {
+    Canvas(Modifier.fillMaxSize()) {
+      val ink = (if (dark) Color.White else style.accent).copy(alpha = if (dark) 0.05f else 0.07f)
+      val step = 92f
+      when (style.pattern) {
+        0 -> { // نجوم ثمانية
+          var y = step / 2
+          while (y < size.height + step) {
+            var x = step / 2
+            while (x < size.width + step) {
+              val p = Path()
+              for (i in 0 until 16) {
+                val r = if (i % 2 == 0) 20f else 9f
+                val a = i * PI / 8
+                val px = x + (r * cos(a)).toFloat()
+                val py = y + (r * sin(a)).toFloat()
+                if (i == 0) p.moveTo(px, py) else p.lineTo(px, py)
+              }
+              p.close()
+              drawPath(p, ink, style = Stroke(1.6f))
+              x += step
+            }
+            y += step
+          }
+        }
+        1 -> { // أقواس
+          var y = 0f
+          while (y < size.height + step) {
+            var x = 0f
+            while (x < size.width + step) {
+              drawArc(ink, 180f, 180f, false, Offset(x, y), androidx.compose.ui.geometry.Size(step, step), style = Stroke(1.6f))
+              x += step
+            }
+            y += step / 2
+          }
+        }
+        2 -> { // معينات
+          var row = 0
+          var y = step / 2
+          while (y < size.height + step) {
+            var x = if (row % 2 == 0) step / 2 else step
+            while (x < size.width + step) {
+              val p = Path().apply {
+                moveTo(x, y - 18f); lineTo(x + 13f, y); lineTo(x, y + 18f); lineTo(x - 13f, y); close()
+              }
+              drawPath(p, ink, style = Stroke(1.6f))
+              x += step
+            }
+            y += step / 1.4f; row++
+          }
+        }
+        3 -> { // نقاط ونجوم صغيرة
+          var y = 30f
+          while (y < size.height) {
+            var x = 30f
+            while (x < size.width) {
+              drawCircle(ink, 2.4f, Offset(x, y))
+              x += 54f
+            }
+            y += 54f
+          }
+        }
+        4 -> { // موجات
+          var y = 40f
+          while (y < size.height) {
+            val p = Path()
+            var x = 0f
+            p.moveTo(0f, y)
+            while (x < size.width) {
+              p.quadraticBezierTo(x + 30f, y - 22f, x + 60f, y)
+              p.quadraticBezierTo(x + 90f, y + 22f, x + 120f, y)
+              x += 120f
+            }
+            drawPath(p, ink, style = Stroke(1.6f))
+            y += 72f
+          }
+        }
+        5 -> { // شبكة
+          var x = 0f
+          while (x < size.width) { drawLine(ink, Offset(x, 0f), Offset(x, size.height), 1.2f); x += 46f }
+          var y = 0f
+          while (y < size.height) { drawLine(ink, Offset(0f, y), Offset(size.width, y), 1.2f); y += 46f }
+        }
+        7 -> { // زهور: خمس بتلات حول مركز
+          var row = 0
+          var y = step / 2
+          while (y < size.height + step) {
+            var x = if (row % 2 == 0) step / 2 else step
+            while (x < size.width + step) {
+              for (i in 0 until 5) {
+                val a = i * 2 * PI / 5 - PI / 2
+                drawCircle(ink, 9f, Offset(x + (11 * cos(a)).toFloat(), y + (11 * sin(a)).toFloat()), style = Stroke(1.6f))
+              }
+              drawCircle(ink, 3.2f, Offset(x, y))
+              x += step
+            }
+            y += step / 1.25f; row++
+          }
+        }
+        8 -> { // أوراق نعناع: قوسان متقابلان وعرق وسطي
+          var row = 0
+          var y = step / 2
+          while (y < size.height + step) {
+            var x = if (row % 2 == 0) step / 2 else step
+            while (x < size.width + step) {
+              val leaf = Path().apply {
+                moveTo(x - 16f, y + 14f)
+                quadraticBezierTo(x - 14f, y - 14f, x + 16f, y - 14f)
+                quadraticBezierTo(x + 14f, y + 14f, x - 16f, y + 14f)
+                close()
+              }
+              drawPath(leaf, ink, style = Stroke(1.6f))
+              drawLine(ink, Offset(x - 13f, y + 11f), Offset(x + 13f, y - 11f), 1.3f)
+              x += step
+            }
+            y += step / 1.25f; row++
+          }
+        }
+        else -> { // ورقي بسيط: إطار داخلي
+          drawRect(ink, Offset(14f, 14f), androidx.compose.ui.geometry.Size(size.width - 28f, size.height - 28f), style = Stroke(2f))
+        }
+      }
+    }
+    content()
+  }
+}
+
+/** عداد جواهر بعدّ تصاعدي ونبضة عند الزيادة */
+/** جوهرة مرسومة بأوجه وتدرجات ولمعة — رسم أصلي بلا أصول خارجية */
+@Composable
+fun GemIcon(modifier: Modifier = Modifier) {
+  Canvas(modifier) {
+    val w = size.width; val h = size.height
+    fun pt(x: Float, y: Float) = Offset(w * x, h * y)
+    fun facet(points: List<Offset>, color: Color) {
+      val path = Path().apply {
+        moveTo(points[0].x, points[0].y)
+        points.drop(1).forEach { lineTo(it.x, it.y) }
+        close()
+      }
+      drawPath(path, color)
+    }
+    // جسم الجوهرة: تاج علوي وطرف سفلي
+    facet(listOf(pt(.18f,.08f), pt(.82f,.08f), pt(1f,.38f), pt(0f,.38f)),
+      Color(0xFF67E8F9))
+    facet(listOf(pt(.18f,.08f), pt(.38f,.38f), pt(0f,.38f)), Color(0xFF22D3EE))
+    facet(listOf(pt(.82f,.08f), pt(1f,.38f), pt(.62f,.38f)), Color(0xFF0891B2))
+    facet(listOf(pt(.38f,.38f), pt(.62f,.38f), pt(.5f,.98f)), Color(0xFF06B6D4))
+    facet(listOf(pt(0f,.38f), pt(.38f,.38f), pt(.5f,.98f)), Color(0xFF0E7490))
+    facet(listOf(pt(1f,.38f), pt(.62f,.38f), pt(.5f,.98f)), Color(0xFF155E75))
+    facet(listOf(pt(.30f,.08f), pt(.70f,.08f), pt(.62f,.38f), pt(.38f,.38f)),
+      Color(0xFFCFFAFE))
+    // لمعة
+    drawCircle(Color.White.copy(alpha = .95f), radius = w * .07f, center = pt(.30f, .20f))
+    drawLine(Color.White.copy(alpha = .8f), pt(.16f, .30f), pt(.42f, .12f), strokeWidth = w * .045f)
+    val outline = Path().apply {
+      moveTo(w * .18f, h * .08f); lineTo(w * .82f, h * .08f)
+      lineTo(w, h * .38f); lineTo(w * .5f, h * .98f); lineTo(0f, h * .38f); close()
+    }
+    drawPath(outline, Color(0xFF164E63).copy(alpha = .55f), style = Stroke(width = w * .04f))
+  }
+}
+
+@Composable
+fun GemCounter(gems: Long, modifier: Modifier = Modifier) {
+  var shown by remember { mutableLongStateOf(gems) }
+  val pulse = remember { Animatable(1f) }
+  LaunchedEffect(gems) {
+    if (gems == shown) return@LaunchedEffect
+    val from = shown
+    val diff = gems - from
+    pulse.animateTo(1.18f, tween(150))
+    val steps = 24
+    for (i in 1..steps) {
+      shown = from + diff * i / steps
+      kotlinx.coroutines.delay(26)
+    }
+    shown = gems
+    pulse.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessLow))
+  }
+  Row(
+    modifier.clip(RoundedCornerShape(50))
+      .background(Brush.verticalGradient(listOf(Color(0xFF12A58C), Color(0xFF065F56))))
+      .padding(horizontal = 12.dp, vertical = 5.dp)
+      .scale(pulse.value),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    GemIcon(Modifier.size(24.dp))
+    Spacer(Modifier.width(6.dp))
+    Text(fmt(shown), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Color.White)
+  }
+}
+
+/**
+ * خانة الليفل استامبة واحدة لازقة وكلها بتغلي/بتتموّج بنفس النوع:
+ * LV أقصى الشمال، جنبها رقم الليفل والنجمة، ورقم المتبقي على اليمين،
+ * والنصوص واضحة فوق الحركة بظل. الليفل من الخادم لو موجود (طبيعي +
+ * تعديل أدمن يدوي منفصل عن الجواهر).
+ */
+@Composable
+fun LevelBadge(
+    totalGems: Long, levelGems: Long = 10_000,
+    modifier: Modifier = Modifier, serverLevel: Long? = null,
+    widthDp: Int = 152, heightDp: Int = 27, fillWidth: Boolean = false,
+) {
+    val per = if (levelGems > 0) levelGems else 10_000
+    val level = serverLevel ?: (totalGems / per)
+    val progress = (totalGems % per).toFloat() / per.toFloat()
+    val animatedProgress by animateFloatAsState(
+        progress, tween(900), label = "levelProgress",
+    )
+    val pulse = remember { Animatable(1f) }
+    var lastLevel by remember { mutableLongStateOf(level) }
+    var celebrate by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    LaunchedEffect(level) {
+        if (level > lastLevel) {
+            celebrate++
+            pulse.animateTo(1.18f, tween(200))
+            pulse.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessLow))
+        }
+        lastLevel = level
+    }
+    val remaining = per - (totalGems % per)
+    val wave = rememberInfiniteTransition(label = "levelWave")
+    val phase by wave.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            tween(2600, easing = LinearEasing), RepeatMode.Restart,
+        ), label = "levelWavePhase",
+    )
+    val shadow = androidx.compose.ui.text.TextStyle(
+        shadow = androidx.compose.ui.graphics.Shadow(
+            Color.Black.copy(alpha = 0.65f), Offset(0f, 1f), 2.5f,
+        ),
+    )
+    Box(modifier) {
+      CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+      val scale = heightDp / 27f
+      Box(
+          (if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(widthDp.dp))
+              .height(heightDp.dp)
+              .clip(RoundedCornerShape(50))
+              .border(1.2.dp, Color(0xFFFDE68A).copy(alpha = 0.85f), RoundedCornerShape(50))
+              .scale(pulse.value),
+      ) {
+        // خلفية الاستامبة كلها بتغلي: تدرج برتقاني وموجة وفقاعات على
+        // الكبسولة كلها، والجزء المنجز أفتح، بلا جزء ثابت وجزء بيغلي
+        Canvas(Modifier.fillMaxSize()) {
+            val w = size.width; val h = size.height
+            val radius = androidx.compose.ui.geometry.CornerRadius(h / 2f, h / 2f)
+            drawRoundRect(
+                brush = Brush.horizontalGradient(
+                    listOf(Color(0xFFC2410C), Color(0xFFEA580C), Color(0xFF9A3412)),
+                ), cornerRadius = radius,
+            )
+            val fillW = w * animatedProgress.coerceIn(0f, 1f)
+            if (fillW > 0f) {
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        listOf(Color(0xFFF97316), Color(0xFFF59E0B), Color(0xFFFDE68A)),
+                    ),
+                    topLeft = Offset(0f, 0f),
+                    size = androidx.compose.ui.geometry.Size(fillW, h),
+                    cornerRadius = radius,
+                )
+            }
+            val wavePath = Path()
+            val steps = 36
+            for (i in 0..steps) {
+                val x = w * i / steps
+                val y = h * 0.30f +
+                    sin((i.toFloat() / steps * 2.6f + phase) * 2f * PI.toFloat()) * h * 0.13f
+                if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
+            }
+            drawPath(wavePath, Color.White.copy(alpha = 0.40f),
+                style = Stroke(width = h * 0.10f))
+            for (i in 0 until 10) {
+                val rise = (phase + i * 0.37f) % 1f
+                val bx = w * (i + 0.5f) / 10f +
+                    sin((phase + i) * 2f * PI.toFloat()) * 2f
+                val by = h - rise * h
+                drawCircle(
+                    Color.White.copy(alpha = 0.28f * (1f - rise)),
+                    radius = h * (0.06f + (i % 3) * 0.03f),
+                    center = Offset(bx, by),
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxSize().padding(start = 10.dp, end = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("LV", fontWeight = FontWeight.ExtraBold, fontSize = (11 * scale).sp,
+                color = Color.White, style = shadow)
+            Spacer(Modifier.width((3 * scale).dp))
+            Text(fmt(level), fontWeight = FontWeight.ExtraBold, fontSize = (15 * scale).sp,
+                color = Color.White, style = shadow)
+            Spacer(Modifier.width((3 * scale).dp))
+            // نجمة فخمة في ميدالية ذهبية صغيرة تليق بالبروفايل
+            Box(
+                Modifier.size((20 * scale).dp).clip(CircleShape)
+                    .background(Brush.radialGradient(
+                        listOf(Color(0xFFFFF7CC), Color(0xFFF59E0B), Color(0xFFB45309))))
+                    .border(1.dp, Color.White.copy(alpha = 0.75f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Star, contentDescription = "الليفل",
+                    tint = Color(0xFFFFD600),
+                    modifier = Modifier.size((15 * scale).dp))
+            }
+            Spacer(Modifier.weight(1f))
+            Text(fmt(remaining), fontWeight = FontWeight.ExtraBold,
+                fontSize = (10 * scale).sp, color = Color.White, style = shadow)
+        }
+      }
+      }
+      if (celebrate > 0) LevelUpBurst(celebrate)
+    }
+}
+
+/** فرقعة شماريخ احتفالية عند صعود ليفل — جسيمات فقط، بلا كلام وبلا اهتزاز */
+@Composable
+fun LevelUpBurst(trigger: Int) {
+    val progress = remember(trigger) { Animatable(0f) }
+    LaunchedEffect(trigger) {
+        progress.snapTo(0f)
+        progress.animateTo(1f, tween(1400))
+    }
+    val p = progress.value
+    if (p >= 1f) return
+    val colors = listOf(
+        Color(0xFFF59E0B), Color(0xFF22D3EE), Color(0xFFEC4899),
+        Color(0xFF34D399), Color(0xFFFDE68A), Color(0xFFA78BFA),
+    )
+    Canvas(Modifier.size(220.dp).offset { IntOffset(-70, -40) }) {
+        val cx = size.width / 2f; val cy = size.height / 2f
+        for (i in 0 until 42) {
+            val angle = i * 2.39996f // توزيع ذهبي
+            val speed = 0.35f + (i % 7) * 0.11f
+            val dist = p * speed * size.width * 0.52f
+            val x = cx + kotlin.math.cos(angle) * dist
+            val y = cy + kotlin.math.sin(angle) * dist + p * p * size.height * 0.22f
+            val alpha = (1f - p).coerceIn(0f, 1f)
+            drawCircle(colors[i % colors.size].copy(alpha = alpha),
+                radius = (3f + (i % 4)) * (1f - p * 0.5f), center = Offset(x, y))
+        }
+    }
+}
+
+
+/** كارت زجاجي Glassmorphism: سطح شفاف بلمعة وحد ذهبي رفيع، روحه على باقي الشاشات */
+@Composable
+fun GlassCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+  val shape = RoundedCornerShape(22.dp)
+  Box(
+    modifier.clip(shape)
+      .background(
+        Brush.linearGradient(
+          listOf(
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.45f),
+          )
+        )
+      )
+      .border(1.dp, Color(0xFFC9A227).copy(alpha = 0.45f), shape)
+  ) { content() }
+}
+
+/** بانر إعلانات محجوز */
+@Composable
+fun AdBanner(text: String?, url: String?, modifier: Modifier = Modifier) {
+  val context = LocalContext.current
+  Card(
+    modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)
+      .clickable(enabled = !url.isNullOrBlank()) {
+        runCatching {
+          context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }
+      },
+    shape = RoundedCornerShape(14.dp),
+    colors = CardDefaults.cardColors(
+      containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+    ),
+  ) {
+    Box(Modifier.fillMaxWidth().height(54.dp), contentAlignment = Alignment.Center) {
+      Text(
+        text?.takeIf { it.isNotBlank() } ?: "مساحة إعلانية",
+        fontSize = 13.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.padding(horizontal = 12.dp),
+      )
+    }
+  }
+}
+
+@Composable
+fun SectionTitle(text: String) {
+  Text(text, style = MaterialTheme.typography.titleLarge,
+    modifier = Modifier.padding(vertical = 8.dp))
+}
+
+@Composable
+fun EmptyNote(text: String) {
+  Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
+    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+  }
+}
+
+@Composable
+fun AvatarCircle(name: String, size: Int = 44) {
+  Box(
+    Modifier.size(size.dp).clip(CircleShape)
+      .background(Brush.linearGradient(listOf(Color(0xFF0FA38A), Color(0xFFC9A227)))),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold,
+      fontSize = (size / 2.4).sp)
+  }
+}
+
+/**
+ * صورة بروفايل داخل إطار ترتيب حقيقي (صورة بمركز شفاف من drawable):
+ * الأول ذهبي بأجنحة فخمة، الثاني فضي، الثالث برونزي، وكل عشرة بعدها
+ * إطار مختلف (٤-١٠ فيروزي، ١١-٢٠ بنفسجي، ٢١-٣٠ أزرق، ٣١-٤٠ وردي،
+ * ٤١-٥٠ برتقالي). خارج أعلى ٥٠ صورة دائرية نظيفة بلا إطار وبلا
+ * مساحة فارغة حولها.
+ *
+ * هندسة الأصول الموحدة: الصورة 512×427، فتحة الصورة في المنتصف
+ * تمامًا وقطرها 213px (٤١٫٦٪ من العرض، ٥٠٪ من الارتفاع). لذلك
+ * الحاوية بنسبة 512:427، والصورة دائرة قطرها [size] في المنتصف
+ * (أكبر من الفتحة بشعرة حتى لا يظهر فراغ عند الحافة)، والإطار
+ * فوقها يملأ الحاوية كلها فلا تُقص الأجنحة أبدًا. تبديل الأصول
+ * بنفس الهندسة لا يحتاج أي تعديل هنا.
+ */
+@Composable
+fun FramedAvatar(name: String, imageUrl: String? = null, rank: Long = 0, size: Int = 44) {
+  val frameRes = when {
+    rank == 1L -> com.iqra.app.R.drawable.frame_gold
+    rank == 2L -> com.iqra.app.R.drawable.frame_silver
+    rank == 3L -> com.iqra.app.R.drawable.frame_bronze
+    rank in 4..10 -> com.iqra.app.R.drawable.frame_teal
+    rank in 11..20 -> com.iqra.app.R.drawable.frame_purple
+    rank in 21..30 -> com.iqra.app.R.drawable.frame_blue
+    rank in 31..40 -> com.iqra.app.R.drawable.frame_pink
+    rank in 41..50 -> com.iqra.app.R.drawable.frame_orange
+    else -> 0
+  }
+  val url = imageUrl?.takeIf { it.isNotBlank() }?.let {
+    if (it.startsWith("/")) com.iqra.app.data.Api.BASE + it else it
+  }
+  // الصورة الشخصية أو حرف الاسم، دائرة في المنتصف تحت الإطار
+  @Composable
+  fun Face(diameter: Float, ring: Boolean = false) {
+    Box(
+      Modifier.size(diameter.dp).clip(CircleShape)
+        .background(Brush.linearGradient(listOf(Color(0xFF0FA38A), Color(0xFFC9A227))))
+        .then(
+          if (ring) Modifier.border(
+            2.dp, Color(0xFFC9A227).copy(alpha = 0.55f), CircleShape)
+          else Modifier
+        ),
+      contentAlignment = Alignment.Center,
+    ) {
+      if (url != null) {
+        NetImage(url, Modifier.fillMaxSize().clip(CircleShape))
+      } else {
+        Text(name.take(1).uppercase(), color = Color.White,
+          fontWeight = FontWeight.Bold, fontSize = (diameter / 2.4f).sp)
+      }
+    }
+  }
+  if (frameRes == 0) {
+    Face(size.toFloat(), ring = true)
+  } else {
+    // قطر الفتحة 213 من عرض 512: عرض الحاوية = size × 512/213
+    val frameWidth = size * 512f / 213f
+    val frameHeight = frameWidth * 427f / 512f
+    // على الشاشات الضيقة تصغر الحاوية كلها بنفس النسبة، فلا يتشوه
+    // الإطار ولا تنزاح الفتحة عن الصورة
+    BoxWithConstraints {
+      val scale = if (maxWidth.value.isFinite() && maxWidth.value > 0f)
+        minOf(1f, maxWidth.value / frameWidth) else 1f
+      Box(
+        Modifier.size((frameWidth * scale).dp, (frameHeight * scale).dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Face(size * 1.04f * scale)
+        androidx.compose.foundation.Image(
+          painter = androidx.compose.ui.res.painterResource(frameRes),
+          contentDescription = null,
+          contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
+          modifier = Modifier.fillMaxSize(),
+        )
+      }
+    }
+  }
+}
+
+/** جواهر تطير من الآية لعداد الجواهر فوق على اليمين */
+@Composable
+fun FlyingGems(trigger: Int, modifier: Modifier = Modifier) {
+    if (trigger == 0) return
+    val progress = remember(trigger) { Animatable(0f) }
+    LaunchedEffect(trigger) {
+        progress.snapTo(0f)
+        progress.animateTo(1f, tween(1250))
+    }
+    val p = progress.value
+    if (p >= 1f) return
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize()) {
+        val w = constraints.maxWidth.toFloat()
+        val h = constraints.maxHeight.toFloat()
+        // سبب الطيران للشمال عند أحمد: Modifier.offset بنسخة اللامدا
+        // يستخدم placeRelative، فينعكس اتجاه X في RTL والموجب يروح
+        // شمال الشاشة فعليًا. الحل absoluteOffset الفيزيائي: الموجب
+        // يمين الشاشة دائمًا. النهاية عند عدّاد الجواهر أعلى اليمين
+        // (نحو 64dp من الحافة اليمنى و60dp من الأعلى).
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val endX = w / 2f - with(density) { 64.dp.toPx() }
+        val endY = -h / 2f + with(density) { 60.dp.toPx() }
+        (0 until 9).forEach { i ->
+            val delayFrac = i * 0.045f
+            val local = ((p - delayFrac) / (1f - delayFrac)).coerceIn(0f, 1f)
+            if (local <= 0f) return@forEach
+            val startX = (i - 4f) * 34f
+            val startY = h * 0.10f + (i % 3) * 22f
+            // منحنى تربيعي: يطلع لفوق وبعدين يروح للعداد
+            val ctrlX = startX * 0.4f + w * 0.18f
+            val ctrlY = -h * 0.28f
+            val q = 1f - local
+            val x = q * q * startX + 2f * q * local * ctrlX + local * local * endX
+            val y = q * q * startY + 2f * q * local * ctrlY + local * local * endY
+            val alpha = if (local < 0.82f) 1f else 1f - (local - 0.82f) / 0.18f
+            GemIcon(
+                Modifier.align(Alignment.Center)
+                    .absoluteOffset { IntOffset(x.toInt(), y.toInt()) }
+                    .alpha(alpha)
+                    .scale(1.15f - local * 0.45f)
+                    .size((30 - i % 3 * 5).dp),
+            )
+        }
+    }
+}
+
+/** زرار ثلاثي الأبعاد بتأثير ضغط حقيقي */
+@Composable
+fun Press3DButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    topColor: Color = Color(0xFF0FA38A),
+    bottomColor: Color = Color(0xFF065F56),
+    contentColor: Color = Color.White,
+    height: androidx.compose.ui.unit.Dp = 62.dp,
+) {
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val offsetY by androidx.compose.animation.core.animateDpAsState(
+        if (pressed) 5.dp else 0.dp, tween(70), label = "press3d",
+    )
+    Box(modifier.height(height + 6.dp)) {
+        Box(
+            Modifier.fillMaxWidth().height(height)
+                .align(Alignment.BottomCenter)
+                .clip(RoundedCornerShape(18.dp))
+                .background(bottomColor)
+        )
+        Box(
+            Modifier.fillMaxWidth().height(height)
+                .align(Alignment.TopCenter)
+                .offset(y = offsetY)
+                .clip(RoundedCornerShape(18.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            androidx.compose.ui.graphics.lerp(topColor, Color.White, 0.22f),
+                            topColor,
+                        )
+                    )
+                )
+                .clickable(interactionSource = interaction, indication = null) { onClick() },
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (icon != null) {
+                    Icon(icon, contentDescription = null, tint = contentColor,
+                        modifier = Modifier.size(26.dp))
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(text, color = contentColor, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/** صورة من النت مع كاش على الجهاز (من غير مكتبات تقيلة) */
+@Composable
+fun NetImage(url: String, modifier: Modifier = Modifier) {
+  val context = LocalContext.current
+  var bitmap by androidx.compose.runtime.remember(url) {
+    androidx.compose.runtime.mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+  }
+  androidx.compose.runtime.LaunchedEffect(url) {
+    bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+      runCatching {
+        val dir = java.io.File(context.cacheDir, "images").apply { mkdirs() }
+        val file = java.io.File(dir, url.hashCode().toString() + ".img")
+        fun download(): Boolean {
+          val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+          conn.connectTimeout = 15_000
+          conn.readTimeout = 20_000
+          if (conn.responseCode !in 200..299) { conn.disconnect(); return false }
+          // كتابة ذرية: إغلاق مفاجئ أثناء التنزيل لا يسيب صورة نصف
+          // محملة في الكاش تظهر مكسورة/فاضية في كل دخول بعد كده
+          val tmp = java.io.File(dir, file.name + ".part")
+          conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
+          conn.disconnect()
+          if (tmp.length() == 0L) { tmp.delete(); return false }
+          if (file.exists()) file.delete()
+          return tmp.renameTo(file) || runCatching {
+            tmp.copyTo(file, overwrite = true); tmp.delete(); true
+          }.getOrDefault(false)
+        }
+        if (!file.exists() || file.length() == 0L) {
+          if (!download()) return@runCatching null
+        }
+        var bmp = android.graphics.BitmapFactory.decodeFile(file.absolutePath)
+        if (bmp == null) {
+          // كاش تالف: امسح واجلب من جديد مرة واحدة بدل صورة فاضية للأبد
+          runCatching { file.delete() }
+          if (download()) {
+            bmp = android.graphics.BitmapFactory.decodeFile(file.absolutePath)
+          }
+        }
+        bmp?.asImageBitmap()
+      }.getOrNull()
+    }
+  }
+  val bmp = bitmap
+  if (bmp != null) {
+    androidx.compose.foundation.Image(
+      bitmap = bmp,
+      contentDescription = null,
+      contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+      modifier = modifier,
+    )
+  } else {
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant),
+      contentAlignment = Alignment.Center) {
+      Icon(Icons.Rounded.Image, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(32.dp))
+    }
+  }
+}
