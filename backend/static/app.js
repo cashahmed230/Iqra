@@ -816,7 +816,7 @@ function maybeOnboarding() {
   const steps = [
     `هتبدأ من <b>سورة الفاتحة</b> وتكمّل آية آية بالترتيب لحد سورة الناس، وبعدها ختمة جديدة. مفيش اختيار سورة ولا تخطي، عشان تختم بجد.`,
     `الصفحة كلها قدامك والكلمات واضحة بألوان التجويد. دوس زرار <b>الميكروفون مرة واحدة</b> واقرأ، وكل كلمة تقولها صح هتبهت بهدوء واللي لسه جاي يفضل واضح قدامك، وهنكمّل معاك آية ورا آية لوحدنا من غير ما تدوس تاني.`,
-    `لو مش بتعرف تقرأ، دوس <b>اسمع الآية</b> وهيقرأ لك من الكلمة اللي واقف عندها لحد آخر الآية بصوت العفاسي، وتقدر توقفه بإيدك وقت ما تحب وتقرأ أنت.`,
+    `لو مش بتعرف تقرأ، دوس <b>اسمع الآية</b> وهيقرأ لك من الكلمة اللي قبل اللي واقف عندها، ثم اللي واقف عندها ويكمل لحد آخر الآية بصوت العفاسي، وتقدر توقفه بإيدك وقت ما تحب وتقرأ أنت.`,
     `كل حرف صح بجوهرة بتتضاف بعد ما تخلّص الآية كاملة. كل <b>${fmt(per)} جوهرة = جنيه</b>، وتقدر تسحب من ${fmt(minWd)} جوهرة (${egpText(minWd)}) على فودافون كاش.`,
     `كل 10,000 جوهرة هتطلع <b>ليفل</b> جديد. شد حيلك يا بطل!`,
   ];
@@ -1718,7 +1718,10 @@ function toggleListen() {
       const totalW = weights.reduce((x, y) => x + y, 0) || 1;
       const bounds = [0];
       weights.forEach(w => bounds.push(bounds[bounds.length - 1] + w / totalW));
-      const startFrac = bounds[curInAyah] || 0;
+      /* طلب أحمد 1.0.20: يبدأ بالكلمة اللي قبل اللي واقف عليها بس،
+         ثم اللي واقف عليها ويكمل لآخر الآية؛ ولو على أول كلمة يبدأ منها */
+      const startInAyah = Math.max(0, curInAyah - 1);
+      const startFrac = bounds[startInAyah] || 0;
       audioEl.onloadedmetadata = () => {
         if (gen !== listenGen || !audioEl.duration) return;
         audioEl.currentTime = Math.max(0, startFrac * audioEl.duration - 0.12);
@@ -1726,7 +1729,7 @@ function toggleListen() {
       audioEl.ontimeupdate = () => {
         if (gen !== listenGen || !audioEl.duration) return;
         const frac = audioEl.currentTime / audioEl.duration;
-        let idx = curInAyah;
+        let idx = startInAyah;
         while (idx < ayahWords.length - 1 && frac >= bounds[idx + 1]) idx++;
         const globalIdx = Math.max(0, firstIdx) + idx;
         if (session.listenHighlight !== globalIdx) {
@@ -3483,7 +3486,7 @@ window.addEventListener("online", () => {
     }, 180);
   };
   rotateBootPhrase();
-  const bootPhraseTimer = setInterval(rotateBootPhrase, 2200);
+  const bootPhraseTimer = setInterval(rotateBootPhrase, 3800);
   bootDonePromise.then(() => clearInterval(bootPhraseTimer));
   const bootPaceTimer = setInterval(() => {
     const elapsed = Date.now() - bootStartedAt;

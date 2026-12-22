@@ -1,8 +1,8 @@
-"""نشر اقراء على Hugging Face Space YOUR_HF_USERNAME/Iqra.
+"""نشر اقراء على Hugging Face Space ahmedhassn5513/Iqra.
 
 التوكن من متغير البيئة HF_TOKEN فقط، لا يُكتب في ملف ولا يُطبع.
 التشغيل: HF_TOKEN=... python3 tools/deploy_hf.py
-يرفع الخادم/الموقع وAPK 1.0.19، ثم يختبر health ورابط APK بطلب جزئي.
+يرفع الخادم/الموقع وAPK 1.0.21، ثم يختبر health ورابط APK بطلب جزئي.
 """
 import os
 import sys
@@ -11,8 +11,8 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-REPO = "YOUR_HF_USERNAME/Iqra"
-APK = ROOT / "iqra-v1.0.19-arm64.apk"
+REPO = "ahmedhassn5513/Iqra"
+APK = ROOT / "iqra-v1.0.21-arm64.apk"
 
 
 def main():
@@ -28,22 +28,22 @@ def main():
     api = HfApi(token=token)
     api.upload_folder(
         repo_id=REPO, repo_type="space", folder_path=str(ROOT / "backend"),
-        commit_message="اقراء 1.0.19: إصلاحات تطبيق وموقع وخادم",
+        commit_message="اقراء 1.0.21: إصلاحات تطبيق وموقع وخادم",
         ignore_patterns=["__pycache__/*", "scripts/__pycache__/*"],
     )
     api.upload_file(
         repo_id=REPO, repo_type="space", path_or_fileobj=str(APK),
-        path_in_repo=APK.name, commit_message="اقراء 1.0.19 APK",
+        path_in_repo=APK.name, commit_message="اقراء 1.0.21 APK",
     )
     print("uploaded; waiting for space rebuild...")
     for _ in range(60):
         time.sleep(10)
         try:
             with urllib.request.urlopen(
-                    "https://your-space.example.com/health", timeout=15) as r:
+                    "https://ahmedhassn5513-iqra.hf.space/health", timeout=15) as r:
                 body = r.read().decode()
             print("health:", body)
-            if '"1.0.19"' in body:
+            if '"1.0.21"' in body:
                 break
         except Exception as e:
             print("health not ready:", type(e).__name__)

@@ -2062,19 +2062,44 @@ private fun AdminBootPhrases(state: AppState) {
   }
 }
 
+private data class AdminTextEntry(
+  val key: String, val group: String, val defaultText: String,
+  val value: String, val edited: Boolean,
+)
+
 @Composable
 private fun AdminTexts(state: AppState) {
   val scope = rememberCoroutineScope()
-  var entries by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+  var entries by remember { mutableStateOf<List<AdminTextEntry>>(emptyList()) }
   var query by remember { mutableStateOf("") }
+  var debouncedQuery by remember { mutableStateOf("") }
   var groupFilter by remember { mutableStateOf("") }
   var error by remember { mutableStateOf("") }
   var loaded by remember { mutableStateOf(false) }
 
+  // بحث مؤجل: الكتابة ما تعيدش فلترة 797 نص مع كل حرف على خيط الواجهة
+  LaunchedEffect(query) {
+    kotlinx.coroutines.delay(250)
+    debouncedQuery = query
+  }
+
   fun reload() {
     scope.launch {
       try {
-        entries = Api.adminTexts().items("entries")
+        val raw = Api.adminTexts().items("entries")
+        // تحويل JSON لبيانات خفيفة خارج خيط الواجهة مرة واحدة،
+        // بدل قراءة JSONObject مع كل إعادة رسم وتمرير
+        entries = kotlinx.coroutines.withContext(
+          kotlinx.coroutines.Dispatchers.Default,
+        ) {
+          raw.map {
+            AdminTextEntry(
+              key = it.strOf("key"), group = it.strOf("group"),
+              defaultText = it.strOf("default"), value = it.strOf("value"),
+              edited = it.optBoolean("edited"),
+            )
+          }
+        }
         error = ""
       } catch (e: Exception) {
         error = e.message ?: "معرفناش نجيب كلمات البرنامج"
@@ -2086,81 +2111,94 @@ private fun AdminTexts(state: AppState) {
   LaunchedEffect(Unit) { reload() }
 
   val groups = remember(entries) {
-    entries.map { it.strOf("group") }.filter { it.isNotBlank() }.distinct()
+    entries.map { it.group }.filter { it.isNotBlank() }.distinct()
   }
-  val filtered = remember(entries, query, groupFilter) {
-    val q = query.trim()
+  val filtered = remember(entries, debouncedQuery, groupFilter) {
+    val q = debouncedQuery.trim()
     entries.filter { entry ->
-      (groupFilter.isBlank() || entry.strOf("group") == groupFilter) &&
-        (q.isBlank() || entry.strOf("default").contains(q) ||
-          entry.strOf("value").contains(q) || entry.strOf("group").contains(q))
+      (groupFilter.isBlank() || entry.group == groupFilter) &&
+        (q.isBlank() || entry.defaultText.contains(q) ||
+          entry.value.contains(q) || entry.group.contains(q))
     }
   }
-  val editedCount = entries.count { it.optBoolean("edited") }
+  val groupCounts = remember(filtered) {
+    filtered.groupingBy { it.group }.eachCount()
+  }
+  val editedCount = remember(entries) { entries.count { it.edited } }
 
-  Column {
-    AdminSectionHeader(
-      Icons.Rounded.TextFields, "الكلمات",
-      "غيّر أي كلمة مكتوبة في البرنامج، وهتظهر فورًا عند الكل",
-      trailing = {
-        if (entries.isNotEmpty()) AdminCountPill(entries.size, "نص")
-      },
-    )
-    Spacer(Modifier.height(10.dp))
-    AdminBootPhrases(state)
-    Spacer(Modifier.height(14.dp))
-    OutlinedTextField(
-      value = query,
-      onValueChange = { query = it },
-      label = { Text("دوّر على كلمة أو شاشة") },
-      leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-      singleLine = true,
-      modifier = Modifier.fillMaxWidth(),
-      shape = RoundedCornerShape(14.dp),
-    )
-    if (groups.isNotEmpty()) {
-      Spacer(Modifier.height(10.dp))
-      Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        FilterChip(
-          selected = groupFilter.isBlank(),
-          onClick = { groupFilter = "" },
-          label = { Text("كل الشاشات") },
+  // قائمة كسولة واحدة للشاشة كلها (إصلاح تهنيج 1.0.21): قبل كده
+  // LazyColumn كانت محشورة تحت ترويسة كبيرة بلا وزن، فمساحة
+  // تمريرها صغيرة والشاشة تبان معلقة وما بتنزلش.
+  LazyColumn(
+    Modifier.fillMaxSize(),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+    contentPadding = PaddingValues(bottom = 24.dp),
+  ) {
+    item(key = "texts-header") {
+      AdminSectionHeader(
+        Icons.Rounded.TextFields, "الكلمات",
+        "غيّر أي كلمة مكتوبة في البرنامج، وهتظهر فورًا عند الكل",
+        trailing = {
+          if (entries.isNotEmpty()) AdminCountPill(entries.size, "نص")
+        },
+      )
+    }
+    item(key = "boot-phrases") { AdminBootPhrases(state) }
+    item(key = "texts-search") {
+      Column {
+        OutlinedTextField(
+          value = query,
+          onValueChange = { query = it },
+          label = { Text("دوّر على كلمة أو شاشة") },
+          leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+          shape = RoundedCornerShape(14.dp),
         )
-        groups.forEach { group ->
-          FilterChip(
-            selected = groupFilter == group,
-            onClick = { groupFilter = if (groupFilter == group) "" else group },
-            label = { Text(group) },
+        if (groups.isNotEmpty()) {
+          Spacer(Modifier.height(10.dp))
+          Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            FilterChip(
+              selected = groupFilter.isBlank(),
+              onClick = { groupFilter = "" },
+              label = { Text("كل الشاشات") },
+            )
+            groups.forEach { group ->
+              FilterChip(
+                selected = groupFilter == group,
+                onClick = { groupFilter = if (groupFilter == group) "" else group },
+                label = { Text(group) },
+              )
+            }
+          }
+        }
+        if (editedCount > 0) {
+          Spacer(Modifier.height(8.dp))
+          Text(
+            "فيه ${fmt(editedCount)} نص متعدل عن الافتراضي",
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.Bold, fontSize = 13.sp,
           )
         }
       }
     }
-    if (editedCount > 0) {
-      Spacer(Modifier.height(8.dp))
-      Text(
-        "فيه ${fmt(editedCount)} نص متعدل عن الافتراضي",
-        color = MaterialTheme.colorScheme.primary,
-        fontWeight = FontWeight.Bold, fontSize = 13.sp,
-      )
-    }
-    Spacer(Modifier.height(12.dp))
     when {
-      error.isNotBlank() && entries.isEmpty() -> AdminEmpty(
-        Icons.Rounded.TextFields, error)
-      loaded && filtered.isEmpty() -> AdminEmpty(
-        Icons.Rounded.Search, "مفيش كلمة مطابقة لبحثك، جرّب كلمة تانية")
-      else -> LazyColumn(
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(bottom = 24.dp),
-      ) {
+      error.isNotBlank() && entries.isEmpty() -> item(key = "texts-error") {
+        AdminEmpty(Icons.Rounded.TextFields, error)
+      }
+      loaded && filtered.isEmpty() -> item(key = "texts-empty") {
+        AdminEmpty(
+          Icons.Rounded.Search, "مفيش كلمة مطابقة لبحثك، جرّب كلمة تانية")
+      }
+      else -> {
         var lastGroup = ""
         filtered.forEach { entry ->
-          val group = entry.strOf("group")
-          if (group != lastGroup) {
-            lastGroup = group
+          if (entry.group != lastGroup) {
+            lastGroup = entry.group
+            val group = entry.group
             item(key = "group-$group") {
               Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -2175,12 +2213,11 @@ private fun AdminTexts(state: AppState) {
                 Spacer(Modifier.width(9.dp))
                 Text(group, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
                 Spacer(Modifier.width(8.dp))
-                AdminCountPill(
-                  filtered.count { it.strOf("group") == group }, "نص")
+                AdminCountPill(groupCounts[group] ?: 0, "نص")
               }
             }
           }
-          item(key = entry.strOf("key")) {
+          item(key = entry.key) {
             AdminTextCard(state, entry) { reload() }
           }
         }
@@ -2192,26 +2229,29 @@ private fun AdminTexts(state: AppState) {
 @Composable
 private fun AdminTextCard(
   state: AppState,
-  entry: JSONObject,
+  entry: AdminTextEntry,
   onChanged: () -> Unit,
 ) {
   val scope = rememberCoroutineScope()
-  val key = entry.strOf("key")
-  val defaultText = entry.strOf("default")
-  val current = entry.strOf("value").ifBlank { defaultText }
+  val key = entry.key
+  val defaultText = entry.defaultText
+  val current = entry.value.ifBlank { defaultText }
+  // البطاقة مقفولة افتراضيًا وخانة التعديل تظهر عند الفتح بس:
+  // 797 خانة نص مرسومة أثناء التمرير كانت بتخنق الموبايل
+  var expanded by remember(key) { mutableStateOf(false) }
   var draft by remember(key, current) { mutableStateOf(current) }
   var confirmSave by remember { mutableStateOf(false) }
   var confirmReset by remember { mutableStateOf(false) }
   var busy by remember { mutableStateOf(false) }
   var localError by remember { mutableStateOf("") }
-  val edited = entry.optBoolean("edited")
+  val edited = entry.edited
   val maxLen = minOf(2000, maxOf(320, defaultText.length * 3))
 
-  AdminPanel {
+  AdminPanel(Modifier.clickable { expanded = !expanded }) {
     Column(Modifier.padding(15.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
-          entry.strOf("group"),
+          entry.group,
           color = MaterialTheme.colorScheme.primary,
           fontWeight = FontWeight.ExtraBold, fontSize = 12.5.sp,
           modifier = Modifier.weight(1f),
@@ -2234,7 +2274,18 @@ private fun AdminTextCard(
         defaultText,
         fontSize = 14.sp, lineHeight = 22.sp,
         color = MaterialTheme.colorScheme.onSurface,
+        maxLines = if (expanded) Int.MAX_VALUE else 2,
+        overflow = TextOverflow.Ellipsis,
       )
+      if (!expanded) {
+        Spacer(Modifier.height(6.dp))
+        Text(
+          "اضغط للتعديل",
+          fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.primary,
+        )
+      }
+      if (expanded) {
       if (defaultText.contains("{…}")) {
         Spacer(Modifier.height(5.dp))
         Text(
@@ -2290,6 +2341,7 @@ private fun AdminTextCard(
         ) {
           Text("رجوع للافتراضي", fontWeight = FontWeight.Bold)
         }
+      }
       }
     }
   }

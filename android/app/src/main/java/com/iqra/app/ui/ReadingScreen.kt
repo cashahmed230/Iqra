@@ -163,6 +163,7 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendTajweedWord(
 ) {
     var prevBase = ' '
     for (c in word) {
+        if (c == '\u0670') continue // ألف خنجرية مخفية بعرض أحمد 1.0.21
         // اللون على الحرف الأساسي فقط؛ علامات التشكيل الصغيرة تفضل
         // بلون الحبر حتى لا تظهر علامات برتقالية شاذة فوق الحروف
         val isBase = c in '\u0621'..'\u064A' || c == '\u0671'
@@ -783,7 +784,7 @@ fun ReadingScreen(state: AppState) {
                 val offset = Quran.basmalaOffset(curSurah, curAyah)
                 val words = Quran.words(curSurah, curAyah).drop(offset)
                 val idx = curWord.coerceIn(0, (words.size - 1).coerceAtLeast(0))
-                listenHighlightWord = idx
+                listenHighlightWord = (idx - 1).coerceAtLeast(0)
                 state.reciterPlayer.playFromWord(
                     state.reciter, curSurah, curAyah, idx,
                     words.map { w -> w.count { it in '\u0621'..'\u064A' } },
@@ -924,7 +925,7 @@ fun ReadingScreen(state: AppState) {
                                                 color = (if (state.mushafDark) Color(0xFFF3D27A) else Burgundy).copy(alpha = 0.92f),
                                                 fontSize = 0.92.em,
                                             )
-                                        ) { append("بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ\n") }
+                                        ) { append("بِسْمِ ٱللَّهِ ٱلرَّحْمَنِ ٱلرَّحِيمِ\n") }
                                     }
                                     words.forEachIndexed { i, word ->
                                         if (i < offset) return@forEachIndexed
@@ -948,13 +949,14 @@ fun ReadingScreen(state: AppState) {
                                         val render: androidx.compose.ui.text.AnnotatedString.Builder.() -> Unit = {
                                             if (allah) {
                                                 withStyle(SpanStyle(color = (if (state.mushafDark) Color(0xFFFF5252) else AllahRed).copy(alpha = alpha))) {
-                                                    append(word)
+                                                    append(word.replace("\u0670", ""))
                                                 }
                                             } else if (segments != null) {
                                                 segments.forEach { (text, code) ->
                                                     // الحرف الأساسي يتلون، وعلامات
                                                     // التشكيل تفضل بلون الحبر
                                                     text.forEach { c ->
+                                                        if (c == '\u0670') return@forEach // ألف خنجرية مخفية بعرض أحمد 1.0.21
                                                         val isBase = c in '\u0621'..'\u064A' || c == '\u0671'
                                                         val ink = if (state.mushafDark) Color.White else MushafInk
                                                         val col = if (state.mushafDark) ink else if (isBase) tajweedColor(code, ink) else ink
@@ -1115,7 +1117,7 @@ fun ReadingScreen(state: AppState) {
             ) {
                 Icon(
                     if (playingReciter) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                    contentDescription = "اسمع من الكلمة اللي واقف عندها لآخر الآية، ودوس تاني للإيقاف",
+                    contentDescription = "اسمع من الكلمة اللي قبل اللي واقف عندها لآخر الآية، ودوس تاني للإيقاف",
                     tint = MaterialTheme.colorScheme.primary,
                 )
             }

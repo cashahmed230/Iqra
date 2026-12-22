@@ -332,6 +332,10 @@ fun MushafEnginePage(
         if (loaded != null) runCatching {
             loaded.revealStop()
             loaded.clearStyles()
+            // طلب أحمد 1.0.21: إخفاء الألف الخنجرية (الشرطة الصغيرة فوق
+            // الحرف، علامة omitted_alif في المحرك) من العرض خالص.
+            // إخفاء بصري فقط: نص الآيات وعدّ الحروف والبوابة كما هي.
+            runCatching { loaded.hide(Selector.mark("omitted_alif")) }
             loaded.clearHighlights()
             loaded.setDefaultColor(
                 qvpColor(if (mushafDark) Color.White else Color(0xFF17150F)))

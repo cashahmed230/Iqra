@@ -1727,7 +1727,7 @@ nav.tabs button:active{transform:scale(.92)}
 @media (prefers-reduced-motion:reduce){.pf-lv::before,.pf-lv svg,.pf-level-bar{animation:none}}
 
 /* فودافون كاش + منذ/متبقي */
-.vf-cash-img{width:76px;height:76px;object-fit:cover;border-radius:19px;flex:none;
+.vf-cash-img{width:100%;height:auto;aspect-ratio:741/414;object-fit:contain;border-radius:19px;
   border:1.5px solid rgba(255,255,255,.9);box-shadow:0 12px 26px rgba(230,0,0,.30)}
 .vf-badge img{width:24px;height:24px;object-fit:cover;border-radius:7px;vertical-align:middle}
 .bc-remaining{display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;

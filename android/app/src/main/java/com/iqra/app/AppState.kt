@@ -35,6 +35,10 @@ enum class Screen { READING, ACCOUNT, LEADERBOARD, BROADCASTS, SETTINGS, ADMIN }
 class AppState(context: Context) {
   val appContext: Context = context.applicationContext
   val store = Store(appContext)
+  // قبل قراءة أي كاش: لو دي أول فتحة بعد تحديث فوق القديمة، كاش
+  // العرض القديم يتمسح عشان التغييرات تبان فورًا من غير مسح التطبيق
+  val justUpgraded: Boolean = runCatching { store.checkVersionUpgrade() }
+    .getOrDefault(false)
   val db = IqraDb(appContext)
   val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
   val tilawa = TilawaController(appContext)
@@ -169,7 +173,7 @@ class AppState(context: Context) {
           val phrases = bootPhrases()
           if (phrases.isNotEmpty()) bootPhrase = phrases[index % phrases.size]
           index++
-          kotlinx.coroutines.delay(2_200L)
+          kotlinx.coroutines.delay(3_800L)
         }
       }
       // لو النموذج محمل قبل كده: الشريط يجري قدامه في 5-10 ثواني

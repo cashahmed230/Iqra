@@ -8,8 +8,46 @@ import java.util.UUID
 
 /** كاش محلي: جلسة، إعدادات، بيانات مستخدم، إعدادات سيرفر، وطابور مزامنة أوفلاين */
 class Store(context: Context) {
+  private val appContext = context.applicationContext
   private val prefs: SharedPreferences =
     context.getSharedPreferences("iqra_store", Context.MODE_PRIVATE)
+
+  /**
+   * تحديث فوق النسخة القديمة (شكوى أحمد 1.0.21: ما بيلاقيش حاجة
+   * اتغيرت ولازم يمسح التطبيق): عند تغيّر versionCode نمسح كاش
+   * العرض القديم فقط (config فيه كلمات/عبارات النسخة اللي فاتت،
+   * وكاش الشاشات والإذاعة) عشان جديد النسخة يبان فورًا، ونحافظ
+   * على الحساب والجواهر (me_json) والإعدادات والموضع والأصوات
+   * المحملة وصفحات المصحف ونموذج التلاوة كما هي.
+   * يرجع true لو ده أول فتح بعد تحديث.
+   */
+  fun checkVersionUpgrade(): Boolean {
+    val current = runCatching {
+      @Suppress("DEPRECATION")
+      appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+        .versionCode
+    }.getOrDefault(0)
+    if (current <= 0) return false
+    val last = safeInt("last_version_code", 0)
+    if (last == current) return false
+    val hadData = safeString("token") != null || safeString("me_json") != null
+    if (hadData) {
+      val e = prefs.edit()
+        .remove("config_json").remove("broadcasts_json")
+      runCatching { prefs.all.keys }.getOrDefault(emptySet())
+        .filter { it.startsWith("cache_") }.forEach { e.remove(it) }
+      e.putInt("last_version_code", current).commit()
+      return true
+    }
+    prefs.edit().putInt("last_version_code", current).commit()
+    return false
+  }
+
+  val appVersionName: String
+    get() = runCatching {
+      appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+        .versionName ?: ""
+    }.getOrDefault("")
 
   // قراءة متسامحة: قيمة قديمة/تالفة بنوع مختلف (من نسخة سابقة) لا
   // تنهار عند الإقلاع الثاني؛ تُحذف وتُبنى من جديد بقيمتها الافتراضية.

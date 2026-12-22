@@ -20,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -810,20 +811,21 @@ fun WithdrawTab(state: AppState) {
           .background(Brush.linearGradient(listOf(Color(0xFFE60000), Color(0xFF8F0000))))
           .padding(18.dp)
       ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Column {
+          // صورة فودافون كاش اللي بعتها أحمد (1.0.20) ظاهرة كاملة
+          // بعرض البطاقة من غير قص ولا تشويه
           Image(
             painter = painterResource(R.drawable.vodafone_cash),
             contentDescription = "فودافون كاش",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.size(72.dp).clip(RoundedCornerShape(18.dp))
+            contentScale = ContentScale.FillWidth,
+            modifier = Modifier.fillMaxWidth()
+              .aspectRatio(741f / 414f)
+              .clip(RoundedCornerShape(18.dp))
               .border(1.5.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(18.dp)),
           )
-          Spacer(Modifier.width(12.dp))
-          Column {
-            Text("فودافون كاش", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-            Text("رصيدك: ${fmt(me?.gems ?: 0)} = ${egpText(me?.gems ?: 0, state.gemsPerEgp)}",
-              color = Color.White.copy(alpha = 0.9f), fontSize = 14.sp)
-          }
+          Spacer(Modifier.height(12.dp))
+          Text("رصيدك: ${fmt(me?.gems ?: 0)} = ${egpText(me?.gems ?: 0, state.gemsPerEgp)}",
+            color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
         }
       }
     }
@@ -1349,6 +1351,12 @@ fun SettingsScreen(state: AppState) {
       .padding(horizontal = 16.dp, vertical = 10.dp)
   ) {
     SectionTitle("الإعدادات ")
+    // رقم النسخة ظاهر عشان أحمد يتأكد إن التحديث وصل فعلًا
+    Text(
+      "نسخة إقرأ ${state.store.appVersionName}",
+      fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.padding(bottom = 6.dp),
+    )
     // زخرفة كلاسيكية فخمة: خط ذهبي ونجمة في النص
     Row(Modifier.fillMaxWidth().padding(bottom = 14.dp),
       verticalAlignment = Alignment.CenterVertically) {

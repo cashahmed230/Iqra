@@ -41,7 +41,6 @@ class ReciterPlayer(private val context: Context) {
   @Volatile private var generation = 0
 
   companion object {
-    private const val CACHE_CAP_BYTES = 300L * 1024 * 1024
     private const val PREPARE_TIMEOUT_MS = 12_000L
 
     fun reciterOf(raw: String): Reciter {
@@ -54,6 +53,16 @@ class ReciterPlayer(private val context: Context) {
     fun normalizeFolder(raw: String): String = reciterOf(raw).folder
   }
 
+  /**
+   * كاش صوت دائم (طلب أحمد 1.0.20): كل آية سمعها المستخدم تتحفظ
+   * على الجهاز في filesDir/audio/<مجلد الشيخ>/SSSAAA.mp3 وتفضل
+   * محفوظة، فلو رجع لنفس الآية بنفس الشيخ في ختمة بعدها تشتغل
+   * من الجهاز فورًا من غير نت، وشيخ تاني له مجلده وتحميله لوحده.
+   * filesDir مساحة التطبيق الداخلية: التحديث فوق النسخة ما يمسحهاش
+   * (المسح بس لو المستخدم مسح بيانات التطبيق أو حذفه بنفسه).
+   * لا حذف تلقائي ولا سقف حجم يطرد الأقدم، عشان ما يرجعش يحمّل
+   * من النت على الفاضي.
+   */
   private fun cacheFile(folder: String, surah: Int, ayah: Int): File {
     val dir = File(context.filesDir, "audio/$folder").apply { mkdirs() }
     return File(dir, "%03d%03d.mp3".format(surah, ayah))
@@ -81,7 +90,9 @@ class ReciterPlayer(private val context: Context) {
     return urls
   }
 
-  private fun download(url: String, file: File): Boolean = runCatching {
+  private fun download(url: String, file: File): Boolean {
+    if (file.exists() && file.length() > 1000) return true
+    return runCatching {
     val conn = URL(url).openConnection() as HttpURLConnection
     conn.connectTimeout = 10_000
     conn.readTimeout = 20_000
@@ -96,9 +107,10 @@ class ReciterPlayer(private val context: Context) {
       if (file.exists()) file.delete()
       tmp.renameTo(file) || run { tmp.copyTo(file, overwrite = true); tmp.delete(); true }
     }
-  }.getOrDefault(false)
+    }.getOrDefault(false)
+  }
 
-  /** تنزيل للكاش في الخلفية مرة واحدة لكل آية، مع سقف LRU بسيط */
+  /** تنزيل للكاش الدائم في الخلفية مرة واحدة لكل آية وشيخ */
   fun prefetch(rawFolder: String, surah: Int, ayah: Int) {
     val reciter = reciterOf(rawFolder)
     val file = cacheFile(reciter.folder, surah, ayah)
@@ -110,23 +122,12 @@ class ReciterPlayer(private val context: Context) {
         for (url in urlsFor(reciter, surah, ayah)) {
           if (download(url, file)) break
         }
-        trimCache()
       } finally {
         downloading.remove(key)
       }
     }
   }
 
-  private fun trimCache() = runCatching {
-    val root = File(context.filesDir, "audio")
-    val files = root.walkTopDown().filter { it.isFile && it.name.endsWith(".mp3") }
-      .sortedBy { it.lastModified() }.toList()
-    var total = files.sumOf { it.length() }
-    for (f in files) {
-      if (total <= CACHE_CAP_BYTES) break
-      total -= f.length(); f.delete()
-    }
-  }
 
   suspend fun play(rawFolder: String, surah: Int, ayah: Int, onDone: () -> Unit): Boolean {
     stop()
@@ -186,9 +187,14 @@ class ReciterPlayer(private val context: Context) {
     }
     val weights = wordWeights.map { it.coerceAtLeast(1) }
     if (weights.isEmpty() || wordIndex !in weights.indices) return false
+    // طلب أحمد 1.0.20: يبدأ بالكلمة اللي قبل اللي واقف عليها بس،
+    // ثم اللي واقف عليها ويكمل لآخر الآية عشان المعنى يمشي معاه؛
+    // ولو واقف على أول كلمة يبدأ منها. (كان بيبدأ من اللي بعدها
+    // عمليًا بسبب تقريب التوقيت، فالكلمة اللي قبلها تضبط البداية.)
+    val startWord = (wordIndex - 1).coerceAtLeast(0)
     val total = weights.sum().toDouble()
     val boundaries = weights.runningFold(0.0) { acc, w -> acc + w / total }
-    val startFrac = boundaries[wordIndex]
+    val startFrac = boundaries[startWord]
     return runCatching {
       val mp = MediaPlayer()
       mp.setDataSource(file.absolutePath)
@@ -215,12 +221,12 @@ class ReciterPlayer(private val context: Context) {
       mp.seekTo(startMs)
       player = mp
       isPlaying = true
-      onWord(wordIndex)
+      onWord(startWord)
       mp.start()
       // تظليل يمشي مع الكلمات تقريبيًا حسب موضع التشغيل الفعلي،
       // بلا أي أثر على مؤشر القراءة أو البوابة أو الجواهر.
       scope.launch {
-        var last = wordIndex
+        var last = startWord
         while (gen == generation && isPlaying) {
           kotlinx.coroutines.delay(90)
           if (gen != generation || !isPlaying) break
@@ -228,7 +234,7 @@ class ReciterPlayer(private val context: Context) {
           val frac = (pos.toDouble() / dur).coerceIn(0.0, 1.0)
           var idx = boundaries.indexOfLast { it <= frac }
           if (idx >= weights.size) idx = weights.lastIndex
-          if (idx < wordIndex) idx = wordIndex
+          if (idx < startWord) idx = startWord
           if (idx != last) {
             last = idx
             onWord(idx)

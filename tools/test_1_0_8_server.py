@@ -201,10 +201,10 @@ async def main():
     # سحب: غير مضاعف يُرفض، مضاعف يحفظ مبلغ الجنيه
     user["gems"] = 60000
     await expect_http(srv.withdraw(
-        srv.WithdrawIn(phone="01000000000", amount_gems=26000), user),
+        srv.WithdrawIn(phone="01012345678", amount_gems=26000), user),
         422, "withdraw non-multiple rejected")
     w = await srv.withdraw(
-        srv.WithdrawIn(phone="01000000000", amount_gems=25000), user)
+        srv.WithdrawIn(phone="01012345678", amount_gems=25000), user)
     ok("withdraw stores egp at request",
        w["withdrawal"]["egp"] == 5 and user["gems"] == 35000)
 

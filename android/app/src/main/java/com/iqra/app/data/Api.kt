@@ -12,7 +12,7 @@ import java.net.URLEncoder
 class ApiException(message: String, val code: Int = 0) : Exception(message)
 
 object Api {
-  const val BASE = "https://your-space.example.com"
+  const val BASE = "https://ahmedhassn5513-iqra.hf.space"
   @Volatile var token: String? = null
 
   private fun egyptianError(code: Int, serverMsg: String?): String {
