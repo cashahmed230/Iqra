@@ -103,7 +103,7 @@ import java.util.UUID
 
 private enum class ReadPhase { IDLE, PREPARING, LISTENING }
 
-private const val REVIEW_DELAY_MS = 600L
+private const val REVIEW_DELAY_MS = 0L // جواهر وقتي فورًا لحظيًا (أحمد 1.0.30)
 
 private data class AyahRef(val surah: Int, val ayah: Int) {
     val key: String get() = "$surah:$ayah"
@@ -256,7 +256,12 @@ fun ReadingScreen(state: AppState) {
             val (ns, na, _) = Quran.nextPosition(ref.surah, ref.ayah, 1)
             ref = AyahRef(ns, na)
         }
-        return StrictReadingGate(specs, GateAyah(from.surah, from.ayah, refWordCount(from)))
+        val startWord = state.store.loadWordProgress(
+            state.me?.username ?: "", from.surah, from.ayah, state.me?.khatma ?: 1,
+        ).coerceIn(0, refWordCount(from))
+        return StrictReadingGate(
+            specs, GateAyah(from.surah, from.ayah, refWordCount(from)), startWord,
+        )
     }
 
     fun syncFromGate() {
@@ -266,6 +271,10 @@ fun ReadingScreen(state: AppState) {
         curSurah = cur.surah
         curAyah = cur.ayah
                 curWord = g.acceptedWords
+        // تحديث فوري لحظي على القرص: نفس الكلمة بعد خروج ودخول
+        state.store.saveWordProgress(
+            state.me?.username ?: "", curSurah, curAyah, state.me?.khatma ?: 1, curWord,
+        )
         if (changedAyah && curWord == 0) {
             ayahStart[AyahRef(cur.surah, cur.ayah).key] = System.currentTimeMillis()
         }
@@ -278,7 +287,8 @@ fun ReadingScreen(state: AppState) {
         if (phase == ReadPhase.IDLE &&
             linearIndex(m.surah, m.ayah) >= linearIndex(curSurah, curAyah)
         ) {
-            curSurah = m.surah; curAyah = m.ayah; curWord = 0
+            curSurah = m.surah; curAyah = m.ayah
+            curWord = state.store.loadWordProgress(m.username, m.surah, m.ayah, m.khatma)
             windowStart = AyahRef(m.surah, m.ayah)
             // بناء البوابة (600 آية) عن الخيط الرئيسي
             gate = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
@@ -653,7 +663,7 @@ fun ReadingScreen(state: AppState) {
         gate = gate ?: newGate(curRef)
         doneAyahs = emptySet()
         attemptByRef.clear()
-        curWord = 0
+        curWord = gate?.acceptedWords ?: curWord
         ayahStart[curRef.key] = System.currentTimeMillis()
         dbSessionId = state.db.startSession(state.me?.username ?: "", curSurah, curAyah)
         val fb = FallbackRecognizer(
@@ -709,7 +719,7 @@ fun ReadingScreen(state: AppState) {
                 ) { newGate(curRef) }
                 doneAyahs = emptySet()
                 attemptByRef.clear()
-                curWord = 0
+                curWord = gate?.acceptedWords ?: curWord
                 ayahStart[curRef.key] = System.currentTimeMillis()
                 dbSessionId = state.db.startSession(
                     state.me?.username ?: "", curSurah, curAyah,
@@ -759,7 +769,7 @@ fun ReadingScreen(state: AppState) {
         gate = null
         state.db.endSession(dbSessionId, curSurah, curAyah, doneAyahs.size)
         dbSessionId = -1L
-        curWord = 0
+        // curWord يفضل عند نفس الكلمة للاستئناف (أحمد 1.0.30)
         windowStart = AyahRef(curSurah, curAyah)
         statusText = ""
         scope.launch { state.flushPending() }
@@ -812,7 +822,7 @@ fun ReadingScreen(state: AppState) {
                 val offset = Quran.basmalaOffset(curSurah, curAyah)
                 val words = Quran.words(curSurah, curAyah).drop(offset)
                 val idx = curWord.coerceIn(0, (words.size - 1).coerceAtLeast(0))
-                listenHighlightWord = (idx - 1).coerceAtLeast(0)
+                listenHighlightWord = (idx - 2).coerceAtLeast(0)
                 state.reciterPlayer.playFromWord(
                     state.reciter, curSurah, curAyah, idx,
                     words.map { w -> w.count { it in '\u0621'..'\u064A' } },
@@ -981,13 +991,6 @@ fun ReadingScreen(state: AppState) {
             }
             // مفتاح ألوان التجويد تحت الصفحة مباشرة
             TajweedLegend()
-            // مكان إعلانات رفيع تحت الصفحة (خارج الجلسة فقط حتى لا يزحم)
-            if (phase == ReadPhase.IDLE &&
-                state.featureEnabled("ads_enabled") &&
-                state.featureEnabled("banner_enabled")
-            ) {
-                AdBanner(state.bannerText(), state.bannerUrl())
-            }
         }
 
         // خطأ مانع فقط، داخل مكانه بهدوء

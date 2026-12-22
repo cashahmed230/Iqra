@@ -449,34 +449,6 @@ fun GlassCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
   ) { content() }
 }
 
-/** بانر إعلانات محجوز */
-@Composable
-fun AdBanner(text: String?, url: String?, modifier: Modifier = Modifier) {
-  val context = LocalContext.current
-  Card(
-    modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)
-      .clickable(enabled = !url.isNullOrBlank()) {
-        runCatching {
-          context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        }
-      },
-    shape = RoundedCornerShape(14.dp),
-    colors = CardDefaults.cardColors(
-      containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
-    ),
-  ) {
-    Box(Modifier.fillMaxWidth().height(54.dp), contentAlignment = Alignment.Center) {
-      Text(
-        text?.takeIf { it.isNotBlank() } ?: "مساحة إعلانية",
-        fontSize = 13.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.padding(horizontal = 12.dp),
-      )
-    }
-  }
-}
-
 @Composable
 fun SectionTitle(text: String) {
   Text(text, style = MaterialTheme.typography.titleLarge,

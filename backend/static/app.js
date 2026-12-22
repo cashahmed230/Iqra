@@ -3448,7 +3448,16 @@ window.addEventListener("online", () => {
 (async function init() {
   const bootStartedAt = Date.now();
   setBootProgress(8, "بنجهّز المصحف…");
-  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  if ("serviceWorker" in navigator) {
+    // /sw.js ملف تحقق Monetag فقط ولا يُسجَّل؛ عامل خدمة إقرأ في /iqra-sw.js
+    navigator.serviceWorker.getRegistrations()
+      .then(regs => Promise.all(regs
+        .filter(r => [r.active, r.waiting, r.installing]
+          .some(w => w && new URL(w.scriptURL).pathname === "/sw.js"))
+        .map(r => r.unregister())))
+      .catch(() => {})
+      .finally(() => navigator.serviceWorker.register("/iqra-sw.js").catch(() => {}));
+  }
   config = cacheGet("config") || { settings: {}, reciters: [], shapes: [] };
   installAppTexts(config);
   const configP = api("/api/config").then(c => {

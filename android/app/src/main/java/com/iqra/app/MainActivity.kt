@@ -106,7 +106,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.iqra.app.data.Api
 import com.iqra.app.ui.AccountScreen
-import com.iqra.app.ui.AdBanner
+import com.iqra.app.ui.FixedAdBanner
 import com.iqra.app.ui.AdminScreen
 import com.iqra.app.ui.BroadcastsScreen
 import com.iqra.app.ui.FlyingGems
@@ -763,9 +763,10 @@ fun MainScaffold(state: AppState) {
     },
     bottomBar = {
       if (!state.readingActive) Column {
-        if (state.screen != Screen.READING && state.featureEnabled("ads_enabled") && state.featureEnabled("banner_enabled")) {
-          AdBanner(state.bannerText(), state.bannerUrl())
-        }
+        FixedAdBanner(
+          visible = state.screen != Screen.READING &&
+            state.featureEnabled("ads_enabled"),
+        )
         NavigationBar(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)) {
           NavigationBarItem(
             selected = state.screen == Screen.READING,

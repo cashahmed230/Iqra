@@ -387,6 +387,9 @@ class AppState(context: Context) {
         try {
         checkConnection()
         if (loggedIn && isOnline) {
+          // أي إتمام معلّق يتعاد تلقائيًا كل دورة لحد ما يتأكد،
+          // فلا جواهر تضيع بسبب رفض/قطع لحظي (أحمد 1.0.30)
+          if (store.pendingCompletions().isNotEmpty()) flushPending()
           // رصيد/ليفل/حظر من الأدمن ينعكس لحظيًا بلا خروج ودخول:
           // كان /api/me بيتجاب عند الفتح بس فالتعديل ما يظهرش إلا بعد رجوع
           if (!first) refreshMe()
@@ -584,14 +587,6 @@ class AppState(context: Context) {
   val minAccuracy: Double
     get() = settingsObj()?.optDouble("min_accuracy", 0.01)?.takeIf { it in 0.0..1.0 } ?: 0.01
 
-  fun bannerText(): String? =
-    config?.strOf("banner_text", "ad_banner_text", "banner")?.ifBlank { null }
-      ?: config?.optJSONObject("banner")?.strOf("text")?.ifBlank { null }
-
-  fun bannerUrl(): String? =
-    config?.strOf("banner_url", "ad_banner_url")?.ifBlank { null }
-      ?: config?.optJSONObject("banner")?.strOf("url", "link")?.ifBlank { null }
-
   suspend fun afterAuth(json: JSONObject, username: String) {
     val token = json.strOf("token", "access_token")
     if (token.isNotBlank()) {
@@ -673,6 +668,8 @@ class AppState(context: Context) {
     var synced = 0
     for (item in list) {
       val key = item.optString("idempotency_key")
+      // جهاز الإتمام المعلّق القديم لا يحجب الطابور بعد تغيير الجهاز
+      item.put("device_id", store.deviceId)
       try {
         if (item.isNull("nonce") || item.optString("nonce").isBlank()) {
           val next = Api.readingNext()
@@ -717,7 +714,9 @@ class AppState(context: Context) {
           // غير المسترد يفضل في القائمة كما هو
         }
         // أي رفض/قطع آخر: الإتمام يفضل محفوظًا ويتعاد، ما يضيعش
-        // جواهر آية اتقرت صح أبدًا (أحمد 1.0.25)
+        // جواهر آية اتقرت صح أبدًا (أحمد 1.0.25). ونقف هنا عشان
+        // ترتيب الآيات ما يختلش بإرسال اللي بعدها قبلها.
+        break
       } catch (e: Exception) {
         // عنصر معلق تالف لا يعطّل الإقلاع ولا باقي المزامنة؛ يفضل مكانه
       }

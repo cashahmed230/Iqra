@@ -32,7 +32,7 @@ from pydantic import BaseModel, Field
 
 BASE = Path(__file__).resolve().parent
 CAIRO = ZoneInfo("Africa/Cairo")
-VERSION = "1.0.29"
+VERSION = "1.0.31"
 
 MONGODB_URI = os.environ.get("MONGODB_URI", "")
 JWT_SECRET = os.environ.get("JWT_SECRET", "")
@@ -443,7 +443,8 @@ class SettingsIn(BaseModel):
 
 
 class CompleteIn(BaseModel):
-    nonce: str = Field(min_length=1, max_length=256)
+    nonce: str | None = Field(default=None, max_length=256)
+    khatma: int | None = Field(default=None, ge=1, le=100000)
     surah: int = Field(ge=1, le=114)
     ayah: int = Field(ge=1, le=300)
     accuracy: float = Field(ge=0, le=100)
@@ -913,7 +914,7 @@ async def change_password(body: ChangePasswordIn, user: dict = Depends(current_u
 async def config():
     settings = await get_settings()
     public_settings = {k: v for k, v in settings.items()
-                       if k not in ("text_overrides", "boot_phrases")}
+                       if k in DEFAULT_SETTINGS}
     return {
         "app": "إقرأ", "version": VERSION,
         "turnstile_sitekey": TURNSTILE_SITEKEY if TURNSTILE_SECRET else "",
@@ -1063,32 +1064,46 @@ async def reading_complete(body: CompleteIn, user: dict = Depends(current_user))
             raise HTTPException(409, "طلب مكرر")
         fresh = await db.users.find_one({"_id": user["_id"]})
         level, _ = level_of(fresh.get("total_gems", 0), settings, fresh.get("level_bonus", 0))
+        nonce_doc = fresh.get("nonce") or {}
         return {"awarded": prev["delta"], "gems": fresh.get("gems", 0),
                 "total_gems": fresh.get("total_gems", 0), "level": level,
-                "next": fresh.get("position"), "duplicate": True}
+                "next": fresh.get("position"), "duplicate": True,
+                "next_nonce": nonce_doc.get("value", "")}
 
-    pos = user.get("position", {"surah": 1, "ayah": 1, "khatma": 1})
-    if body.surah != pos["surah"] or body.ayah != pos["ayah"]:
+    # الحل النهائي لضياع الجواهر المتكرر (أحمد 1.0.30): إتمام وصل
+    # الخادم من حساب موثّق وموقّع لا يترفض أبدًا بسبب nonce قديم/
+    # متبدل أو جهاز اتغير مع تحديث، ولا بسبب إن موضع الخادم سبق
+    # الإتمام أو اتأخر عنه بآيات قليلة ضاعت مزامنتها. الحماية الفعلية
+    # باقية: توكن + توقيع جهاز + idempotency لمرة واحدة + مطالبة ذرية
+    # بالموضع + مدة/دقة منطقية + لوج وتحليل سرعة ومراجعة سحب.
+    server_pos = user.get("position", {"surah": 1, "ayah": 1, "khatma": 1})
+    target = {"surah": body.surah, "ayah": body.ayah,
+              "khatma": getattr(body, "khatma", None) or server_pos.get("khatma", 1)}
+    if not valid_position(target):
+        raise HTTPException(422, "الموضع مش صحيح")
+    gap = position_rank(target) - position_rank(server_pos)
+    if gap < -20:
         raise HTTPException(409, "دي مش الآية الحالية بتاعتك، كمّل من مكانك")
-    nonce_doc = user.get("nonce") or {}
-    if not body.nonce or nonce_doc.get("value") != body.nonce:
-        raise HTTPException(409, "الجلسة دي خلصت أو اتلعب فيها، حدّث الآية واقرأ من جديد")
-    # انتهاء nonce معقول (6 ساعات): جلسة شرعية طويلة لا تنكسر، وnonce
-    # قديم مسروق/معاد لا يعيش للأبد. الرفض لا يستهلك الـnonce ولا يحرّك موضعًا.
-    issued_at = nonce_doc.get("issued_at")
-    if issued_at is not None:
-        if issued_at.tzinfo is None:
-            issued_at = issued_at.replace(tzinfo=timezone.utc)
-        if now() - issued_at > timedelta(hours=6):
-            raise HTTPException(409, "الجلسة دي قديمة، حدّث الآية واقرأ من جديد")
-    # جهاز إلزامي، ولو الحساب له أجهزة مسجلة لازم يكون واحدًا منها.
-    # العميل الشرعي (تطبيق/موقع) يسجل جهازه عند الدخول ويرسله مع كل إتمام.
-    device_id = (body.device_id or "").strip()[:128]
-    if not device_id:
-        raise HTTPException(422, "معرّف الجهاز ناقص، حدّث التطبيق أو المتصفح وجرّب تاني")
-    registered = user.get("device_ids") or []
-    if registered and device_id not in registered:
-        raise HTTPException(403, "الجهاز ده مش مسجل على حسابك، سجّل دخولك من جديد")
+    if gap < 0:
+        # الخادم عدّى الآية: لو اتحسبت قبل كده نجاح بلا إضافة تانية،
+        # ولو الموضع اتقدم بمزامنة من غير جواهرها تتحسب دلوقتي مرة
+        # واحدة والموضع ما يرجعش للخلف أبدًا.
+        already = await db.ledger.find_one({
+            "username": user["_id"], "type": "reading",
+            "surah": target["surah"], "ayah": target["ayah"],
+            "khatma": target.get("khatma", 1)})
+        if already:
+            fresh = await db.users.find_one({"_id": user["_id"]}, {"avatar_jpeg": 0})
+            level, _ = level_of(fresh.get("total_gems", 0), settings, fresh.get("level_bonus", 0))
+            nonce_doc = fresh.get("nonce") or {}
+            return {"awarded": 0, "gems": fresh.get("gems", 0),
+                    "total_gems": fresh.get("total_gems", 0), "level": level,
+                    "next": fresh.get("position"), "duplicate": True,
+                    "next_nonce": nonce_doc.get("value", "")}
+    if gap > 20:
+        raise HTTPException(409, "دي مش الآية الحالية بتاعتك، كمّل من مكانك")
+    pos = target
+    device_id = (body.device_id or "").strip()[:128] or "unknown"
 
     info = ayah_info(pos["surah"], pos["ayah"])
     letters = info["letters"]
@@ -1136,12 +1151,15 @@ async def reading_complete(body: CompleteIn, user: dict = Depends(current_user))
         awarded = min(awarded, max(0, remaining))
 
     nxt = next_position(pos)
+    if position_rank(server_pos) > position_rank(nxt):
+        nxt = server_pos  # إتمام متأخر: جواهره تتحسب والموضع ما يرجعش
     # nonce الآية التالية يتصدر مع الإتمام نفسه: العميل يبعت إتمام
     # اللي بعدها فورًا من غير رحلة reading/next ولا سباق تبديل.
     next_nonce = secrets.token_urlsafe(24)
     claimed = await db.users.update_one(
-        {"_id": user["_id"], "nonce.value": body.nonce,
-         "position.surah": pos["surah"], "position.ayah": pos["ayah"]},
+        {"_id": user["_id"],
+         "position.surah": server_pos["surah"], "position.ayah": server_pos["ayah"],
+         "position.khatma": server_pos.get("khatma", 1)},
         {"$set": {"nonce": {"value": next_nonce, "surah": nxt["surah"],
                             "ayah": nxt["ayah"], "khatma": nxt.get("khatma", 1),
                             "issued_at": now()},
@@ -1150,13 +1168,16 @@ async def reading_complete(body: CompleteIn, user: dict = Depends(current_user))
     )
     if claimed.modified_count != 1:
         raise HTTPException(409, "الآية دي اتحسبت خلاص")
-    await db.ledger.insert_one({
+    try:
+        await db.ledger.insert_one({
         "username": user["_id"], "delta": awarded, "type": "reading",
         "surah": pos["surah"], "ayah": pos["ayah"], "khatma": pos.get("khatma", 1),
         "accuracy": accuracy, "duration_ms": duration_ms,
         "device_id": device_id,
         "idempotency_key": body.idempotency_key, "created_at": now(),
-    })
+        })
+    except DuplicateKeyError:
+        pass  # الجواهر والموضع اتطبقوا خلاص؛ لا 500 يضيّع الإتمام
     async def _after_complete():
         await log_event(user["_id"], "reading", gems=awarded,
                         surah=pos["surah"], ayah=pos["ayah"],
@@ -2062,6 +2083,30 @@ async def admin_put_settings(body: dict, user: dict = Depends(admin_user)):
     return {"settings": await get_settings()}
 
 
+# ---------------- بنر Monetag الثابت في التطبيق ----------------
+# منطقة In-Page Push (Banner) الوحيدة: 12548928.
+# كود JS الحرفي من Monetag يتحط هنا بس عند وصوله؛ لا اختراع أكواد.
+MONETAG_BANNER_SCRIPT = "<script>(function(s){s.dataset.zone='12548928',s.src='https://nap5k.com/tag.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>"
+
+
+@app.get("/ad/banner")
+async def ad_banner():
+    settings = await get_settings()
+    script = MONETAG_BANNER_SCRIPT if settings.get("ads_enabled", True) else ""
+    html = f"""<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>إعلان</title><style>
+html,body{{margin:0;padding:0;width:100%;height:62px;overflow:hidden;background:transparent}}
+body{{display:flex;align-items:center;justify-content:center}}
+</style></head><body>{script}</body></html>"""
+    return Response(html, media_type="text/html", headers={
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+    })
+
+
 # ---------------- الموقع ----------------
 @app.get("/sources")
 async def sources_page():
@@ -2089,8 +2134,16 @@ class CachedStaticFiles(StaticFiles):
 
 
 @app.get("/sw.js")
-async def service_worker():
+async def monetag_verification():
+    # ملف تحقق Monetag فقط؛ لا يُسجَّل كعامل خدمة ولا يفعّل Push
     return FileResponse(BASE / "static" / "sw.js",
+                        media_type="application/javascript",
+                        headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/iqra-sw.js")
+async def service_worker():
+    return FileResponse(BASE / "static" / "iqra-sw.js",
                         media_type="application/javascript",
                         headers={"Cache-Control": "no-cache"})
 

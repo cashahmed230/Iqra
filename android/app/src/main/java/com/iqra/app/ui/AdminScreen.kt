@@ -412,9 +412,6 @@ fun AdminStats(state: AppState, onOpenTab: (Int) -> Unit = {}) {
   val stats = state.adminStats
   if (stats == null) {
     Column {
-      AdminSectionHeader(Icons.Rounded.SpaceDashboard, "نظرة عامة",
-        "أرقام الجواهر والسحب والناس")
-      Spacer(Modifier.height(14.dp))
       AdminEmpty(Icons.Rounded.SpaceDashboard,
         "لسه مفيش إحصائيات محفوظة، هتظهر أول ما توصل من السيرفر")
     }
@@ -435,10 +432,6 @@ fun AdminStats(state: AppState, onOpenTab: (Int) -> Unit = {}) {
     verticalArrangement = Arrangement.spacedBy(14.dp),
     contentPadding = PaddingValues(bottom = 20.dp),
   ) {
-    item {
-      AdminSectionHeader(Icons.Rounded.SpaceDashboard, "نظرة عامة",
-        "أرقام الجواهر والسحب والناس")
-    }
     item {
       AdminPanel {
         Column(Modifier.padding(16.dp)) {
@@ -542,17 +535,6 @@ fun AdminWithdrawals(state: AppState) {
   }
 
   Column {
-    AdminSectionHeader(
-      Icons.Rounded.Payments, "طلبات السحب",
-      "أحدث ${fmt(items.size)} طلب • المستني يتحوّل من هنا",
-    ) {
-      if (state.adminPendingWithdrawals > 0) {
-        AdminPill("${fmt(state.adminPendingWithdrawals)} مستني",
-          MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError)
-      } else {
-        AdminCountPill(items.size, "طلب")
-      }
-    }
     Spacer(Modifier.height(12.dp))
     if (items.isNotEmpty()) {
       OutlinedButton(
@@ -825,12 +807,6 @@ fun AdminUsers(state: AppState) {
   }
 
   Column {
-    AdminSectionHeader(
-      Icons.Rounded.People, "المستخدمين",
-      if (newToday > 0) "سجّل النهاردة ${fmt(newToday)} مستخدم جديد"
-      else "ابحث وافتح تفاصيل أي مستخدم",
-    ) { AdminCountPill(users.size, "مستخدم") }
-    Spacer(Modifier.height(12.dp))
     AdminPanel {
       Row(
         Modifier.padding(12.dp),
@@ -951,11 +927,6 @@ fun AdminBanned(state: AppState) {
   val users = state.adminBannedUsers
 
   Column {
-    AdminSectionHeader(
-      Icons.Rounded.Block, "المحظورين",
-      "الناس الموقوفة عن استخدام التطبيق",
-    ) { AdminCountPill(users.size, "محظور") }
-    Spacer(Modifier.height(12.dp))
     when {
       users.isEmpty() -> AdminEmpty(Icons.Rounded.Block,
         "مفيش ناس محظورة دلوقتي")
@@ -1385,12 +1356,6 @@ fun AdminBroadcasts(state: AppState) {
     contentPadding = PaddingValues(bottom = 20.dp),
   ) {
     item {
-      AdminSectionHeader(
-        Icons.Rounded.Campaign, "الإذاعة",
-        "توصل إشعار على الموبايل وتظهر في الجرس",
-      ) { AdminCountPill(list.size, "رسالة") }
-    }
-    item {
       AdminPanel {
         Column(Modifier.padding(16.dp)) {
           Text(
@@ -1646,8 +1611,8 @@ private val FLAG_GROUPS = listOf(
     Icons.Rounded.Diamond),
   FlagGroup(listOf("withdraw_enabled", "withdrawals_enabled"), "السحب",
     "طلبات سحب الجواهر على فودافون كاش", Icons.Rounded.Payments),
-  FlagGroup(listOf("ads_enabled", "banner_enabled"), "بانر الإعلانات",
-    "المساحة الإعلانية تحت الشاشات", Icons.Rounded.Campaign),
+  FlagGroup(listOf("ads_enabled"), "بانر الإعلانات",
+    "البنر الثابت فوق أزرار التنقل، بره القرآن والقراءة", Icons.Rounded.Campaign),
   FlagGroup(listOf("leaderboard_enabled"), "الترتيب",
     "شاشة ترتيب القراء", Icons.Rounded.EmojiEvents),
   FlagGroup(listOf("broadcasts_enabled"), "الإذاعة",
@@ -1665,8 +1630,6 @@ fun AdminControl(state: AppState) {
   // آخر إعدادات محفوظة فورًا بلا دوّار، وتتحدث في الخلفية؛
   // الحقول ما تتكتبش فوق تعديل الأدمن وهو بيكتب
   val settings = state.adminSettings
-  var bannerText by remember { mutableStateOf("") }
-  var bannerUrl by remember { mutableStateOf("") }
   var dailyCap by remember { mutableStateOf("") }
   var gemsPerEgp by remember { mutableStateOf("") }
   var minWithdraw by remember { mutableStateOf("") }
@@ -1680,8 +1643,6 @@ fun AdminControl(state: AppState) {
 
   LaunchedEffect(settings) {
     if (!dirty && settings != null) {
-      bannerText = settings.strOf("banner_text", "ad_banner_text")
-      bannerUrl = settings.strOf("banner_url", "ad_banner_url")
       val cap = settings.longOf("daily_gem_cap", "daily_cap", default = 0)
       dailyCap = if (cap > 0) cap.toString() else ""
       gemsPerEgp = settings.longOf("gems_per_egp", default = 5000).toString()
@@ -1694,11 +1655,6 @@ fun AdminControl(state: AppState) {
   }
 
   Column {
-    AdminSectionHeader(
-      Icons.Rounded.Tune, "التحكم",
-      "شغّل وعطّل أي حاجة من هنا من غير تعديل كود",
-    )
-    Spacer(Modifier.height(12.dp))
     if (settings == null) {
       AdminEmpty(Icons.Rounded.Tune,
         "لسه مفيش إعدادات محفوظة، هتظهر أول ما توصل من السيرفر")
@@ -1827,19 +1783,6 @@ fun AdminControl(state: AppState) {
             )
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
-              bannerText, { bannerText = it; dirty = true },
-              label = { Text("نص بانر الإعلانات") },
-              modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(13.dp),
-            )
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-              bannerUrl, { bannerUrl = it; dirty = true },
-              label = { Text("رابط بانر الإعلانات") },
-              singleLine = true,
-              modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(13.dp),
-            )
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
               maintenanceMessage, { maintenanceMessage = it; dirty = true },
               label = { Text("رسالة وضع الصيانة") },
               modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(13.dp),
@@ -1904,8 +1847,6 @@ fun AdminControl(state: AppState) {
         scope.launch {
           try {
             val payload = JSONObject()
-              .put("banner_text", bannerText.trim())
-              .put("banner_url", bannerUrl.trim())
               .put("daily_gem_cap", dailyCap.toLongOrNull() ?: 0)
               .put("daily_withdraw_egp_limit",
                 dailyWithdrawLimit.toLongOrNull() ?: 50)
@@ -2144,15 +2085,6 @@ private fun AdminTexts(state: AppState) {
     verticalArrangement = Arrangement.spacedBy(12.dp),
     contentPadding = PaddingValues(bottom = 24.dp),
   ) {
-    item(key = "texts-header") {
-      AdminSectionHeader(
-        Icons.Rounded.TextFields, "الكلمات",
-        "غيّر أي كلمة مكتوبة في البرنامج، وهتظهر فورًا عند الكل",
-        trailing = {
-          if (entries.isNotEmpty()) AdminCountPill(entries.size, "نص")
-        },
-      )
-    }
     item(key = "boot-phrases") { AdminBootPhrases(state) }
     item(key = "texts-search") {
       Column {
@@ -2482,9 +2414,6 @@ private fun AdminUsageAnalysis(state: AppState) {
     data = runCatching { Api.adminUsageAnalysis() }.getOrNull()
   }
   Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-    AdminSectionHeader(Icons.Rounded.Warning, "تحليل استخدام المستخدمين",
-      "سرعة غير طبيعية = تحذير سكربت؛ الختمة الطبيعية ربع لنص ساعة كحد أقصى سرعة")
-    Spacer(Modifier.height(12.dp))
     val d = data
     if (d == null) {
       Text("بنجهز التحليل…", color = MaterialTheme.colorScheme.onSurfaceVariant)
