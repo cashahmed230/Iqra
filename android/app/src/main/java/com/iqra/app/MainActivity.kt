@@ -160,6 +160,17 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  override fun onStop() {
+    // الخروج من التطبيق يقفل الميكروفون والجلسة تمامًا (أحمد 1.0.28)
+    // فلا يفضل شغال لوحده في الخلفية أبدًا.
+    if (::state.isInitialized) {
+      runCatching { state.tilawa.stopSession() }
+      runCatching { state.reciterPlayer.stop() }
+      state.readingActive = false
+    }
+    super.onStop()
+  }
+
   override fun onDestroy() {
     if (::state.isInitialized) {
       runCatching { state.reciterPlayer.stop() }

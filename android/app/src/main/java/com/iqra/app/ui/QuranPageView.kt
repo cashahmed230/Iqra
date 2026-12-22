@@ -114,7 +114,7 @@ fun QuranPageView(
     val pageFont = quranFontFor(shape)
     val fontOk = remember(shape) {
         runCatching {
-            ResourcesCompat.getFont(context, R.font.noto_naskh_bold) != null
+            ResourcesCompat.getFont(context, R.font.uthmanic_hafs) != null
         }.getOrDefault(false)
     }
     if (!fontOk) {

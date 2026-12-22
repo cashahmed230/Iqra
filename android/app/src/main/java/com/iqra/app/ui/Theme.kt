@@ -37,7 +37,7 @@ val NaskhBold = FontFamily(Font(R.font.noto_naskh_bold, FontWeight.Bold))
 val NaskhSemiBold = FontFamily(Font(R.font.noto_naskh_semibold, FontWeight.SemiBold))
 /** خط المصحف حسب شكل الصفحة: متنوع وفيهم العريض، مش كلها رفيعة */
 fun quranFontFor(shape: String): FontFamily = when (shape) {
-  "emerald" -> NaskhBold // القاهرة الفيروزية الافتراضية: نسخ عريض
+  "emerald" -> UthmanicHafs // القاهرة الافتراضية: خط مصحف المدينة العثماني (أحمد 1.0.29، زي مرجع quran2read)
   "scheherazade" -> ScheherazadeNew
   "lateef" -> Lateef
   "night", "violet", "lilac" -> AmiriQuran

@@ -211,6 +211,7 @@ fun ReadingScreen(state: AppState) {
     var curLetters by remember { mutableIntStateOf(0) }
     var playingReciter by remember { mutableStateOf(false) }
     var listenJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var sessionJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var listenGen by remember { mutableIntStateOf(0) }
     // كلمة التظليل أثناء سماع الشيخ فقط (-1 = لا سماع). لا علاقة لها
     // بمؤشر القراءة curWord ولا بالبوابة ولا بالجواهر.
@@ -680,19 +681,27 @@ fun ReadingScreen(state: AppState) {
             state.reciterPlayer.stop(); playingReciter = false
         }
         sessionBroken = false
-        scope.launch {
+        val gen = listenGen
+        sessionJob?.cancel()
+        sessionJob = scope.launch {
             // الميكروفون طلقة (أحمد 1.0.26): التجهيز كله في صفحة
             // التحميل والخلفية، والضغطة تبدأ فورًا بلا أي رسالة.
-            // لو المحرك لسه ما جهزش لأي سبب يشتغل الاحتياطي فورًا
-            // بصمت والتجهيز يكمل وراه للجلسة اللي بعدها.
+            // إصلاح 1.0.28: لو المحرك لسه ما جهزش نستنى تجهيزه هنا
+            // بصمت بدل رمي الجلسة لاحتياطي صامت على أجهزة كتير،
+            // فكان الميكروفون بيبان ميت خالص. الخفيف محمل أصلًا
+            // فيجهز في لحظات، والاحتياطي بس لو فشل فعلًا أو طوّل.
             statusText = ""
             try {
                 while (!state.quranReady) delay(50)
+                if (gen != listenGen) return@launch
                 if (!state.tilawa.isReady) {
-                    scope.launch {
+                    kotlinx.coroutines.withTimeoutOrNull(30_000L) {
                         runCatching { state.tilawa.ensureReady { } }
                     }
-                    throw IllegalStateException("tilawa warming in background")
+                    if (gen != listenGen) return@launch
+                    if (!state.tilawa.isReady) {
+                        throw IllegalStateException("tilawa unavailable")
+                    }
                 }
                 prefetchNonce(curRef)
                 gate = kotlinx.coroutines.withContext(
@@ -711,7 +720,7 @@ fun ReadingScreen(state: AppState) {
                 statusText = ""
             } catch (e: Exception) {
                 // Tilawa تعذر: محرك احتياطي بنفس البوابة الصارمة
-                startFallbackSession()
+                if (gen == listenGen) startFallbackSession()
             }
         }
     }
@@ -732,42 +741,28 @@ fun ReadingScreen(state: AppState) {
     }
 
     fun stopSession() {
+        // إيقاف نهائي فوري (أحمد 1.0.28): الميكروفون والجلسة يتقفلون
+        // تزامنيًا في نفس الضغطة، فلا يفضل شغال لوحده بعد الإيقاف أو
+        // الخروج والدخول لأي حتة تانية. لا انتظار finish ولا مرحلة
+        // LISTENING معلقة تعيد تشغيل مقطع من ورا المستخدم.
         listenGen++
+        sessionJob?.cancel(); sessionJob = null
         listenJob?.cancel(); listenJob = null
         if (playingReciter) { state.reciterPlayer.stop(); playingReciter = false }
-        fallback?.stop()
-        fallback = null
-        scope.launch {
-            val sessionMistakes = runCatching { state.tilawa.finish() }.getOrDefault(emptyList())
-            phase = ReadPhase.IDLE
-            val g = gate
-            if (g != null) {
-                // أخطاء مؤكدة نهائية تمنع الإتمام وتعيد الآية بصريًا،
-                // وبعدها الشبهات غير المؤكدة لا تحبس آية كاملة بالترتيب.
-                sessionMistakes.forEach { event ->
-                    applyGateDecision(
-                        g.onChecker(
-                            GateChecker(
-                                id = event.id,
-                                state = event.state,
-                                errorClass = event.errorClass,
-                                location = event.location.toGateWord(),
-                                due = event.due,
-                                timeMs = System.currentTimeMillis(),
-                                confidence = event.confidence,
-                            )
-                        )
-                    )
-                }
-                applyGateDecision(g.finish())
-            }
-            state.db.endSession(dbSessionId, curSurah, curAyah, doneAyahs.size)
-            dbSessionId = -1L
-            curWord = 0
-            windowStart = AyahRef(curSurah, curAyah)
-            state.readingActive = false
-            statusText = ""
-        }
+        listenHighlightWord = -1
+        fallback?.stop(); fallback = null
+        runCatching { state.tilawa.stopSession() }
+        phase = ReadPhase.IDLE
+        state.readingActive = false
+        val g = gate
+        if (g != null) applyGateDecision(g.finish())
+        gate = null
+        state.db.endSession(dbSessionId, curSurah, curAyah, doneAyahs.size)
+        dbSessionId = -1L
+        curWord = 0
+        windowStart = AyahRef(curSurah, curAyah)
+        statusText = ""
+        scope.launch { state.flushPending() }
     }
 
     fun resumeAfterReciter() {
@@ -843,10 +838,17 @@ fun ReadingScreen(state: AppState) {
 
     DisposableEffect(Unit) {
         onDispose {
-            listenJob?.cancel()
+            // الخروج من الشاشة يقفل الميكروفون والجلسة تمامًا (1.0.28):
+            // الاحتياطي كمان، فلا يفضل شغال لوحده أبدًا.
+            listenGen++
+            sessionJob?.cancel(); sessionJob = null
+            listenJob?.cancel(); listenJob = null
+            fallback?.stop(); fallback = null
             gate?.let { applyGateDecision(it.finish()) }
-            state.tilawa.stopSession()
+            gate = null
+            runCatching { state.tilawa.stopSession() }
             state.reciterPlayer.stop()
+            phase = ReadPhase.IDLE
             state.readingActive = false
         }
     }

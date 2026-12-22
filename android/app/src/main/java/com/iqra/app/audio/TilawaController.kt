@@ -5,6 +5,9 @@ import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import dev.tilawa.Passage
 import dev.tilawa.SessionPolicy
 import dev.tilawa.Tilawa
@@ -51,7 +54,7 @@ class TilawaController(private val context: Context) {
   val isReady: Boolean get() = tilawa != null
   val isListening: Boolean get() = recording && !muted
 
-  /** أول مرة بينزّل النموذج الكامل والمرجع (حوالي 76 ميجا) وبعدين من الكاش.
+  /** أول مرة بينزّل النموذج الخفيف والمرجع (حوالي 33 ميجا) وبعدين من الكاش.
    *  محمي بقفل: استدعاءان متزامنان (تجهيز خلفي + بدء جلسة) لا ينشئان محركين. */
   suspend fun ensureReady(onProgress: (String) -> Unit) =
     ensureReadyPercent { pct -> onProgress("بنجهز محرك التلاوة… $pct%") }
@@ -73,24 +76,37 @@ class TilawaController(private val context: Context) {
         // الزمن الحقيقي بكتير على خيط واحد.
         SafeBoot.beginNative(context, "tilawa")
         try {
-          tilawa = Tilawa.create(
-            context.applicationContext,
-            TilawaOptions(
-              tier = "full", // الموديل الكامل زي مشكاة (أحمد 1.0.26): ~68MB بدل lite ~25MB
-              providers = listOf("cpu"),
-              threads = 2, // الكامل أثقل: خيطان لسلاسة فورية على الموبايل
-              telemetry = false,
-              onProgress = { p ->
-                val pct = if (p.total > 0) {
-                  (p.loaded * 100 / p.total).toInt().coerceIn(0, 100)
-                } else 0
-                onProgress(pct)
-              },
-            ),
-          )
-        } catch (e: Exception) {
-          tilawa = null
-          throw e
+          // رجوع للخفيف اللي كان شغال (أحمد 1.0.28): الكامل ~68MB
+          // ما كملش تجهيزه على موبايله فالميكروفون مات خالص، وlite
+          // أصلًا أدق على صوت الموبايل في اختبارات Tilawa نفسها
+          // (82.9% مقابل 81.4%) ومحمل عنده من قبل فيشتغل فورًا.
+          // محاولتان: فشل تنزيل/فتح عابر ما يقتلش الميكروفون.
+          var lastError: Exception? = null
+          for (attempt in 1..2) {
+            try {
+              tilawa = Tilawa.create(
+                context.applicationContext,
+                TilawaOptions(
+                  tier = "lite",
+                  providers = listOf("cpu"),
+                  telemetry = false,
+                  onProgress = { p ->
+                    val pct = if (p.total > 0) {
+                      (p.loaded * 100 / p.total).toInt().coerceIn(0, 100)
+                    } else 0
+                    onProgress(pct)
+                  },
+                ),
+              )
+              lastError = null
+              break
+            } catch (e: Exception) {
+              tilawa = null
+              lastError = e
+              if (attempt == 1) Thread.sleep(600)
+            }
+          }
+          lastError?.let { throw it }
         } finally {
           SafeBoot.endNative(context, "tilawa")
         }
@@ -117,7 +133,7 @@ class TilawaController(private val context: Context) {
       SessionPolicy(
         // حساسية تتبع أعلى في الدوشة/الصوت الواطي؛ البوابة الصارمة
         // هي اللي تحمي التقدم، لا عتبة المحرك وحدها.
-        minConfidence = 0.35,
+        minConfidence = 0.25,
         countSelfCorrections = false,
         // الصرامة في حروف الكلمة فقط: بدائل الحروف، بلا تشكيل/شدة/مد/غنة.
         pronunciation = SessionPolicy.Pronunciation.Only(
@@ -171,6 +187,19 @@ class TilawaController(private val context: Context) {
       return
     }
     recorder = rec
+    // مؤثرات الجهاز لو متاحة: كسب تلقائي وكتم ضوضاء وصدى، فوق
+    // معالجتنا الخاصة MicGain للصوت الواطي (أحمد 1.0.29)
+    runCatching {
+      if (AutomaticGainControl.isAvailable()) {
+        AutomaticGainControl.create(rec.audioSessionId)?.enabled = true
+      }
+      if (NoiseSuppressor.isAvailable()) {
+        NoiseSuppressor.create(rec.audioSessionId)?.enabled = true
+      }
+      if (AcousticEchoCanceler.isAvailable()) {
+        AcousticEchoCanceler.create(rec.audioSessionId)?.enabled = true
+      }
+    }
     recording = true
     runCatching { rec.startRecording() }.onFailure {
       recording = false
@@ -179,6 +208,7 @@ class TilawaController(private val context: Context) {
     }
     readerThread = Thread({
       val shorts = ShortArray(FRAME_SAMPLES)
+      val micGain = MicGain()
       while (recording && gen == generation) {
         val read = runCatching { rec.read(shorts, 0, shorts.size) }.getOrDefault(-1)
         if (read <= 0) {
@@ -188,7 +218,7 @@ class TilawaController(private val context: Context) {
         // أثناء صوت القارئ وذيله: الإطارات تُرمى ولا تصل للمحرك أبدًا،
         // فلا يُحسب صوت القارئ قراءة، والجلسة تفضل حية في مكانها.
         if (muted || System.currentTimeMillis() < muteUntilMs) continue
-        val floats = FloatArray(read) { shorts[it] / 32768f }
+        val floats = micGain.process(shorts, read)
         // pushAudio بالترتيب من خيط واحد: ضغط خلفي طبيعي بلا إعادة ترتيب
         runCatching { runBlocking { s.pushAudio(floats, SAMPLE_RATE) } }
       }
@@ -202,9 +232,14 @@ class TilawaController(private val context: Context) {
     recording = false
     val rec = recorder
     recorder = null
+    val thread = readerThread
+    readerThread = null
     runCatching { rec?.stop() }
     runCatching { rec?.release() }
-    readerThread = null
+    // خيط القارئ يموت فورًا فلا يفضل الميكروفون شغال لوحده (1.0.28)
+    if (thread != null && thread !== Thread.currentThread()) {
+      thread.interrupt()
+    }
   }
 
   /**

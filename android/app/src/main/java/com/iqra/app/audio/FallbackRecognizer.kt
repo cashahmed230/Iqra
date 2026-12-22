@@ -97,7 +97,9 @@ class FallbackRecognizer(
     }
 
     fun stop() {
+        // إيقاف نهائي: لا restart بعدها أبدًا (active=false أولًا)
         active = false
+        runCatching { recognizer?.cancel() }
         runCatching { recognizer?.stopListening() }
         runCatching { recognizer?.destroy() }
         recognizer = null
