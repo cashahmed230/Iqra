@@ -375,6 +375,13 @@ class StrictReadingGate(
         suspectedDue.entries.removeAll { it.key in suspectedSinceMs }
         suspectedSinceMs.clear()
         suspectedCountByAyah.clear()
+        // سبب ضياع آخر آية (أحمد 1.0.26): تقدم متجمع معلّق للتأكيد
+        // كان بيترمي عند الإيقاف فالآية الأخيرة ما تكملش أبدًا ولا
+        // جواهر ولا تقدم بعد الخروج والدخول. عند الإيقاف يتحسم
+        // زي مهلة tick بالظبط: المدى عدّى فحوص القفز والزمن أصلًا.
+        if (pendingEndIdx >= 0 && pendingEndIdx + 1 > pointer) {
+            pointer = pendingEndIdx + 1
+        }
         pendingEndIdx = -1
         val completed = releaseCompletions()
         return GateDecision(completed = completed, changed = completed.isNotEmpty())
@@ -396,7 +403,7 @@ class StrictReadingGate(
         // أقصى تأخر مسموح لـexpected وراء الكلمة الملتقطة في قراءة طبيعية
         private const val MAX_EXPECTED_LAG = 3
         private const val CONFIRM_ADVANCE_WORDS = 3
-        private const val PENDING_CONFIRM_TIMEOUT_MS = 1_200L
+        private const val PENDING_CONFIRM_TIMEOUT_MS = 700L
         private const val SUSPECTED_TIMEOUT_MS = 5_000L
 
         private val BLOCKING = setOf(

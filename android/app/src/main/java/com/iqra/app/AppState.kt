@@ -275,11 +275,9 @@ class AppState(context: Context) {
       bootProgress = maxOf(bootProgress, 10)
       bootMessage = "بنجهّز المصحف…"
 
-      // لا نزاحم تحليل بيانات القرآن: ننتظر جاهزيتها بمهلة، ثم نبدأ
-      // Tilawa وحده في الخلفية بدل عاصفة إقلاع متزامنة.
-      withTimeoutOrNull(8_000L) {
-        while (!quranReady) kotlinx.coroutines.delay(60)
-      }
+      // الموديل الكامل (أحمد 1.0.26) تنزيله أطول: التجهيز يبدأ
+      // بدري بالتوازي مع بيانات القرآن من صفحة التحميل، عشان
+      // ضغطة الميكروفون بعدها تبقى طلقة بلا رسالة تجهيز.
       bootProgress = maxOf(bootProgress, 22)
       bootMessage = "بنجهّز محرك التلاوة…"
 
@@ -300,9 +298,16 @@ class AppState(context: Context) {
             }
           }.isSuccess
         }
-        // مهلة قصوى للانتظار في الصفحة فقط؛ لا نلغي مهمة التجهيز،
-        // فلو تأخرت تكمل في الخلفية ويبدأ المستخدم بالاحتياطي.
-        withTimeoutOrNull(60_000L) { preparing.await() }
+        // نستنى التجهيز طول ما التنزيل بيتحرك فعليًا (الموديل
+        // الكامل أول مرة ~76MB)؛ لو وقف التقدم 25 ثانية بلا حركة
+        // ندخل والتجهيز يكمل في الخلفية، فلا حبس للمستخدم أبدًا.
+        var lastPct = bootProgress
+        var stallMs = 0L
+        while (!preparing.isCompleted && stallMs < 25_000L) {
+          kotlinx.coroutines.delay(500)
+          if (bootProgress > lastPct) { lastPct = bootProgress; stallMs = 0 }
+          else stallMs += 500
+        }
         bootMessage = "جاهز"
       }
 

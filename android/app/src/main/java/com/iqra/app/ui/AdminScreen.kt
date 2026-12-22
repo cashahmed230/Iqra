@@ -462,9 +462,9 @@ fun AdminStats(state: AppState, onOpenTab: (Int) -> Unit = {}) {
       }
     }
     item {
-      val (todayG, todayC) = wd("transferred_today")
-      val (monthG, monthC) = wd("transferred_month")
-      val (totalG, totalC) = wd("transferred_total")
+      val (todayG, _) = wd("transferred_today")
+      val (monthG, _) = wd("transferred_month")
+      val (totalG, _) = wd("transferred_total")
       val pending = s.longOf("pending_withdrawals")
       AdminPanel {
         Column(Modifier.padding(16.dp)) {
@@ -473,16 +473,16 @@ fun AdminStats(state: AppState, onOpenTab: (Int) -> Unit = {}) {
           Spacer(Modifier.height(14.dp))
           Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             AdminStatTile("سحبوا النهاردة",
-              "${egpText(todayG, state.gemsPerEgp)}\n${fmt(todayG)} جوهرة • ${fmt(todayC)} طلب",
+              egpText(todayG, state.gemsPerEgp),
               teal, Modifier.weight(1f))
             AdminStatTile("سحبوا الشهر ده",
-              "${egpText(monthG, state.gemsPerEgp)}\n${fmt(monthG)} جوهرة • ${fmt(monthC)} طلب",
+              egpText(monthG, state.gemsPerEgp),
               gold, Modifier.weight(1f))
           }
           Spacer(Modifier.height(10.dp))
           Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             AdminStatTile("إجمالي السحب",
-              "${egpText(totalG, state.gemsPerEgp)}\n${fmt(totalG)} جوهرة • ${fmt(totalC)} طلب",
+              egpText(totalG, state.gemsPerEgp),
               blue, Modifier.weight(1f))
             AdminStatTile("طلبات مستنية", fmt(pending),
               if (pending > 0) MaterialTheme.colorScheme.error else violet,
@@ -2475,7 +2475,9 @@ private fun AdminUserLog(username: String) {
 
 @Composable
 private fun AdminUsageAnalysis(state: AppState) {
+  val scope = rememberCoroutineScope()
   var data by remember { mutableStateOf<JSONObject?>(null) }
+  var detailUser by remember { mutableStateOf<JSONObject?>(null) }
   LaunchedEffect(Unit) {
     data = runCatching { Api.adminUsageAnalysis() }.getOrNull()
   }
@@ -2501,6 +2503,14 @@ private fun AdminUsageAnalysis(state: AppState) {
           .clip(RoundedCornerShape(14.dp))
           .background(if (suspicious) Color(0xFF7F1010)
             else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+          // الضغط على المستخدم في التحليل يجيب تفاصيله (أحمد 1.0.26)
+          .clickable {
+            val uname = r.strOf("username")
+            scope.launch {
+              detailUser = runCatching { Api.adminUser(uname) }
+                .getOrDefault(JSONObject().put("username", uname))
+            }
+          }
           .padding(14.dp),
       ) {
         Column {
@@ -2519,6 +2529,11 @@ private fun AdminUsageAnalysis(state: AppState) {
         }
       }
     }
+  }
+  detailUser?.let { raw ->
+    AdminUserDialog(state, raw.optJSONObject("user") ?: raw,
+      onClose = { detailUser = null },
+      onChanged = { state.refreshAdminUsers() })
   }
 }
 

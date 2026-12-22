@@ -32,7 +32,7 @@ from pydantic import BaseModel, Field
 
 BASE = Path(__file__).resolve().parent
 CAIRO = ZoneInfo("Africa/Cairo")
-VERSION = "1.0.25"
+VERSION = "1.0.26"
 
 MONGODB_URI = os.environ.get("MONGODB_URI", "")
 JWT_SECRET = os.environ.get("JWT_SECRET", "")
@@ -255,6 +255,9 @@ _SIGN_EXEMPT = {"/api/health", "/api/config", "/health",
                 "/api/auth/login", "/api/auth/register",
                 "/api/me/device-key"}
 
+_device_key_cache: dict = {}   # username -> (pub, expires_at)
+_seen_nonces: dict = {}        # digest -> expires_at (منع إعادة، بلا رحلة قاعدة بيانات)
+
 @app.middleware("http")
 async def device_signature_guard(request: Request, call_next):
     path = request.url.path
@@ -266,35 +269,51 @@ async def device_signature_guard(request: Request, call_next):
     username = parse_token(auth[7:].strip()) if auth.lower().startswith("bearer ") else None
     if not username or db is None:
         return await call_next(request)  # المصادقة نفسها هترفض
-    user = await db.users.find_one({"_id": username}, {"device_public_key": 1})
-    pub = (user or {}).get("device_public_key")
+    cached = _device_key_cache.get(username)
+    if cached and cached[1] > time.time():
+        pub = cached[0]
+    else:
+        user = await db.users.find_one({"_id": username}, {"device_public_key": 1})
+        pub = (user or {}).get("device_public_key")
+        _device_key_cache[username] = (pub, time.time() + 300)
     if not pub:
         return await call_next(request)  # لسه ما سجلش مفتاحه
     ts = request.headers.get("x-device-timestamp", "")
     nonce = request.headers.get("x-device-nonce", "")
     signature = request.headers.get("x-device-signature", "")
     body = await request.body()
+    # سبب فراغ الترتيب والمستخدمين في 1.0.25: التطبيق بيوقّع على المسار
+    # كاملًا بعلامة الاستفهام (?period=daily) والخادم كان بيتحقق من
+    # المسار بس، فكل طلب فيه استعلام اترفض 403 والشاشة فضلت فاضية.
+    # التحقق دلوقتي على نفس اللي اتوقّع: المسار + الاستعلام كاملًا.
+    full_path = path + (("?" + request.url.query) if request.url.query else "")
     ok = False
     try:
         if abs(time.time() - int(ts)) <= 300 and nonce and signature:
-            digest = hashlib.sha256(nonce.encode()).hexdigest()
-            await db.request_nonces.insert_one(
-                {"_id": digest, "username": username, "used_at": now()})
             from cryptography.hazmat.primitives.asymmetric import ec
             from cryptography.hazmat.primitives import hashes, serialization
             from cryptography.exceptions import InvalidSignature
             key = serialization.load_der_public_key(base64.b64decode(pub))
             canonical = "\n".join([
-                request.method, path, ts, nonce,
+                request.method, full_path, ts, nonce,
                 hashlib.sha256(body).hexdigest()]).encode()
             try:
                 key.verify(base64.b64decode(signature), canonical,
                            ec.ECDSA(hashes.SHA256()))
-                ok = True
+                # منع إعادة نفس الريكوست: النونس يستهلك بعد نجاح
+                # التوقيع بس، في الذاكرة فلا رحلة قاعدة بيانات تبطئ
+                digest = hashlib.sha256(nonce.encode()).hexdigest()
+                now_ts = time.time()
+                if len(_seen_nonces) > 20000:
+                    for k in [k for k, exp in _seen_nonces.items() if exp < now_ts]:
+                        del _seen_nonces[k]
+                if _seen_nonces.get(digest, 0) > now_ts:
+                    ok = False
+                else:
+                    _seen_nonces[digest] = now_ts + 360
+                    ok = True
             except InvalidSignature:
                 ok = False
-    except DuplicateKeyError:
-        ok = False  # إعادة نفس الريكوست
     except Exception:
         ok = False
     if not ok:
@@ -586,7 +605,7 @@ async def current_user(request: Request) -> dict:
     username = parse_token(token) if token else None
     if not username:
         raise HTTPException(401, "سجّل دخولك الأول يا بطل")
-    user = await db.users.find_one({"_id": username})
+    user = await db.users.find_one({"_id": username}, {"avatar_jpeg": 0})
     if not user:
         raise HTTPException(401, "الحساب مش موجود، سجّل دخولك تاني")
     # توكن جهاز قديم بعد ربط جهاز جديد ما يكملش (نسخ متعددة ممنوعة)
@@ -795,6 +814,7 @@ async def register_device_key(body: DeviceKeyIn,
     await db.users.update_one(
         {"_id": user["_id"]},
         {"$set": {"device_public_key": body.public_key}})
+    _device_key_cache[user["_id"]] = (body.public_key, time.time() + 300)
     await log_event(user["_id"], "device_key_registered")
     return {"ok": True}
 
@@ -919,12 +939,25 @@ async def reading_next(user: dict = Depends(current_user)):
         raise HTTPException(403, "القراءة مقفولة دلوقتي من الإدارة")
     pos = user.get("position", {"surah": 1, "ayah": 1, "khatma": 1})
     info = ayah_info(pos["surah"], pos["ayah"])
-    nonce = secrets.token_urlsafe(24)
-    await db.users.update_one({"_id": user["_id"]}, {"$set": {
-        "nonce": {"value": nonce, "surah": pos["surah"], "ayah": pos["ayah"],
-                  "khatma": pos.get("khatma", 1), "issued_at": now()},
-        "last_seen": now(),
-    }})
+    # سبب ضياع آخر آية (أحمد 1.0.26): كل reading/next كان بيبدّل
+    # الـnonce، وتجهيز الآية التالية في التطبيق قبل إرسال إتمام
+    # الحالية كان يبطل nonce الإتمام فيترفض 409 ولا جواهر فورية.
+    # الـnonce الصالح لنفس الموضع يفضل كما هو مهما اتطلب تاني.
+    existing = user.get("nonce") or {}
+    issued_at = existing.get("issued_at")
+    if issued_at is not None and issued_at.tzinfo is None:
+        issued_at = issued_at.replace(tzinfo=timezone.utc)
+    if (existing.get("value") and existing.get("surah") == pos["surah"]
+            and existing.get("ayah") == pos["ayah"]
+            and (issued_at is None or now() - issued_at <= timedelta(hours=6))):
+        nonce = existing["value"]
+    else:
+        nonce = secrets.token_urlsafe(24)
+        await db.users.update_one({"_id": user["_id"]}, {"$set": {
+            "nonce": {"value": nonce, "surah": pos["surah"], "ayah": pos["ayah"],
+                      "khatma": pos.get("khatma", 1), "issued_at": now()},
+            "last_seen": now(),
+        }})
     return {"surah": pos["surah"], "ayah": pos["ayah"], "khatma": pos.get("khatma", 1),
             "nonce": nonce, "letters": info["letters"],
             "surah_name": info["surah_name"], "text": info["text"],
@@ -1023,7 +1056,8 @@ async def reading_complete(body: CompleteIn, user: dict = Depends(current_user))
         raise HTTPException(403, "القراءة مقفولة دلوقتي من الإدارة")
 
     # idempotency: نفس الطلب اتبعت قبل كده؟ رجّع نفس النتيجة من غير خصم/إضافة تانية
-    prev = await db.ledger.find_one({"idempotency_key": body.idempotency_key})
+    prev = await db.ledger.find_one({"username": user["_id"],
+                                     "idempotency_key": body.idempotency_key})
     if prev:
         if prev["username"] != user["_id"]:
             raise HTTPException(409, "طلب مكرر")
@@ -1102,11 +1136,16 @@ async def reading_complete(body: CompleteIn, user: dict = Depends(current_user))
         awarded = min(awarded, max(0, remaining))
 
     nxt = next_position(pos)
-    # مطالبة ذرية بالـnonce: لو طلبين وصلوا مع بعض واحد بس يكسب
+    # nonce الآية التالية يتصدر مع الإتمام نفسه: العميل يبعت إتمام
+    # اللي بعدها فورًا من غير رحلة reading/next ولا سباق تبديل.
+    next_nonce = secrets.token_urlsafe(24)
     claimed = await db.users.update_one(
         {"_id": user["_id"], "nonce.value": body.nonce,
          "position.surah": pos["surah"], "position.ayah": pos["ayah"]},
-        {"$set": {"nonce": None, "position": nxt, "last_seen": now()},
+        {"$set": {"nonce": {"value": next_nonce, "surah": nxt["surah"],
+                            "ayah": nxt["ayah"], "khatma": nxt.get("khatma", 1),
+                            "issued_at": now()},
+                  "position": nxt, "last_seen": now()},
          "$inc": {"gems": awarded, "total_gems": awarded}},
     )
     if claimed.modified_count != 1:
@@ -1118,44 +1157,48 @@ async def reading_complete(body: CompleteIn, user: dict = Depends(current_user))
         "device_id": device_id,
         "idempotency_key": body.idempotency_key, "created_at": now(),
     })
-    await log_event(user["_id"], "reading", gems=awarded,
-                    surah=pos["surah"], ayah=pos["ayah"],
-                    duration_ms=duration_ms,
-                    started_at=now() - timedelta(milliseconds=duration_ms))
-    # تحذير سرعة غير طبيعية للأدمن بالمستخدم نفسه (مرة في الساعة)
-    try:
-        since = now() - timedelta(hours=1)
-        agg = await db.ledger.aggregate([
-            {"$match": {"username": user["_id"], "type": "reading",
-                        "created_at": {"$gte": since}}},
-            {"$group": {"_id": None, "gems": {"$sum": "$delta"},
-                        "duration_ms": {"$sum": "$duration_ms"}}},
-        ]).to_list(1)
-        if agg and (agg[0].get("gems") or 0) >= 3000:
-            mins = max((agg[0].get("duration_ms") or 0) / 60000.0, 0.01)
-            projected = KHATMA_LETTERS / ((agg[0]["gems"]) / mins)
-            if projected < 15:
-                recent = await db.broadcasts.find_one({
-                    "kind": "usage_warning", "about_username": user["_id"],
-                    "created_at": {"$gte": since}})
-                if not recent and ADMIN_USERNAME:
-                    await db.broadcasts.insert_one({
-                        "title": "تحذير: سرعة قراءة غير طبيعية",
-                        "body": (f"المستخدم {user['_id']} بيقرأ بسرعة غير "
-                                 f"طبيعية، معدله يخلص الختمة في "
-                                 f"{projected:.0f} دقيقة تقريبًا. راجع اللوج بتاعه."),
-                        "image_url": "", "link_url": "",
-                        "target_username": ADMIN_USERNAME,
-                        "about_username": user["_id"],
-                        "kind": "usage_warning",
-                        "created_at": now(),
-                        "expires_at": now() + timedelta(days=7)})
-    except Exception:
-        pass
-    fresh = await db.users.find_one({"_id": user["_id"]})
+    async def _after_complete():
+        await log_event(user["_id"], "reading", gems=awarded,
+                        surah=pos["surah"], ayah=pos["ayah"],
+                        duration_ms=duration_ms,
+                        started_at=now() - timedelta(milliseconds=duration_ms))
+        # تحذير سرعة غير طبيعية للأدمن بالمستخدم نفسه (مرة في الساعة)
+        try:
+            since = now() - timedelta(hours=1)
+            agg = await db.ledger.aggregate([
+                {"$match": {"username": user["_id"], "type": "reading",
+                            "created_at": {"$gte": since}}},
+                {"$group": {"_id": None, "gems": {"$sum": "$delta"},
+                            "duration_ms": {"$sum": "$duration_ms"}}},
+            ]).to_list(1)
+            if agg and (agg[0].get("gems") or 0) >= 3000:
+                mins = max((agg[0].get("duration_ms") or 0) / 60000.0, 0.01)
+                projected = KHATMA_LETTERS / ((agg[0]["gems"]) / mins)
+                if projected < 15:
+                    recent = await db.broadcasts.find_one({
+                        "kind": "usage_warning", "about_username": user["_id"],
+                        "created_at": {"$gte": since}})
+                    if not recent and ADMIN_USERNAME:
+                        await db.broadcasts.insert_one({
+                            "title": "تحذير: سرعة قراءة غير طبيعية",
+                            "body": (f"المستخدم {user['_id']} بيقرأ بسرعة غير "
+                                     f"طبيعية، معدله يخلص الختمة في "
+                                     f"{projected:.0f} دقيقة تقريبًا. راجع اللوج بتاعه."),
+                            "image_url": "", "link_url": "",
+                            "target_username": ADMIN_USERNAME,
+                            "about_username": user["_id"],
+                            "kind": "usage_warning",
+                            "created_at": now(),
+                            "expires_at": now() + timedelta(days=7)})
+        except Exception:
+            pass
+    asyncio.create_task(_after_complete())
+    fresh = await db.users.find_one({"_id": user["_id"]}, {"avatar_jpeg": 0})
     level, _ = level_of(fresh.get("total_gems", 0), settings, fresh.get("level_bonus", 0))
     return {"awarded": awarded, "gems": fresh.get("gems", 0),
-            "total_gems": fresh.get("total_gems", 0), "level": level, "next": nxt}
+            "total_gems": fresh.get("total_gems", 0), "level": level, "next": nxt,
+            "next_nonce": next_nonce,
+            "next_letters": ayah_info(nxt["surah"], nxt["ayah"])["letters"]}
 
 
 # ---------------- السحب ----------------
@@ -1253,6 +1296,8 @@ async def public_withdrawals():
 
 
 # ---------------- الترتيب ----------------
+_lb_cache: dict = {}  # period -> (expires_at, rows) كاش 5 ثواني للسرعة
+
 @app.get("/api/leaderboard")
 async def leaderboard(period: str = Query("daily"), user: dict = Depends(current_user)):
     settings = await get_settings()
@@ -1275,7 +1320,10 @@ async def leaderboard(period: str = Query("daily"), user: dict = Depends(current
     # ثابت باسم المستخدم عشان التعادل ترتيبه لا يتغير بين طلب وطلب
     not_banned = [
         {"$lookup": {"from": "users", "localField": "_id",
-                     "foreignField": "_id", "as": "_u"}},
+                     "foreignField": "_id", "as": "_u",
+                     "pipeline": [{"$project": {
+                         "banned": 1, "avatar_updated_at": 1,
+                         "total_gems": 1, "level_bonus": 1}}]}},
         {"$match": {"_u.banned": {"$ne": True}}},
     ]
     # تجميع واحد فقط (1.0.10): كان طلبين متوازيين ثم ثالثًا متسلسلًا
@@ -1284,27 +1332,25 @@ async def leaderboard(period: str = Query("daily"), user: dict = Depends(current
     # و$facet يرجع أعلى 50 وصفّي في نفس الرحلة. الفرز الثانوي باسم
     # المستخدم داخل facet فقط لثبات حد الخمسين عند التعادل، ولا يدخل
     # في حساب الرتبة حتى لا يكسر تعادلها.
-    facet = await db.ledger.aggregate([
-        {"$match": match},
-        {"$group": {"_id": "$username", "gems": {"$sum": "$delta"}}},
-        *not_banned,
-        {"$setWindowFields": {"sortBy": {"gems": -1},
-                              "output": {"rank": {"$rank": {}}}}},
-        {"$facet": {
-            "top": [{"$sort": {"gems": -1, "_id": 1}}, {"$limit": 50},
-                    {"$project": {"_id": 1, "gems": 1, "rank": 1,
-                                  "avatar_updated_at": {"$first": "$_u.avatar_updated_at"},
-                                  "total_gems": {"$first": "$_u.total_gems"},
-                                  "level_bonus": {"$first": "$_u.level_bonus"}}}],
-            "me": [{"$match": {"_id": user["_id"]}},
-                   {"$project": {"_id": 1, "gems": 1, "rank": 1,
-                                 "avatar_updated_at": {"$first": "$_u.avatar_updated_at"},
-                                 "total_gems": {"$first": "$_u.total_gems"},
-                                 "level_bonus": {"$first": "$_u.level_bonus"}}}],
-        }},
-    ]).to_list(1)
-    top = facet[0]["top"] if facet else []
-    me_rows = facet[0]["me"] if facet else []
+    cached = _lb_cache.get(period)
+    if cached and cached[0] > time.time():
+        rows = cached[1]
+    else:
+        rows = await db.ledger.aggregate([
+            {"$match": match},
+            {"$group": {"_id": "$username", "gems": {"$sum": "$delta"}}},
+            *not_banned,
+            {"$setWindowFields": {"sortBy": {"gems": -1},
+                                  "output": {"rank": {"$rank": {}}}}},
+            {"$sort": {"gems": -1, "_id": 1}},
+            {"$project": {"_id": 1, "gems": 1, "rank": 1,
+                          "avatar_updated_at": {"$first": "$_u.avatar_updated_at"},
+                          "total_gems": {"$first": "$_u.total_gems"},
+                          "level_bonus": {"$first": "$_u.level_bonus"}}},
+        ]).to_list(10000)
+        _lb_cache[period] = (time.time() + 5, rows)
+    top = rows[:50]
+    me_rows = [r for r in rows if r["_id"] == user["_id"]]
     items = [{"rank": r["rank"], "username": r["_id"], "gems": r["gems"],
               "level": level_of(r.get("total_gems", 0) or 0, settings,
                                 r.get("level_bonus", 0) or 0)[0],
@@ -1467,14 +1513,17 @@ async def admin_users(q: str = Query(""), banned: bool = Query(False), user: dic
         query["banned"] = True
     if q.strip():
         query["_id"] = {"$regex": re.escape(q.strip().lower())}
-    rows = await db.users.find(query).sort("created_at", -1).limit(50).to_list(50)
+    rows = await db.users.find(query, {"avatar_jpeg": 0, "password_hash": 0,
+                                       "device_public_key": 0}).sort("created_at", -1).limit(50).to_list(50)
     return {"items": [public_user(u, settings) for u in rows]}
 
 
 @app.get("/api/admin/users/{username}")
 async def admin_user_detail(username: str, user: dict = Depends(admin_user)):
     settings = await get_settings()
-    target = await db.users.find_one({"_id": username.lower()})
+    target = await db.users.find_one({"_id": username.lower()},
+                                     {"avatar_jpeg": 0, "password_hash": 0,
+                                      "device_public_key": 0})
     if not target:
         raise HTTPException(404, "المستخدم ده مش موجود")
     ledger, withdrawals = await asyncio.gather(

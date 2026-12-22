@@ -103,7 +103,7 @@ import java.util.UUID
 
 private enum class ReadPhase { IDLE, PREPARING, LISTENING }
 
-private const val REVIEW_DELAY_MS = 3_500L
+private const val REVIEW_DELAY_MS = 600L
 
 private data class AyahRef(val surah: Int, val ayah: Int) {
     val key: String get() = "$surah:$ayah"
@@ -454,7 +454,11 @@ fun ReadingScreen(state: AppState) {
                 cancelledAttempts.remove(c.attemptId)
                 continue
             }
-            if (sessionBroken) continue
+            if (sessionBroken) {
+                // الإتمام محفوظ على القرص؛ مزامنة فورية بدل تخطي صامت
+                scope.launch { state.flushPending() }
+                continue
+            }
             gate?.markFinalized(GateAyah(c.ref.surah, c.ref.ayah, refWordCount(c.ref)))
             // الجسم مكتوب على القرص من لحظة الإتمام؛ نكمل nonce لو ناقص
             val body = c.body
@@ -468,7 +472,14 @@ fun ReadingScreen(state: AppState) {
                 state.pendingCount = state.store.pendingCompletions().size
                 state.applyCompleteResponse(res)
                 val (ns, na, _) = Quran.nextPosition(c.ref.surah, c.ref.ayah, 1)
-                prefetchNonce(AyahRef(ns, na))
+                // nonce اللي بعدها جاي في رد الإتمام نفسه: إرسال فوري
+                // بلا رحلة reading/next ولا سباق تبديل nonce
+                val nn = res.optString("next_nonce")
+                if (nn.isNotBlank()) {
+                    nonceCache[AyahRef(ns, na).key] = nn to res.optInt("next_letters", 0)
+                } else {
+                    prefetchNonce(AyahRef(ns, na))
+                }
             } catch (e: ApiException) {
                 // قطع لحظي: الإتمام محفوظ على القرص بمفتاحه، يتعاد
                 // بعد ثواني ويتحسب مرة واحدة بس بـidempotency.
@@ -481,7 +492,7 @@ fun ReadingScreen(state: AppState) {
     // حسم بالمهلة أثناء الجلسة: تقدم متجمع/شبهات Checker لا تحبس إتمامات
     LaunchedEffect(phase) {
         while (phase == ReadPhase.LISTENING) {
-            delay(1_000)
+            delay(250)
             val g = gate ?: continue
             scope.launch(eventDispatcher) {
                 applyGateDecision(g.tick(System.currentTimeMillis()))
@@ -666,18 +677,19 @@ fun ReadingScreen(state: AppState) {
         }
         sessionBroken = false
         scope.launch {
-            phase = ReadPhase.PREPARING
-            statusText = "بنجهز محرك التلاوة…"
+            // الميكروفون طلقة (أحمد 1.0.26): التجهيز كله في صفحة
+            // التحميل والخلفية، والضغطة تبدأ فورًا بلا أي رسالة.
+            // لو المحرك لسه ما جهزش لأي سبب يشتغل الاحتياطي فورًا
+            // بصمت والتجهيز يكمل وراه للجلسة اللي بعدها.
+            statusText = ""
             try {
                 while (!state.quranReady) delay(50)
-                // مهلة قصوى: لو التجهيز علّق لأي سبب نشتغل بالاحتياطي
-                // تلقائيًا بدل تعليق صامت، والتجهيز يكمل في الخلفية
-                // للجلسة اللي بعدها. التقدم ظاهر في مكانه طول الوقت.
-                val ready = withTimeoutOrNull(45_000L) {
-                    state.tilawa.ensureReady { msg -> statusText = msg }
-                    true
+                if (!state.tilawa.isReady) {
+                    scope.launch {
+                        runCatching { state.tilawa.ensureReady { } }
+                    }
+                    throw IllegalStateException("tilawa warming in background")
                 }
-                if (ready == null) throw IllegalStateException("tilawa timeout")
                 prefetchNonce(curRef)
                 gate = kotlinx.coroutines.withContext(
                     kotlinx.coroutines.Dispatchers.Default

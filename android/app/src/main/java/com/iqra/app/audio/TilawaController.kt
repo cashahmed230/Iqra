@@ -51,7 +51,7 @@ class TilawaController(private val context: Context) {
   val isReady: Boolean get() = tilawa != null
   val isListening: Boolean get() = recording && !muted
 
-  /** أول مرة بينزّل النموذج الخفيف والمرجع (حوالي 33 ميجا) وبعدين من الكاش.
+  /** أول مرة بينزّل النموذج الكامل والمرجع (حوالي 76 ميجا) وبعدين من الكاش.
    *  محمي بقفل: استدعاءان متزامنان (تجهيز خلفي + بدء جلسة) لا ينشئان محركين. */
   suspend fun ensureReady(onProgress: (String) -> Unit) =
     ensureReadyPercent { pct -> onProgress("بنجهز محرك التلاوة… $pct%") }
@@ -76,9 +76,9 @@ class TilawaController(private val context: Context) {
           tilawa = Tilawa.create(
             context.applicationContext,
             TilawaOptions(
-              tier = "lite",
+              tier = "full", // الموديل الكامل زي مشكاة (أحمد 1.0.26): ~68MB بدل lite ~25MB
               providers = listOf("cpu"),
-              threads = 1,
+              threads = 2, // الكامل أثقل: خيطان لسلاسة فورية على الموبايل
               telemetry = false,
               onProgress = { p ->
                 val pct = if (p.total > 0) {
@@ -108,7 +108,8 @@ class TilawaController(private val context: Context) {
     onChecker: (event: TilawaEvent.Checker) -> Unit,
     onError: (String) -> Unit,
   ) {
-    val engine = tilawa ?: run { onError("محرك التلاوة لسه بيجهز، استنى ثواني"); return }
+    // بلا رسالة تجهيز أبدًا عند الميكروفون (أحمد 1.0.26)
+    val engine = tilawa ?: run { onError(""); return }
     stopSession()
     val gen = generation
     val s = withContext(Dispatchers.Default) { engine.startMemorization(

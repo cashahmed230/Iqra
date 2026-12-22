@@ -47,8 +47,8 @@ object Api {
       DeviceKey.signHeaders(method, path, body?.toString())
         .forEach { (k, v) -> setRequestProperty(k, v) }
       requestMethod = method
-      connectTimeout = 20_000
-      readTimeout = 30_000
+      connectTimeout = 10_000
+      readTimeout = 15_000
       setRequestProperty("Accept", "application/json")
       setRequestProperty("User-Agent", "Iqra-Android/1.0")
       if (auth) token?.let { setRequestProperty("Authorization", "Bearer $it") }
@@ -126,16 +126,22 @@ object Api {
     imageBase64: String,
     onProgress: (Float) -> Unit = {},
   ): JSONObject = withContext(Dispatchers.IO) {
-    val payload = JSONObject().put("image_base64", imageBase64)
-      .toString().toByteArray(Charsets.UTF_8)
+    val payloadText = JSONObject().put("image_base64", imageBase64).toString()
+    val payload = payloadText.toByteArray(Charsets.UTF_8)
+    // نفس حماية باقي الريكوستات: توقيع جهاز + كابتشا مخفية (1.0.26:
+    // كان رفع الصورة بلا توقيع فيترفض بعد تسجيل مفتاح الجهاز)
+    val turnstile = TurnstilePool.nextToken()
     val conn = (URL(BASE + "/api/me/avatar").openConnection() as HttpURLConnection).apply {
       requestMethod = "POST"
-      connectTimeout = 20_000
-      readTimeout = 30_000
+      connectTimeout = 10_000
+      readTimeout = 15_000
       doOutput = true
       setFixedLengthStreamingMode(payload.size)
       setRequestProperty("Accept", "application/json")
       setRequestProperty("Content-Type", "application/json; charset=utf-8")
+      turnstile?.let { setRequestProperty("X-Turnstile-Token", it) }
+      DeviceKey.signHeaders("POST", "/api/me/avatar", payloadText)
+        .forEach { (k, v) -> setRequestProperty(k, v) }
       token?.let { setRequestProperty("Authorization", "Bearer $it") }
     }
     try {
