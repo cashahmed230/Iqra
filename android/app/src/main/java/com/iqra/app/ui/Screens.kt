@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -1349,13 +1350,6 @@ fun SettingsScreen(state: AppState) {
     Modifier.fillMaxSize().verticalScroll(rememberScrollState())
       .padding(horizontal = 16.dp, vertical = 10.dp)
   ) {
-    SectionTitle("الإعدادات ")
-    // رقم النسخة ظاهر عشان أحمد يتأكد إن التحديث وصل فعلًا
-    Text(
-      "نسخة إقرأ ${state.store.appVersionName}",
-      fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-      modifier = Modifier.padding(bottom = 6.dp),
-    )
     // زخرفة كلاسيكية فخمة: خط ذهبي ونجمة في النص
     Row(Modifier.fillMaxWidth().padding(bottom = 14.dp),
       verticalAlignment = Alignment.CenterVertically) {
@@ -1492,7 +1486,8 @@ fun SettingsScreen(state: AppState) {
           Text("▾", fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
       }
-      DropdownMenu(expanded = shapeMenu, onDismissRequest = { shapeMenu = false }) {
+      DropdownMenu(expanded = shapeMenu, onDismissRequest = { shapeMenu = false },
+        modifier = Modifier.heightIn(max = 280.dp)) {
         (PAGE_STYLES + EXTRA_STYLES).forEach { style ->
           DropdownMenuItem(
             text = { Text(style.name, fontWeight = if (state.shape == style.id) FontWeight.Bold else FontWeight.Normal) },
@@ -1538,7 +1533,8 @@ fun SettingsScreen(state: AppState) {
           Text("▾", fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
       }
-      DropdownMenu(expanded = reciterMenu, onDismissRequest = { reciterMenu = false }) {
+      DropdownMenu(expanded = reciterMenu, onDismissRequest = { reciterMenu = false },
+        modifier = Modifier.heightIn(max = 280.dp)) {
         RECITERS.forEach { r ->
           DropdownMenuItem(
             text = { Text(r.name, fontWeight = if (state.reciter == r.folder) FontWeight.Bold else FontWeight.Normal) },

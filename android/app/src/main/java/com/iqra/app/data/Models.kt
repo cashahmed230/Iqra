@@ -81,16 +81,27 @@ fun egpShort(gems: Long, gemsPerEgp: Long = 5_000): String {
   else String.format(Locale.US, "%.2f ج", value)
 }
 
+
+/** تحليل وقت الخادم بكل صوره: بمنطقة زمنية، أو بلا منطقة (Mongo بيرجع
+ *  naive UTC فـisoformat بلا Z، وده كان بيخلي «منذ كذا» فاضية خالص)،
+ *  أو epoch بالثواني/الملي ثانية. */
+fun parseServerMillis(raw: String): Long {
+  val iso = raw.trim()
+  if (iso.isBlank() || iso == "null") return 0L
+  iso.toLongOrNull()?.let { return if (it < 100_000_000_000L) it * 1000 else it }
+  runCatching { return java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli() }
+  runCatching { return java.time.Instant.parse(iso).toEpochMilli() }
+  runCatching {
+    return java.time.LocalDateTime.parse(iso.replace(' ', 'T'))
+      .toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+  }
+  return 0L
+}
+
 /** وقت نسبي بالتوقيت الصح: منذ دقيقة/ساعة/يوم/شهر بدل التاريخ */
 fun relativeTime(iso: String): String {
   if (iso.isBlank()) return ""
-  val millis = runCatching {
-    java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli()
-  }.getOrElse {
-    runCatching {
-      java.time.Instant.parse(iso).toEpochMilli()
-    }.getOrDefault(0L)
-  }
+  val millis = parseServerMillis(iso)
   if (millis <= 0L) return "" // مفيش تاريخ مكتوب خالص (أحمد 1.0.22)
   val seconds = ((System.currentTimeMillis() - millis) / 1000)
     .coerceAtLeast(0)
@@ -120,11 +131,7 @@ fun relativeTime(iso: String): String {
 /** المتبقي على انتهاء/حذف إذاعة: متبقي كذا، أو دائمة، أو انتهت */
 fun remainingTime(iso: String): String {
   if (iso.isBlank() || iso == "null") return "دائمة"
-  val millis = runCatching {
-    java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli()
-  }.getOrElse {
-    runCatching { java.time.Instant.parse(iso).toEpochMilli() }.getOrDefault(0L)
-  }
+  val millis = parseServerMillis(iso)
   if (millis <= 0L) return "دائمة"
   val seconds = (millis - System.currentTimeMillis()) / 1000
   if (seconds <= 0) return "انتهت وهتتحذف"

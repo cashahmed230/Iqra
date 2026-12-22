@@ -1,6 +1,10 @@
 package com.iqra.app
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +53,60 @@ class AppState(context: Context) {
   var config by mutableStateOf<JSONObject?>(runCatching { store.cachedConfig }.getOrNull())
   var loggedIn by mutableStateOf(runCatching { store.token != null }.getOrDefault(false))
   var loading by mutableStateOf(false)
+  // حالة النت لحظيًا (أحمد 1.0.24): أوفلاين يقرأ بلا جواهر وموضعه
+  // يتحفظ محليًا، وأول ما النت يرجع يتزامن الموضع ويكمل من مكانه
+  var isOnline by mutableStateOf(true)
+  init {
+    val cm = appContext.getSystemService(ConnectivityManager::class.java)
+    fun currentOnline(): Boolean = runCatching {
+      val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+      caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    }.getOrDefault(true)
+    isOnline = currentOnline()
+    runCatching {
+      cm?.registerNetworkCallback(
+        NetworkRequest.Builder()
+          .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
+        object : ConnectivityManager.NetworkCallback() {
+          override fun onAvailable(network: Network) {
+            val wasOffline = !isOnline
+            isOnline = true
+            if (wasOffline && loggedIn) scope.launch {
+              flushPending()
+              syncOfflinePosition()
+              refreshMe()
+            }
+          }
+          override fun onLost(network: Network) { isOnline = currentOnline() }
+        },
+      )
+    }
+  }
+
+  /** مزامنة موضع القراءة الأوفلاين للأمام فقط، بلا جواهر عنه،
+   *  على دفعات 100 آية كما يشترط الخادم، ومن غير رجوع لورا. */
+  suspend fun syncOfflinePosition() {
+    if (!loggedIn || !store.offlinePositionPending) return
+    val target = me ?: return
+    runCatching {
+      val next = Api.readingNext()
+      var s = next.optInt("surah"); var a = next.optInt("ayah")
+      var k = next.optInt("khatma", 1)
+      var guard = 0
+      while (aheadOf(target.surah, target.ayah, target.khatma, s, a, k) && guard++ < 100) {
+        var stepS = s; var stepA = a; var stepK = k
+        repeat(100) {
+          if (aheadOf(target.surah, target.ayah, target.khatma, stepS, stepA, stepK)) {
+            val n = Quran.nextPosition(stepS, stepA, stepK)
+            stepS = n.first; stepA = n.second; stepK = n.third
+          }
+        }
+        Api.syncPosition(stepS, stepA, stepK)
+        s = stepS; a = stepA; k = stepK
+      }
+      store.offlinePositionPending = false
+    }
+  }
   var actionPulse by mutableIntStateOf(0)
   var screen by mutableStateOf(Screen.READING)
   // تبويب شاشة حسابي: 0 حسابي، 1 سحب، 2 إثباتات. الضغط على عدّاد
@@ -437,6 +495,7 @@ class AppState(context: Context) {
       // نزامن الإتمامات المعلقة الأول: الخادم يبقى شامل كسبها قبل ما
       // نقرأ عدده، فلا يظهر عدد أقدم ثم يقفز بعد المزامنة.
       if (loggedIn && store.pendingCompletions().isNotEmpty()) flushPending()
+      if (loggedIn) syncOfflinePosition()
       val versionAtStart = gemsVersion
       val fresh = Api.me()
       applyMe(fresh, keepLocalGems = gemsVersion != versionAtStart)

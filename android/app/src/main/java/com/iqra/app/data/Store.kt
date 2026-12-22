@@ -123,6 +123,12 @@ class Store(context: Context) {
     get() = runCatching { prefs.getLong("registered_at_ms", 0L) }.getOrDefault(0L)
     set(v) { prefs.edit().putLong("registered_at_ms", v).commit() }
 
+  // قرأ أوفلاين وموضعه المحلي أبعد من الخادم: عند رجوع النت
+  // يتزامن الموضع للأمام فقط بلا جواهر عن اللي اتقرا أوفلاين
+  var offlinePositionPending: Boolean
+    get() = safeBoolean("offline_position_pending", false)
+    set(v) { prefs.edit().putBoolean("offline_position_pending", v).commit() }
+
   var reciter: String
     get() = safeString("reciter")?.takeIf { it.isNotBlank() } ?: "Alafasy_64kbps"
     set(v) { prefs.edit().putString("reciter", v).commit() }

@@ -155,7 +155,12 @@ private fun qvpColor(color: Color): Int = QvpColor.rgba(color.toArgb())
  * معًا، وبنعيد التثبيت بعد أي clearStyles/reveal/تلوين، لأن مسح
  * الأنماط كان بيرجعها (اتحقق بمحرك الويب: clearStyles يعيد alpha).
  */
-private val HIDDEN_MARKS = listOf("omitted_alif", "small_waw", "small_yaa", "small_noon")
+private val HIDDEN_MARKS = listOf(
+    "omitted_alif", "small_waw", "small_yaa", "small_noon",
+    // 1.0.24: الصفر الصغير فوق الحرف الذي لا يُلفظ (النقطة السودا)
+    "small_high_rounded_zero", "small_high_upright_rectangular_zero",
+    "rounded_zero", "upright_rectangular_zero", "silent_zero",
+)
 
 private fun hideExtraStrokes(p: QvpPage) {
     for (mark in HIDDEN_MARKS) {

@@ -131,6 +131,9 @@ class MainActivity : ComponentActivity() {
     // لا edge-to-edge هنا: كان بيخلي خلفية الصفحة الفاتحة تترسم ورا
     // الشريط الشفاف فتختفي الساعة والبطارية البيضاء عليها.
     WindowCompat.setDecorFitsSystemWindows(window, true)
+    // الشاشة ما تقفلش خالص طول ما التطبيق مفتوح، بيقرأ أو غير
+    // بيقرأ، حتى لو إعدادات الموبايل بتقفل بعد ثواني (أحمد 1.0.24)
+    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     window.statusBarColor = AndroidColor.BLACK
     window.navigationBarColor = AndroidColor.BLACK
     WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -666,6 +669,7 @@ fun MainScaffold(state: AppState) {
   Scaffold(
     containerColor = Color.Transparent,
     topBar = {
+      Column {
       Row(
         Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -702,6 +706,25 @@ fun MainScaffold(state: AppState) {
           Spacer(Modifier.width(4.dp))
           LevelBadge(me?.totalGems ?: 0, state.levelGems, serverLevel = me?.level)
         }
+      }
+      // شريط أوفلاين مميز في الشاشة نفسها، مش رسالة منبثقة أبدًا:
+      // يعرف إنه مش متصل، والترتيب مش هيتحدث، والقراءة بلا جواهر
+      if (!state.isOnline) {
+        Row(
+          Modifier.fillMaxWidth().padding(horizontal = 14.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF7F1010))
+            .border(1.dp, Color(0xFFFFC107), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.Center,
+        ) {
+          Text(
+            "مش متصل بالنت — بتقرأ من غير جواهر، أجرك على الله، وموضعك محفوظ",
+            fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White,
+          )
+        }
+      }
       }
     },
     bottomBar = {

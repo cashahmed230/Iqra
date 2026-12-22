@@ -180,19 +180,10 @@ class StrictReadingGate(
         var changed = false
         var invalidated: List<GateAyah> = emptyList()
 
-        // كلمات سحبها المحرك: نرجع قبل أولها، ونلغي أي إتمام لم يُرسل بعد.
-        val withdrawnIdx = event.withdrawn.mapNotNull { wordIndex[it] }
-            .filter { it < pointer }
-            .minOrNull()
-        if (withdrawnIdx != null) {
-            val ai = ayahs.indices.last { ayahStartIndex[it] <= withdrawnIdx }
-            if (ai !in finalized) {
-                invalidated = invalidateFrom(ai)
-                pointer = withdrawnIdx
-                boundaryCursor = ai
-                changed = true
-            }
-        }
+        // قاعدة أحمد 1.0.24 النهائية: التقدم ما يرجعش لورا خالص
+        // نهائيًا بسبب دوشة أو كلام جنبه أو ضعف نت. كلمات سحبها
+        // المحرك (withdrawn) لا ترجّع المؤشر ولا تلغي إتمامًا؛
+        // المؤشر يقف عند أبعد نقطة وصلها ويكمل عادي من هناك.
 
         val candidate = event.candidate
         if (event.state != "locked" || candidate == null || event.hold != null ||
@@ -307,66 +298,33 @@ class StrictReadingGate(
             }
             "suspected" -> {
                 if (!event.due) return GateDecision()
-                // سياسة تأكيد الخطأ: شبهة واحدة لا تعيد آية لسه فيها؛
-                // نعيد فقط لو عبرنا الآية فعلًا (إتمامها في خطر) أو تكررت
-                // الشبهة المستحقة في نفس الآية تأكيدًا ثانيًا.
-                val crossed = pointer >= ayahStartIndex[ai] + ayahs[ai].wordCount
-                val count = (suspectedCountByAyah[ai] ?: 0) + 1
-                suspectedCountByAyah[ai] = count
-                if (ai in finalized || ayahStartIndex[ai] > pointer ||
-                    (!crossed && count < 3)
-                ) {
-                    suspectedDue[event.id] = event
-                    if (event.timeMs > 0) suspectedSinceMs[event.id] = event.timeMs
-                    return GateDecision(changed = true)
+                // شبهة (دوشة/كلام جانبي غالبًا): تحجز الإتمام فقط
+                // لحد ما تتحسم أو تنتهي مهلتها، والمؤشر ما يرجعش
+                // لورا أبدًا مهما تكررت (أحمد 1.0.24).
+                if (ai in finalized || ayahStartIndex[ai] > pointer) {
+                    return GateDecision()
                 }
-                val invalidated = invalidateFrom(ai)
-                suspectedDue.entries.removeAll {
-                    val locAi = ayahIndexOf(it.value.location)
-                    locAi != null && locAi >= ai
-                }
-                suspectedCountByAyah.keys.removeAll { it >= ai }
-                pointer = ayahStartIndex[ai]
-                boundaryCursor = ai
-                lastPositionTimeMs = null
-                GateDecision(
-                    invalidated = invalidated,
-                    resetAyah = ayahs[ai],
-                    changed = true,
-                )
+                suspectedDue[event.id] = event
+                if (event.timeMs > 0) suspectedSinceMs[event.id] = event.timeMs
+                GateDecision(changed = true)
             }
             "confirmed" -> {
                 if (!seenConfirmedIds.add(event.id)) return GateDecision()
-                // رجوع كاذب: مؤكد بثقة واطية (دوشة/كلام جنبه) لا يعيد
-                // آية بيقراها صح؛ يتحجز الإتمام بس لحد ما يتحسم أو
-                // يتأكد تاني. أخطاء الحروف عتبتها أعلى لأن الصرامة في
-                // حروف الكلمة لا في نطقها الدقيق.
+                if (ai in finalized || ayahStartIndex[ai] > pointer) {
+                    return GateDecision()
+                }
+                // غلط واضح أو دوشة: المؤشر يقف وما يرجعش لورا خالص
+                // (أحمد 1.0.24). الإتمام يتحجز بس: بثقة واطية
+                // (دوشة/كلام جنبه) يتحسم بالمهلة، وبثقة عالية
+                // (غلط واضح) يفضل محجوز لحد ما يتحسم بقراءة صح
+                // (resolved) فلا جواهر عن غلط، والتقدم ثابت.
                 val threshold = if (event.errorClass.lowercase()
                         .startsWith("consonant_")) 0.80 else 0.60
-                if (event.confidence in 0.0..threshold) {
-                    suspectedDue[event.id] = event
-                    if (event.timeMs > 0) suspectedSinceMs[event.id] = event.timeMs
-                    return GateDecision(changed = true)
+                suspectedDue[event.id] = event
+                if (event.confidence in 0.0..threshold && event.timeMs > 0) {
+                    suspectedSinceMs[event.id] = event.timeMs
                 }
-                if (ai in finalized) return GateDecision()
-                // غلط واضح مؤكد في آية حالية/سابقة لم تُرسل: إعادة نفس الآية
-                // بصريًا فقط. القرار لا يحمل نصًا ولا اهتزازًا؛ الواجهة ترجع
-                // كلماتها باهتة وتنتظر قراءتها من أولها بالترتيب.
-                if (ayahStartIndex[ai] > pointer) return GateDecision() // آية مستقبلية لم نصلها
-                val invalidated = invalidateFrom(ai)
-                suspectedDue.entries.removeAll {
-                    val locAi = ayahIndexOf(it.value.location)
-                    locAi != null && locAi >= ai
-                }
-                suspectedCountByAyah.keys.removeAll { it >= ai }
-                pointer = ayahStartIndex[ai]
-                boundaryCursor = ai
-                lastPositionTimeMs = null
-                GateDecision(
-                    invalidated = invalidated,
-                    resetAyah = ayahs[ai],
-                    changed = true,
-                )
+                GateDecision(changed = true)
             }
             else -> GateDecision()
         }
@@ -412,7 +370,9 @@ class StrictReadingGate(
     }
 
     fun finish(): GateDecision {
-        suspectedDue.clear()
+        // الشبهات منخفضة الثقة بس تُنسى عند الإيقاف؛ المحجوز بغلط
+        // مؤكد عالي الثقة يفضل محجوزًا فلا جواهر عنه ولا رجوع لورا.
+        suspectedDue.entries.removeAll { it.key in suspectedSinceMs }
         suspectedSinceMs.clear()
         suspectedCountByAyah.clear()
         pendingEndIdx = -1

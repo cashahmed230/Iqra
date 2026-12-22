@@ -149,6 +149,10 @@ object Api {
 
   suspend fun readingComplete(body: JSONObject) = request("POST", "/api/reading/complete", body)
 
+  suspend fun syncPosition(surah: Int, ayah: Int, khatma: Int) =
+    request("POST", "/api/reading/sync-position",
+      JSONObject().put("surah", surah).put("ayah", ayah).put("khatma", khatma))
+
   suspend fun withdraw(phone: String, amountGems: Long) =
     request("POST", "/api/withdraw", JSONObject().put("phone", phone).put("amount_gems", amountGems))
 

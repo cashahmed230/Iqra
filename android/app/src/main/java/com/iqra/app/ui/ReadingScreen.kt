@@ -163,7 +163,7 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendTajweedWord(
 ) {
     var prevBase = ' '
     for (c in word) {
-        if (c in setOf('\u0670','\u06E5','\u06E6','\u06E8')) continue // شرطة زيادة مخفية بعرض أحمد 1.0.22
+        if (c in setOf('\u0670','\u06E5','\u06E6','\u06E8','\u06DF','\u06E0')) continue // شرطة زيادة مخفية بعرض أحمد 1.0.22
         // اللون على الحرف الأساسي فقط؛ علامات التشكيل الصغيرة تفضل
         // بلون الحبر حتى لا تظهر علامات برتقالية شاذة فوق الحروف
         val isBase = c in '\u0621'..'\u064A' || c == '\u0671'
@@ -360,6 +360,15 @@ fun ReadingScreen(state: AppState) {
             .put("correct_letters", correct)
             .put("idempotency_key", UUID.randomUUID().toString())
             .put("device_id", state.store.deviceId)
+        if (!state.isOnline) {
+            // أوفلاين (أحمد 1.0.24 زي مشكاة): يقرأ ويكمل التسلسل
+            // عادي أجره على الله، بلا جواهر خالص وبلا إتمام معلق
+            // يكسبه بعدين؛ موضعه يتحفظ محليًا ويتزامن عند رجوع
+            // النت للأمام فقط ويبدأ الجواهر من هناك.
+            state.store.offlinePositionPending = true
+            state.localAdvance(ref.surah, ref.ayah, state.me?.khatma ?: 1, 0L)
+            return
+        }
         // كتابة مسبقة على القرص + تقدم محلي فوري: الخروج أو قتل التطبيق
         // في أي لحظة لا يضيع الآية ولا يرجع بالموضع للبداية.
         state.store.addPending(body)
@@ -427,7 +436,7 @@ fun ReadingScreen(state: AppState) {
         state.tilawa.stopSession()
         phase = ReadPhase.IDLE
         state.readingActive = false
-        curWord = 0
+        // التقدم ما يرجعش لورا أبدًا (أحمد 1.0.24): curWord يفضل كما هو
         gate = null
         statusText = message
         scope.launch {
@@ -973,8 +982,9 @@ fun ReadingScreen(state: AppState) {
                 modifier = Modifier.align(Alignment.BottomEnd)
                     .padding(end = 78.dp, bottom = 16.dp),
                 size = 48.dp,
-                topColor = MaterialTheme.colorScheme.surface,
-                bottomColor = Gold.copy(alpha = 0.75f),
+                // زرار السماع أخضر دائمًا شغال أو واقف (أحمد 1.0.24)
+                topColor = Color(0xFF1E9E4B),
+                bottomColor = Color(0xFF0B5C2A),
                 borderColor = Gold.copy(alpha = 0.85f),
                 onLongClick = { toggleListen(fullAyah = true) },
                 onClick = { toggleListen() },
@@ -982,7 +992,7 @@ fun ReadingScreen(state: AppState) {
                 Icon(
                     if (playingReciter) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
                     contentDescription = "اسمع من الكلمة اللي قبل اللي واقف عندها لآخر الآية، ودوس تاني للإيقاف",
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = Color.White,
                 )
             }
         }
@@ -1131,9 +1141,9 @@ private fun MicFab(
     Circle3DButton(
         modifier = modifier,
         size = 54.dp,
-        topColor = if (phase == ReadPhase.LISTENING) Burgundy
-            else MaterialTheme.colorScheme.primary,
-        bottomColor = Color(0xFF3D0F18),
+        // زرار الميكروفون أحمر دائمًا في التشغيل والإيقاف (أحمد 1.0.24)
+        topColor = Color(0xFFD32F2F),
+        bottomColor = Color(0xFF7F1010),
         borderColor = Gold.copy(alpha = 0.9f),
         scale = if (phase == ReadPhase.IDLE) 1f else micPulse,
         onClick = {

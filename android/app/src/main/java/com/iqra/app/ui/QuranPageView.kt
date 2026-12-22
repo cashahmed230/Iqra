@@ -64,6 +64,16 @@ private val PageInk = Color(0xFF211A12)
 private val PageBurgundy = Color(0xFF7B2231)
 private val PageAllahRed = Color(0xFFC62828)
 
+/**
+ * طلب أحمد 1.0.24: النقطة السودا بين الكلمات هي الصفر الصغير
+ * المستدير (U+06DF) والمستطيل (U+06E0) فوق الحرف الذي لا يُلفظ
+ * (زي ألف قالوا۟ الفارقة) في الرسم العثماني، مش سجدة تلاوة.
+ * تُخفى من العرض فقط عند الرسم؛ نص الآيات والبيانات وعدّ
+ * الحروف والجواهر والبوابة والتجويد كما هي بلا أي تغيير.
+ */
+private fun hideSilentZero(text: String): String =
+    text.filter { it != '\u06DF' && it != '\u06E0' }
+
 private fun pageIsAllahWord(word: String): Boolean {
     val bare = word.filter { it in '\u0621'..'\u064A' || it == '\u0671' }
         .replace('\u0671', '\u0627')
@@ -148,18 +158,18 @@ fun QuranPageView(
                                     color = (if (mushafDark) Color(0xFFFF5252) else PageAllahRed)
                                         .copy(alpha = alpha)
                                 )
-                            ) { append(word) }
+                            ) { append(hideSilentZero(word)) }
                             segments != null -> segments.forEach { (text, code) ->
                                 // span على المقطع كاملًا من مصدر البيانات:
                                 // الحرف وعلاماته معًا فيتشكل الخط صح
                                 val col = if (mushafDark) ink
                                 else pageTajweedColor(code, ink)
                                 withStyle(SpanStyle(color = col.copy(alpha = alpha))) {
-                                    append(text)
+                                    append(hideSilentZero(text))
                                 }
                             }
                             else -> withStyle(SpanStyle(color = ink.copy(alpha = alpha))) {
-                                append(word)
+                                append(hideSilentZero(word))
                             }
                         }
                     }

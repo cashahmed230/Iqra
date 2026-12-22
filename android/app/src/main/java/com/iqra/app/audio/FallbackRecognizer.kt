@@ -71,6 +71,8 @@ class FallbackRecognizer(
             )
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ar-SA")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            // النت الضعيف/المقطوع ما يوقفش الميكروفون (أحمد 1.0.24)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
         }
         runCatching { recognizer?.startListening(intent) }
