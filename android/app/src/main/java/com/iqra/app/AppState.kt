@@ -39,6 +39,14 @@ enum class Screen { READING, ACCOUNT, LEADERBOARD, BROADCASTS, SETTINGS, ADMIN }
 
 class AppState(context: Context) {
   val appContext: Context = context.applicationContext
+  init {
+    // نسخة التطبيق الحقيقية من النظام من أول لحظة، عشان مقارنة
+    // التحديث الإجباري والهيدر ما يستخدموش رقم ثابت قديم أبدًا
+    runCatching {
+      appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+        .versionName?.takeIf { it.isNotBlank() }?.let { Api.appVersion = it }
+    }
+  }
   val store = Store(appContext)
   // قبل قراءة أي كاش: لو دي أول فتحة بعد تحديث فوق القديمة، كاش
   // العرض القديم يتمسح عشان التغييرات تبان فورًا من غير مسح التطبيق
@@ -168,12 +176,25 @@ class AppState(context: Context) {
   }
   var actionPulse by mutableIntStateOf(0)
   var screen by mutableStateOf(Screen.READING)
+  var updateRequired by mutableStateOf(runCatching {
+    val minV = config?.optString("min_version").orEmpty()
+    val cur = appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName.orEmpty()
+    fun parts(x: String) = x.split(".").map { it.toIntOrNull() ?: 0 }
+    minV.isNotBlank() && cur.isNotBlank() && run {
+      val a = parts(cur); val b = parts(minV)
+      (0 until maxOf(a.size, b.size)).any { i ->
+        a.getOrElse(i) { 0 } != b.getOrElse(i) { 0 }
+      }
+    }
+  }.getOrDefault(false))
   // تبويب شاشة حسابي: 0 حسابي، 1 سحب، 2 إثباتات. الضغط على عدّاد
   // الجواهر يفتح السحب مباشرة.
   var accountTab by mutableIntStateOf(0)
   var theme by mutableStateOf(runCatching { store.theme }.getOrDefault("dark"))
   var shape by mutableStateOf(runCatching { store.shape }.getOrDefault("emerald"))
   var reciter by mutableStateOf(runCatching { ReciterPlayer.normalizeFolder(store.reciter) }.getOrDefault("Alafasy_64kbps"))
+  var language by mutableStateOf(runCatching { store.language }.getOrDefault("ar"))
+  var font by mutableStateOf(runCatching { store.font }.getOrDefault("uthmanic"))
   var mushafDark by mutableStateOf(runCatching { store.mushafDark }.getOrDefault(false))
   var reminderEnabled by mutableStateOf(runCatching { store.reminderEnabled }.getOrDefault(true))
   var reminderIntervalHours by mutableIntStateOf(runCatching { store.reminderIntervalHours }.getOrDefault(1))
@@ -220,6 +241,7 @@ class AppState(context: Context) {
   var adminSettings by mutableStateOf<JSONObject?>(runCatching { store.cachedJson("admin_settings") }.getOrNull())
   // شارة طلبات السحب المعلقة على خانة الأدمن (للأدمن فقط)
   var adminPendingWithdrawals by mutableIntStateOf(0)
+  var adminFeedback by mutableStateOf("")
   private val knownPendingIds = mutableSetOf<String>()
   var adminBannedUsers by mutableStateOf<List<JSONObject>>(emptyList())
   private val knownUserIds = mutableSetOf<String>()
@@ -265,6 +287,33 @@ class AppState(context: Context) {
   var readingActive by mutableStateOf(false)
 
   fun finishOnboarding() {
+    store.onboardingSeen = true
+    onboardingSeen = true
+  }
+
+  // جولة شرح على الخانات نفسها (أحمد 1.0.45): -1 يعني مفيش جولة شغالة.
+  // بتتعلّم «اتشافت» من أول ما تبدأ، فلو خرج في النص ما ترجعش تزوله تاني.
+  var tourStep by mutableIntStateOf(-1)
+
+  fun startTour() {
+    store.onboardingSeen = true
+    onboardingSeen = true
+    accountTab = 0
+    screen = Screen.READING
+    tourStep = 0
+  }
+
+  fun advanceTour() {
+    when (tourStep) {
+      0 -> { accountTab = 0; screen = Screen.ACCOUNT; tourStep = 1 }
+      1 -> { screen = Screen.LEADERBOARD; tourStep = 2 }
+      2 -> { screen = Screen.SETTINGS; tourStep = 3 }
+      else -> cancelTour()
+    }
+  }
+
+  fun cancelTour() {
+    tourStep = -1
     store.onboardingSeen = true
     onboardingSeen = true
   }
@@ -360,8 +409,9 @@ class AppState(context: Context) {
   init {
     // كلمات الأدمن المعدلة من آخر config محفوظ تظهر من أول رسم،
     // والافتراضي في الكود يفضل متاحًا لو الكاش تالف أو بلا تعديلات
+    AppTexts.language = language
     AppTexts.install(config)
-    config?.optString("turnstile_sitekey")?.let { TurnstilePool.configure(it) }
+    config?.optString("recaptcha_sitekey")?.let { RecaptchaPool.configure(it) }
     // استعادة فورية لأتقدم موضع محلي قبل أول رسم، حتى بلا نت
     runCatching { me?.let { m ->
       (store.loadProgress(m.username) ?: db.loadProgress(m.username))?.let { (s, a, k) ->
@@ -401,7 +451,7 @@ class AppState(context: Context) {
         runCatching { refreshMe() }
         runCatching { refreshConfig() }
         runCatching { flushPending() }
-        runCatching { refreshBroadcasts(notify = false) }
+        runCatching { refreshBroadcasts(notify = true) }
         kotlinx.coroutines.delay(2_000)
         runCatching { prefetchScreens() }
       }
@@ -410,34 +460,32 @@ class AppState(context: Context) {
     // ثانية، والجديد يظهر في الجرس ويطلع إشعار نظام. أول فحص بلا إشعار
     // عشان القديم ما يزحمش، واللي ييجي والتطبيق مقفول يظهر في الجرس
     // عند الفتح من نفس الفحص.
+    Api.onUpdateRequired = { updateRequired = true }
+    scope.launch { refreshConfig() }
+    // استطلاع واحد خفيف كل 4 ثواني (أحمد 1.0.49): حسابي والإشعارات
+    // وشارة الأدمن في طلب مشفر واحد بدل ستة طلبات متسلسلة كل 15
+    // ثانية، فالرصيد والإشعار يوصلوا في لحظة ومن غير تقل. الإعدادات
+    // الكبيرة كل دقيقة بس، وفحص الاتصال معاها.
     scope.launch {
-      kotlinx.coroutines.delay(4_000)
-      var first = true
+      kotlinx.coroutines.delay(2_500)
+      var cycle = 0
       while (true) {
         try {
-        checkConnection()
-        if (loggedIn && isOnline) {
-          // أي إتمام معلّق يتعاد تلقائيًا كل دورة لحد ما يتأكد،
-          // فلا جواهر تضيع بسبب رفض/قطع لحظي (أحمد 1.0.30)
-          if (store.pendingCompletions().isNotEmpty()) flushPending()
-          // رصيد/ليفل/حظر من الأدمن ينعكس لحظيًا بلا خروج ودخول:
-          // كان /api/me بيتجاب عند الفتح بس فالتعديل ما يظهرش إلا بعد رجوع
-          if (!first) refreshMe()
-          // كلمات/تحكمات الأدمن تنعكس فورًا دون تحديث التطبيق
-          refreshConfig()
-          refreshBroadcasts(notify = !first)
-          // طلبات سحب جديدة للأدمن فقط: فحص سريع كل 15 ثانية أثناء
-          // الفتح وعند الفتح، وإشعار نظام للجديد. بلا FCM: والتطبيق
-          // مغلق تمامًا لا يصل إشعار فوري، لكن الشارة تظهر عند الفتح.
-          if (me?.isAdmin == true) { refreshAdminWithdrawals(); refreshAdminUsers() }
-          first = false
-        }
+          if (cycle % 15 == 0) {
+            checkConnection()
+            if (isOnline) refreshConfig()
+          }
+          if (loggedIn && isOnline) {
+            if (store.pendingCompletions().isNotEmpty()) flushPending()
+            pollOnce()
+          }
+          cycle++
         } catch (e: kotlinx.coroutines.CancellationException) {
           throw e
         } catch (t: Throwable) {
           // حلقة فحص لا تنهار بالتطبيق أبدًا مهما حدث
         }
-        kotlinx.coroutines.delay(15_000)
+        kotlinx.coroutines.delay(4_000)
       }
     }
     runCatching {
@@ -450,7 +498,10 @@ class AppState(context: Context) {
   }
 
   /** ممنوع التوست: الفعل بصري فقط، دي نبضة تأكيد صامتة */
-  fun showToast(msg: String) { actionPulse++ }
+  fun showToast(msg: String) {
+    actionPulse++; adminFeedback = msg
+    scope.launch { kotlinx.coroutines.delay(4500); if (adminFeedback == msg) adminFeedback = "" }
+  }
 
   /** مقارنة موضعين: الأعلى ختمة ثم سورة ثم آية هو الأتقدم */
   private fun aheadOf(
@@ -523,15 +574,37 @@ class AppState(context: Context) {
         merged = merged.copy(surah = s, ayah = a, khatma = k)
       }
     }
-    // صورة البروفايل لا تختفي برد ناقص لنفس المستخدم
-    if (merged.avatarUrl == null && localBefore != null &&
+    // صورة البروفايل لا تختفي ولا ترجع لورا برد أقدم لنفس
+    // المستخدم: رد /me بدأ قبل الرفع ورجع بعده كان بيكتب صورة
+    // جوجل الافتراضية فوق المرفوعة الجديدة (أحمد 1.0.47)
+    if (localBefore != null && merged.username == localBefore.username) {
+      fun avatarVersion(u: String?): Long =
+        u?.substringAfter("v=", "")?.takeWhile { it.isDigit() }
+          ?.toLongOrNull() ?: 0L
+      val localV = avatarVersion(localBefore.avatarUrl)
+      val mergedV = avatarVersion(merged.avatarUrl)
+      if (merged.avatarUrl == null ||
+          (localV > 0 && mergedV < localV)) {
+        merged = merged.copy(avatarUrl = localBefore.avatarUrl)
+      }
+    }
+    if (merged.displayName.isBlank() && localBefore != null &&
       merged.username == localBefore.username) {
-      merged = merged.copy(avatarUrl = localBefore.avatarUrl)
+      merged = merged.copy(displayName = localBefore.displayName)
     }
     me = merged
     if (!merged.canAdmin && screen == Screen.ADMIN) screen = Screen.SETTINGS
+    // الاستطلاع كل 4 ثواني: كتابة القرص بس لو حاجة اتغيرت فعلًا
+    if (merged == localBefore) {
+      parsed.theme?.let { theme = it; store.theme = it }
+      parsed.shape?.let { shape = it; store.shape = it }
+      parsed.reciter?.let { reciter = com.iqra.app.audio.ReciterPlayer.normalizeFolder(it); store.reciter = reciter }
+      parsed.mushafDark?.let { mushafDark = it; store.mushafDark = it }
+      parsed.font?.let { font = it; store.font = it }
+      return
+    }
     store.cachedMe = JSONObject()
-      .put("username", merged.username).put("gems", merged.gems)
+      .put("username", merged.username).put("display_name", merged.displayName).put("gems", merged.gems)
       .put("total_gems", merged.totalGems).put("level", merged.level)
       .put("level_bonus", merged.levelBonus).put("is_admin", merged.isAdmin)
       .put("banned", merged.banned).put("avatar_url", merged.avatarUrl ?: "")
@@ -550,8 +623,10 @@ class AppState(context: Context) {
       }.getOrElse {
         runCatching { java.time.Instant.parse(created).toEpochMilli() }.getOrDefault(0L)
       }
-      if (ms > 0) store.registeredAtMs = ms
-      Reminder.schedule(appContext)
+      if (ms > 0 && store.registeredAtMs != ms) {
+        store.registeredAtMs = ms
+        Reminder.schedule(appContext)
+      }
     }
     // أول ما نعرف إنه أدمن (من كاش أو رد خادم) نجهز لوحته في الخلفية
     if (merged.isAdmin && loggedIn && !adminPrefetchStarted) {
@@ -562,6 +637,7 @@ class AppState(context: Context) {
     parsed.shape?.let { shape = it; store.shape = it }
     parsed.reciter?.let { reciter = com.iqra.app.audio.ReciterPlayer.normalizeFolder(it); store.reciter = reciter }
     parsed.mushafDark?.let { mushafDark = it; store.mushafDark = it }
+    parsed.font?.let { font = it; store.font = it }
   }
 
   private var refreshingMe = false
@@ -591,7 +667,66 @@ class AppState(context: Context) {
     runCatching {
       val c = Api.config()
       config = c
-      TurnstilePool.configure(c.optString("turnstile_sitekey"))
+      val minV = c.optString("min_version")
+      fun parts(x: String) = x.split(".").map { it.toIntOrNull() ?: 0 }
+      if (minV.isNotBlank()) {
+        // النسخة الحقيقية من النظام: المساوية للحد الأدنى تعدي، والأقدم بس تقف
+        val current = runCatching {
+          appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName
+        }.getOrNull().orEmpty().ifBlank { Api.appVersion }
+        Api.appVersion = current
+        val a = parts(current); val b = parts(minV)
+        // نفس الإصدار الحالي بس يدخل، أي مختلف يقف إجباري
+        updateRequired = (0 until maxOf(a.size, b.size)).any { i ->
+          a.getOrElse(i) { 0 } != b.getOrElse(i) { 0 }
+        }
+      }
+      RecaptchaPool.configure(c.optString("recaptcha_sitekey"))
+      // مهام مجدولة متعددة من الأدمن: تتزامن وتتجدول كل واحدة
+      // عشوائيًا جوه مداها كل يوم (أحمد 1.0.48)
+      c.optJSONObject("settings")?.let { s ->
+        val arr = s.optJSONArray("scheduled_tasks")
+        if (arr != null) {
+          val oldTasks = Reminder.scheduledTasks(store)
+            .associateBy { it.id }
+          val next = runCatching {
+            JSONObject(store.scheduledTaskNextJson)
+          }.getOrDefault(JSONObject())
+          val seen = mutableSetOf<String>()
+          for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val id = o.optString("id").ifBlank { "task-$i" }
+            seen.add(id)
+            val old = oldTasks[id]
+            // مدى أو تشغيل اتغير = موعد جديد من المدى الجديد،
+            // وتعديل العنوان/النص بس ما يبدلش الموعد المحفوظ
+            if (old == null ||
+                old.startHour != o.optInt("start_hour", 1) ||
+                old.endHour != o.optInt("end_hour", 5) ||
+                old.enabled != o.optBoolean("enabled", true)) {
+              next.remove(id)
+            }
+          }
+          // مهمة اتحذفت من الأدمن: موعدها يتشال ومنبهها يتلغي
+          oldTasks.keys.filter { it !in seen }
+            .forEach { next.remove(it) }
+          store.scheduledTaskNextJson = next.toString()
+          store.scheduledTasksJson = arr.toString()
+          // مراية الأولى في الحقول القديمة لأي قارئ قديم
+          val first = arr.optJSONObject(0)
+          store.scheduledReminderEnabled =
+            first?.optBoolean("enabled", false) ?: false
+          if (first != null) {
+            store.scheduledReminderTitle = first.optString("title")
+            store.scheduledReminderBody = first.optString("body")
+            store.scheduledReminderStartHour =
+              first.optInt("start_hour", 1)
+            store.scheduledReminderEndHour =
+              first.optInt("end_hour", 5)
+          }
+        }
+        Reminder.scheduleScheduled(appContext)
+      }
       store.cachedConfig = c
       AppTexts.install(c)
     }
@@ -617,6 +752,20 @@ class AppState(context: Context) {
   val minAccuracy: Double
     get() = settingsObj()?.optDouble("min_accuracy", 0.01)?.takeIf { it in 0.0..1.0 } ?: 0.01
 
+  /** رقم واتساب الدعم من تحكمات الأدمن، ويتحول لصيغة دولية لرابط wa.me */
+  val supportWhatsappIntl: String
+    get() {
+      val arabic = mapOf('٠' to '0','١' to '1','٢' to '2','٣' to '3','٤' to '4',
+        '٥' to '5','٦' to '6','٧' to '7','٨' to '8','٩' to '9')
+      var digits = settingsObj()?.optString("support_whatsapp").orEmpty()
+        .map { arabic[it] ?: it }.filter { it.isDigit() }.joinToString("")
+      if (digits.startsWith("0020")) digits = digits.drop(4)
+      else if (digits.startsWith("20") && digits.length >= 12) digits = digits.drop(2)
+      if (digits.startsWith("0")) digits = digits.drop(1)
+      val valid = digits.length == 10 && digits[0] == '1' && digits[1] in "0125"
+      return "20" + if (valid) digits else "1000000000"
+    }
+
   suspend fun afterAuth(json: JSONObject, username: String) {
     val token = json.strOf("token", "access_token")
     if (token.isNotBlank()) {
@@ -637,7 +786,7 @@ class AppState(context: Context) {
     }
     scope.launch { refreshConfig() }
     scope.launch { flushPending() }
-    scope.launch { refreshBroadcasts(notify = false) }
+    scope.launch { pollOnce() }
     prefetchScreens()
   }
 
@@ -661,6 +810,7 @@ class AppState(context: Context) {
     knownPendingIds.clear()
     adminPendingPrimed = false
     adminBannedUsers = emptyList()
+    broadcasts = emptyList(); unreadBroadcasts = 0
     knownUserIds.clear()
     adminUsersPrimed = false
     screen = Screen.READING
@@ -672,8 +822,11 @@ class AppState(context: Context) {
     store.shape = shape
     store.reciter = reciter
     store.mushafDark = mushafDark
+    store.font = font
+    store.language = language
+    com.iqra.app.ui.AppTexts.language = language
     scope.launch {
-      runCatching { Api.saveSettings(theme, shape, reciter, mushafDark) }
+      runCatching { Api.saveSettings(theme, shape, reciter, mushafDark, font) }
     }
   }
 
@@ -846,16 +999,28 @@ class AppState(context: Context) {
 
   private var adminPrefetchStarted = false
   private val refreshingKeys = mutableSetOf<String>()
+  private val refreshAgainKeys = mutableSetOf<String>()
 
-  /** طلب واحد لكل مفتاح في أي لحظة؛ الفشل يسيب الكاش المعروض كما هو */
-  private fun refreshOnce(key: String, block: suspend () -> Unit) {
+  /** طلب واحد لكل مفتاح؛ طلب يوصل أثناء التنفيذ (زي تحديث بعد
+   *  حفظ أدمن) ما يتلغيش: يتعاد مرة بعد ما الحالي يخلص، فالبيانات
+   *  القديمة ما تكتبش فوق المحفوظ. الفشل يسيب الكاش كما هو. */
+  private fun refreshOnce(key: String, force: Boolean = false,
+                          block: suspend () -> Unit) {
     if (!loggedIn) return
     synchronized(refreshingKeys) {
-      if (!refreshingKeys.add(key)) return
+      if (!refreshingKeys.add(key)) { refreshAgainKeys.add(key); return }
     }
     scope.launch {
-      try { runCatching { block() } }
-      finally { synchronized(refreshingKeys) { refreshingKeys.remove(key) } }
+      try {
+        do {
+          synchronized(refreshingKeys) { refreshAgainKeys.remove(key) }
+          runCatching { block() }
+        } while (synchronized(refreshingKeys) { key in refreshAgainKeys })
+      } finally {
+        synchronized(refreshingKeys) {
+          refreshingKeys.remove(key); refreshAgainKeys.remove(key)
+        }
+      }
     }
   }
 
@@ -895,17 +1060,15 @@ class AppState(context: Context) {
   }
 
   fun refreshAdminUsers() = refreshOnce("admin_users") {
-    if (me?.isAdmin != true) return@refreshOnce
+    if (me?.hasPerm("users") != true) return@refreshOnce
     val list = Api.adminUsers("").items("users")
     adminUsers = list
     persistList("admin_users", list)
     adminBannedUsers = Api.adminUsers("", banned = true).items("users")
     val ids = list.map { it.strOf("username", "user") }.filter { it.isNotBlank() }.toSet()
-    if (adminUsersPrimed) {
-      list.filter { it.strOf("username", "user") !in knownUserIds }.forEach { u ->
-        Notifier.show(appContext, "مستخدم جديد سجل في إقرأ",
-          "${u.strOf("username", "user")} عمل حساب جديد • ${relativeTime(u.strOf("created_at"))}",
-          ("user_" + u.strOf("username", "user")).hashCode())
+    if (adminUsersPrimed && me?.isAdmin != true) {
+      (ids - knownUserIds).forEach { id ->
+        Notifier.show(appContext, "مستخدم جديد في إقرأ", "سجل مستخدم جديد دلوقتي", 7300 + (id.hashCode() and 0x3ff))
       }
     }
     knownUserIds.clear(); knownUserIds.addAll(ids)
@@ -913,21 +1076,16 @@ class AppState(context: Context) {
   }
 
   fun refreshAdminWithdrawals() = refreshOnce("admin_withdrawals") {
-    if (me?.isAdmin != true) { adminPendingWithdrawals = 0; return@refreshOnce }
+    if (me?.hasPerm("withdrawals") != true) { adminPendingWithdrawals = 0; return@refreshOnce }
     val list = Api.adminWithdrawals().items("withdrawals").take(50)
     adminWithdrawals = list
     persistList("admin_withdrawals", list)
     val pending = Api.adminPendingWithdrawals().items("withdrawals")
-    adminPendingWithdrawals = maxOf(pending.size, adminStats?.optInt("pending_withdrawals") ?: 0)
+    adminPendingWithdrawals = pending.size
     val ids = pending.map { it.strOf("id", "_id") }.filter { it.isNotBlank() }.toSet()
-    if (adminPendingPrimed) {
-      pending.filter { it.strOf("id", "_id") !in knownPendingIds }.forEach { w ->
-        Notifier.show(
-          appContext,
-          "طلب سحب جديد في إقرأ",
-          "${w.strOf("username", "user")} طلب سحب ${w.longOf("amount_gems", "gems", "amount")} جوهرة • ${relativeTime(w.strOf("created_at"))}",
-          ("wd_" + w.strOf("id", "_id")).hashCode(),
-        )
+    if (adminPendingPrimed && me?.isAdmin != true) {
+      (ids - knownPendingIds).forEach { id ->
+        Notifier.show(appContext, "طلب سحب جديد", "فيه طلب سحب مستني مراجعتك في لوحة الأدمن", 7400 + (id.hashCode() and 0x3ff))
       }
     }
     knownPendingIds.clear(); knownPendingIds.addAll(ids)
@@ -939,7 +1097,8 @@ class AppState(context: Context) {
     val m = me ?: return
     me = m.copy(avatarUrl = url)
     store.cachedMe = JSONObject()
-      .put("username", m.username).put("gems", m.gems)
+      .put("username", m.username).put("display_name", m.displayName)
+      .put("email", m.email).put("user_id", m.userId).put("gems", m.gems)
       .put("total_gems", m.totalGems).put("level", m.level)
       .put("level_bonus", m.levelBonus).put("is_admin", m.isAdmin)
       .put("banned", m.banned).put("avatar_url", url)
@@ -953,11 +1112,25 @@ class AppState(context: Context) {
     persistList("admin_broadcasts", list)
   }
 
-  fun refreshAdminSettings() = refreshOnce("admin_settings") {
-    val s = Api.adminSettings()
-    val inner = s.optJSONObject("settings") ?: s
+  fun refreshAdminSettings(force: Boolean = false) =
+    refreshOnce("admin_settings", force) {
+      applyAdminSettings(Api.adminSettings())
+    }
+
+  /** تطبيق إعدادات راجعة من الخادم فورًا في الواجهة والكاش والإعدادات العامة */
+  fun applyAdminSettings(response: JSONObject) {
+    val inner = response.optJSONObject("settings") ?: response
     adminSettings = inner
     store.putCachedJson("admin_settings", inner)
+    config?.let { c ->
+      val merged = JSONObject(c.toString())
+      val s = merged.optJSONObject("settings") ?: JSONObject()
+      val keys = inner.keys()
+      while (keys.hasNext()) { val k = keys.next(); s.put(k, inner.opt(k)) }
+      merged.put("settings", s)
+      config = merged
+      store.cachedConfig = merged
+    }
   }
 
   /** كل طلبات الأدمن بالتوازي لا متسلسلة: زمن أبطأ طلب بس */
@@ -1011,40 +1184,131 @@ class AppState(context: Context) {
     val read = store.readBroadcastIds()
     unreadBroadcasts = broadcasts.count { b ->
       val id = b.strOf("id", "_id")
-      id.isNotBlank() && id !in read
+      id.isNotBlank() && id !in read && !b.boolOf("read")
+    }
+  }
+
+  /** تحديث فوري محلي لصفّي في الترتيب (اسم/صورة) بلا طلبات شبكة */
+  fun patchMyLeaderboardRow(name: String? = null, avatar: String? = null) {
+    val username = me?.username ?: return
+    leaderboardByPeriod = leaderboardByPeriod.mapValues { (_, list) ->
+      list.map { row ->
+        if (row.strOf("username", "user") != username) row
+        else JSONObject(row.toString()).apply {
+          name?.let { put("display_name", it); put("name", it) }
+          avatar?.let { put("avatar_url", it) }
+        }
+      }
+    }
+  }
+
+  /** تطبيق رد مستخدم راجع من إجراء أدمن فورًا في القوائم وحسابي */
+  fun applyAdminUserResult(userJson: JSONObject?) {
+    val u = userJson ?: return
+    val username = u.strOf("username")
+    if (username.isBlank()) return
+    fun patch(list: List<JSONObject>) = list.map { row ->
+      if (row.strOf("username") == username)
+        JSONObject(row.toString()).apply {
+          val keys = u.keys()
+          while (keys.hasNext()) { val k = keys.next(); put(k, u.opt(k)) }
+        }
+      else row
+    }
+    adminUsers = patch(adminUsers)
+    adminBannedUsers = patch(adminBannedUsers)
+    if (me?.username == username) applyMe(u)
+  }
+
+  /** حالة طلب سحب تتحدث في القائمة والشارة في نفس اللحظة */
+  fun patchWithdrawalStatus(id: String, status: String) {
+    var wasPending = false
+    adminWithdrawals = adminWithdrawals.map { row ->
+      if (row.strOf("id", "_id") != id) row
+      else {
+        wasPending = row.strOf("status") == "pending"
+        JSONObject(row.toString()).put("status", status)
+      }
+    }
+    if (wasPending && status != "pending") {
+      adminPendingWithdrawals = (adminPendingWithdrawals - 1).coerceAtLeast(0)
+    } else if (!wasPending && status == "pending") {
+      adminPendingWithdrawals += 1
     }
   }
 
   private val broadcastsMutex = kotlinx.coroutines.sync.Mutex()
 
-  suspend fun refreshBroadcasts(notify: Boolean = true) {
-    // استطلاع واحد فقط في أي لحظة مهما تعددت المستدعيات
-    if (!broadcastsMutex.tryLock()) return
-    try {
-    runCatching {
-      val res = Api.broadcasts()
-      val items = res.items("broadcasts", "announcements")
-      val seen = store.seenBroadcastIds()
-      val fresh = items.filter { it.strOf("id", "_id").let { id -> id.isNotBlank() && id !in seen } }
-      broadcasts = items
-      val arr = JSONArray()
-      items.forEach { arr.put(it) }
-      store.cachedBroadcasts = arr
-      items.forEach { store.markBroadcastSeen(it.strOf("id", "_id")) }
-      refreshUnread()
-      if (notify && loggedIn) {
-        fresh.forEach { b ->
-          Notifier.show(
-            appContext,
-            b.strOf("title").ifBlank { "رسالة من إدارة إقرأ " },
-            b.strOf("body", "message", "text"),
-            b.strOf("id", "_id").hashCode(),
-          )
-        }
+  /** تطبيق قائمة إشعارات وصلت: الجديد الموجه ينبّه دائمًا،
+   *  والإذاعات العامة القديمة تتبتلع مرة واحدة بس عند أول تجهيز
+   *  لكل حساب (أحمد 1.0.49: أول إضافة رصيد كانت بتتبتلع صامتًا). */
+  fun applyBroadcastItems(items: List<JSONObject>, notify: Boolean = true) {
+    val seen = store.seenBroadcastIds()
+    val fresh = items.filter {
+      it.strOf("id", "_id").let { id -> id.isNotBlank() && id !in seen }
+    }
+    broadcasts = items
+    val arr = JSONArray()
+    items.forEach { arr.put(it) }
+    store.cachedBroadcasts = arr
+    refreshUnread()
+    if (!notify || !loggedIn) return
+    val primed = store.broadcastsPrimed
+    fresh.forEach { b ->
+      val targeted = b.strOf("kind").isNotBlank() ||
+        b.strOf("target_username").isNotBlank()
+      if (!primed && !targeted) {
+        store.markBroadcastSeen(b.strOf("id", "_id"))
+      } else {
+        val shown = Notifier.show(
+          appContext,
+          b.strOf("title").ifBlank { "رسالة من إدارة إقرأ " },
+          b.strOf("body", "message", "text"),
+          b.strOf("id", "_id").hashCode(),
+        )
+        if (shown) store.markBroadcastSeen(b.strOf("id", "_id"))
       }
     }
+    if (!primed) store.broadcastsPrimed = true
+  }
+
+  suspend fun refreshBroadcasts(notify: Boolean = true) {
+    if (!broadcastsMutex.tryLock()) return
+    try {
+      runCatching {
+        applyBroadcastItems(
+          Api.broadcasts().items("broadcasts", "announcements"), notify)
+      }
     } finally {
       broadcastsMutex.unlock()
+    }
+  }
+
+  private var polling = false
+
+  /** طلب واحد: حسابي + إشعارات + شارة سحب الأدمن، ويتطبق فورًا */
+  suspend fun pollOnce() {
+    if (!loggedIn || polling) return
+    polling = true
+    try {
+      val versionAtStart = gemsVersion
+      val res = Api.poll()
+      res.optJSONObject("me")?.let {
+        applyMe(it, keepLocalGems = gemsVersion != versionAtStart)
+      }
+      res.optJSONObject("broadcasts")?.let { inbox ->
+        applyBroadcastItems(inbox.items("broadcasts", "announcements"))
+      }
+      if (me?.canAdmin == true) {
+        adminPendingWithdrawals = res.optInt("admin_pending_withdrawals",
+          adminPendingWithdrawals)
+      }
+    } catch (e: ApiException) {
+      if (e.code == 401) logout(expired = true)
+    } catch (e: Exception) {
+      // فشل عابر: الكاش يفضل زي ما هو والدورة الجاية تحاول
+    } finally {
+      polling = false
     }
   }
 }

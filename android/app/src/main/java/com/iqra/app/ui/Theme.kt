@@ -35,6 +35,25 @@ val Lateef = FontFamily(Font(R.font.lateef, FontWeight.Normal))
 // بالتحديد عريض زي المصحف (أحمد 1.0.25: الحالي رفيع وحاسه رقعة)
 val NaskhBold = FontFamily(Font(R.font.noto_naskh_bold, FontWeight.Bold))
 val NaskhSemiBold = FontFamily(Font(R.font.noto_naskh_semibold, FontWeight.SemiBold))
+val NaskhRegular = FontFamily(Font(R.font.noto_naskh_regular, FontWeight.Normal))
+val ArefRuqaa = FontFamily(Font(R.font.aref_ruqaa, FontWeight.Normal))
+val Harmattan = FontFamily(Font(R.font.harmattan, FontWeight.Normal))
+
+/** خط مصحف مستقل عن شكل الصفحة وألوانها (أحمد 1.0.36) */
+data class QuranFontOption(val id: String, val name: String, val family: FontFamily)
+val QURAN_FONTS = listOf(
+  QuranFontOption("uthmanic", "عثماني المدينة (الافتراضي)", UthmanicHafs),
+  QuranFontOption("naskh_medium", "نسخ متوسط", NaskhSemiBold),
+  QuranFontOption("naskh_bold", "نسخ عريض", NaskhBold),
+  QuranFontOption("naskh_regular", "نسخ رفيع", NaskhRegular),
+  QuranFontOption("amiri", "أميري قرآن", AmiriQuran),
+  QuranFontOption("scheherazade", "شهرزاد", ScheherazadeNew),
+  QuranFontOption("lateef", "لطيف", Lateef),
+  QuranFontOption("harmattan", "هرمطان نسخ", Harmattan),
+  QuranFontOption("ruqaa", "رقعة", ArefRuqaa),
+)
+fun quranFontOption(id: String) = QURAN_FONTS.firstOrNull { it.id == id } ?: QURAN_FONTS[0]
+fun quranFontById(id: String): FontFamily = quranFontOption(id).family
 /** خط المصحف حسب شكل الصفحة: متنوع وفيهم العريض، مش كلها رفيعة */
 fun quranFontFor(shape: String): FontFamily = when (shape) {
   "emerald" -> UthmanicHafs // القاهرة الافتراضية: خط مصحف المدينة العثماني (أحمد 1.0.29، زي مرجع quran2read)

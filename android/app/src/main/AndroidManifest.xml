@@ -36,6 +36,7 @@
             <intent-filter>
                 <action android:name="com.iqra.app.REMINDER_USER" />
                 <action android:name="com.iqra.app.REMINDER_FIXED" />
+                <action android:name="com.iqra.app.REMINDER_SCHEDULED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,16 +32,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.NightsStay
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Link
@@ -57,6 +62,7 @@ import androidx.compose.material.icons.rounded.SpaceDashboard
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -75,6 +81,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -99,6 +106,8 @@ import com.iqra.app.AppState
 import com.iqra.app.data.Api
 import com.iqra.app.data.Quran
 import com.iqra.app.data.egpText
+import com.iqra.app.data.exactClock
+import com.iqra.app.data.humanDuration
 import com.iqra.app.data.fmt
 import com.iqra.app.data.items
 import com.iqra.app.data.longOf
@@ -106,6 +115,7 @@ import com.iqra.app.data.relativeTime
 import com.iqra.app.data.remainingTime
 import com.iqra.app.data.strOf
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -153,6 +163,15 @@ fun AdminScreen(state: AppState) {
       Spacer(Modifier.height(10.dp))
     }
 
+    if (state.adminFeedback.isNotBlank()) {
+      Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+        .background(MaterialTheme.colorScheme.primaryContainer)
+        .padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Text(state.adminFeedback, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+          color = MaterialTheme.colorScheme.onPrimaryContainer)
+      }
+      Spacer(Modifier.height(10.dp))
+    }
     Spacer(Modifier.height(14.dp))
 
     // شريط أقسام أفقي ينسحب يمين وشمال: أزرار أصغر ومساحة أكبر
@@ -315,7 +334,7 @@ private fun AdminPill(
       .padding(horizontal = 11.dp, vertical = 5.dp),
   ) {
     Text(text, color = content, fontSize = 12.sp,
-      fontWeight = FontWeight.ExtraBold, maxLines = 1)
+      fontWeight = FontWeight.ExtraBold, maxLines = 2)
   }
 }
 
@@ -516,7 +535,7 @@ fun AdminWithdrawals(state: AppState) {
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
   val items = state.adminWithdrawals
-  var filter by remember { mutableStateOf("all") }
+  var filter by remember { mutableStateOf("pending") } // الافتراضي: الطلبات المستنية (أحمد)
   var rejectTarget by remember { mutableStateOf<JSONObject?>(null) }
   var approveTarget by remember { mutableStateOf<JSONObject?>(null) }
   var detailUser by remember { mutableStateOf<JSONObject?>(null) }
@@ -586,7 +605,7 @@ fun AdminWithdrawals(state: AppState) {
                 Column(Modifier.weight(1f)) {
                   Text(username, fontWeight = FontWeight.ExtraBold, fontSize = 15.5.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                  Text(relativeTime(w.strOf("created_at", "date")),
+                  Text(relativeTime(w.strOf("created_at", "date")).ifBlank { "منذ وقت قريب" }, maxLines = 2,
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -747,12 +766,17 @@ fun AdminWithdrawals(state: AppState) {
       onConfirm = {
         val id = w.strOf("id", "_id")
         approveTarget = null
+        state.patchWithdrawalStatus(id, "approved")
+        state.showToast("اتسجل التحويل")
         scope.launch {
           try {
             Api.adminApproveWithdrawal(id)
-            state.showToast("اتسجل التحويل")
+            scope.launch { state.pollOnce() }
             state.refreshAdminWithdrawals()
-          } catch (e: Exception) { state.showToast(e.message ?: "معرفناش نأكد") }
+          } catch (e: Exception) {
+            state.patchWithdrawalStatus(id, "pending")
+            state.showToast(e.message ?: "معرفناش نأكد")
+          }
         }
       },
     )
@@ -766,12 +790,17 @@ fun AdminWithdrawals(state: AppState) {
       onConfirm = {
         val id = w.strOf("id", "_id")
         rejectTarget = null
+        state.patchWithdrawalStatus(id, "rejected")
+        state.showToast("اتلغى الطلب والجواهر رجعت للمستخدم")
         scope.launch {
           try {
             Api.adminRejectWithdrawal(id)
-            state.showToast("اتلغى الطلب والجواهر رجعت للمستخدم")
+            scope.launch { state.pollOnce() }
             state.refreshAdminWithdrawals()
-          } catch (e: Exception) { state.showToast(e.message ?: "معرفناش نلغي") }
+          } catch (e: Exception) {
+            state.patchWithdrawalStatus(id, "pending")
+            state.showToast(e.message ?: "معرفناش نلغي")
+          }
         }
       },
     )
@@ -816,8 +845,12 @@ fun AdminUsers(state: AppState) {
         OutlinedTextField(
           value = query,
           onValueChange = { query = it },
-          label = { Text("ابحث باسم المستخدم") },
+          label = { Text("ابحث بالبريد أو الـID") },
           leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+          trailingIcon = if (query.isNotBlank()) {
+            { IconButton(onClick = { query = "" }) {
+              Icon(Icons.Rounded.Close, contentDescription = "امسح البحث") } }
+          } else null,
           singleLine = true,
           modifier = Modifier.weight(1f),
           shape = RoundedCornerShape(14.dp),
@@ -843,7 +876,7 @@ fun AdminUsers(state: AppState) {
     Spacer(Modifier.height(12.dp))
     when {
       users.isEmpty() -> AdminEmpty(Icons.Rounded.People,
-        "مفيش مستخدمين بالاسم ده")
+        "مفيش مستخدمين بالبريد أو الـID ده")
       else -> LazyColumn(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 20.dp),
@@ -887,13 +920,25 @@ fun AdminUsers(state: AppState) {
                   }
                 }
                 Spacer(Modifier.height(2.dp))
+                Text(
+                  "ID ${fmt(u.longOf("user_id"))} • " +
+                    u.strOf("email").ifBlank { username },
+                  fontSize = 12.sp,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                  "سجل " + relativeTime(u.strOf("created_at"))
+                    .ifBlank { "منذ وقت قريب" },
+                  fontSize = 12.sp, maxLines = 2,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                   GemIcon(Modifier.size(15.dp))
                   Spacer(Modifier.width(4.dp))
                   Text(
                     "${fmt(u.longOf("gems"))} • ليفل " +
-                      fmt(u.longOf("total_gems", default = u.longOf("gems")) /
-                        state.levelGems),
+                      fmt(if (u.has("level")) u.longOf("level")
+                        else u.longOf("total_gems", default = u.longOf("gems")) /
+                          state.levelGems),
                     fontSize = 12.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -1025,6 +1070,9 @@ fun AdminUserDialog(
   val ayah = pos?.optInt("ayah", u.optInt("ayah", 1)) ?: u.optInt("ayah", 1)
   val total = u.longOf("total_gems", default = u.longOf("gems"))
   val banned = u.optBoolean("banned")
+  val email = u.strOf("email").ifBlank { username }
+  val detailContext = LocalContext.current
+  var emailCopied by remember(u) { mutableStateOf(false) }
 
   AlertDialog(
     onDismissRequest = onClose,
@@ -1050,6 +1098,34 @@ fun AdminUserDialog(
             .padding(horizontal = 14.dp, vertical = 10.dp),
         ) {
           Column {
+            // البريد كامل والضغط عليه ينسخه (أحمد 1.0.46)
+            Text("البريد الإلكتروني", fontSize = 12.5.sp,
+              color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(
+              Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                .clickable {
+                  val cm = detailContext.getSystemService(
+                    Context.CLIPBOARD_SERVICE) as ClipboardManager
+                  cm.setPrimaryClip(ClipData.newPlainText("بريد مستخدم إقرأ", email))
+                  emailCopied = true
+                }
+                .padding(vertical = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              CompositionLocalProvider(
+                LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Text(email, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                  color = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.weight(1f))
+              }
+              Icon(Icons.Rounded.ContentCopy, contentDescription = "انسخ البريد",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(19.dp))
+            }
+            if (emailCopied) Text("اتنسخ ✓ الصقه وابعته على طول",
+              fontSize = 12.sp, fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.height(6.dp))
             DetailRow("الجواهر الحالية",
               "${fmt(u.longOf("gems"))} (${egpText(u.longOf("gems"), state.gemsPerEgp)})")
             DetailRow("كل اللي جمعه", fmt(total))
@@ -1060,7 +1136,10 @@ fun AdminUserDialog(
               fmt(pos?.optInt("khatma", u.optInt("khatma", 1)) ?: 1))
             DetailRow("الحالة", if (banned) "محظور" else "شغال")
             u.strOf("created_at").takeIf { it.isNotBlank() }?.let {
-              DetailRow("سجل", relativeTime(it))
+              DetailRow("سجل", relativeTime(it).ifBlank { "منذ وقت قريب" })
+            }
+            u.strOf("last_seen").takeIf { it.isNotBlank() }?.let {
+              DetailRow("آخر ظهور", relativeTime(it).ifBlank { "منذ وقت قريب" })
             }
             u.strOf("device_id").takeIf { it.isNotBlank() }?.let {
               DetailRow("الجهاز", it.take(18) + "…")
@@ -1240,12 +1319,16 @@ fun AdminUserDialog(
       onDismiss = { confirmBan = null },
       onConfirm = {
         confirmBan = null
+        state.applyAdminUserResult(
+          JSONObject(u.toString()).put("banned", target))
+        state.showToast(if (target) "اتحظر $username" else "اتفك حظر $username")
+        onChanged(); onClose()
         scope.launch {
           try {
             Api.adminBan(username, target)
-            state.showToast(if (target) "اتحظر $username" else "اتفك حظر $username")
-            onChanged(); onClose()
           } catch (e: Exception) {
+            state.applyAdminUserResult(
+              JSONObject(u.toString()).put("banned", !target))
             state.showToast(e.message ?: "معرفناش ننفذ")
           }
         }
@@ -1261,15 +1344,19 @@ fun AdminUserDialog(
       onDismiss = { confirmGems = null },
       onConfirm = {
         confirmGems = null
-        busy = true
+        state.applyAdminUserResult(JSONObject(u.toString())
+          .put("gems", (u.longOf("gems") + delta).coerceAtLeast(0)))
+        state.showToast("تم تعديل جواهر $username")
+        onChanged(); onClose()
         scope.launch {
           try {
-            Api.adminGems(username, delta, reason)
-            state.showToast("تم تعديل جواهر $username")
-            onChanged(); onClose()
+            val res = Api.adminGems(username, delta, reason)
+            state.applyAdminUserResult(res.optJSONObject("user"))
+            scope.launch { state.pollOnce() }
           } catch (e: Exception) {
+            state.applyAdminUserResult(JSONObject(u.toString()))
             state.showToast(e.message ?: "معرفناش نعدل الجواهر")
-          } finally { busy = false }
+          }
         }
       },
     )
@@ -1285,15 +1372,19 @@ fun AdminUserDialog(
       onDismiss = { confirmLevel = null },
       onConfirm = {
         confirmLevel = null
-        busy = true
+        state.applyAdminUserResult(JSONObject(u.toString())
+          .put("level", (u.longOf("level") + delta).coerceAtLeast(0)))
+        state.showToast("اتعدل ليفل $username")
+        onChanged(); onClose()
         scope.launch {
           try {
-            Api.adminLevel(username, delta)
-            state.showToast("اتعدل ليفل $username")
-            onChanged(); onClose()
+            val res = Api.adminLevel(username, delta)
+            state.applyAdminUserResult(res.optJSONObject("user"))
+            scope.launch { state.pollOnce() }
           } catch (e: Exception) {
+            state.applyAdminUserResult(JSONObject(u.toString()))
             state.showToast(e.message ?: "معرفناش نعدل الليفل")
-          } finally { busy = false }
+          }
         }
       },
     )
@@ -1307,15 +1398,19 @@ fun AdminUserDialog(
       onDismiss = { confirmLevelSet = null },
       onConfirm = {
         confirmLevelSet = null
-        busy = true
+        state.applyAdminUserResult(
+          JSONObject(u.toString()).put("level", targetLevel))
+        state.showToast("بقى ليفل $username هو ${fmt(targetLevel)}")
+        onChanged(); onClose()
         scope.launch {
           try {
-            Api.adminLevelSet(username, targetLevel)
-            state.showToast("بقى ليفل $username هو ${fmt(targetLevel)}")
-            onChanged(); onClose()
+            val res = Api.adminLevelSet(username, targetLevel)
+            state.applyAdminUserResult(res.optJSONObject("user"))
+            scope.launch { state.pollOnce() }
           } catch (e: Exception) {
+            state.applyAdminUserResult(JSONObject(u.toString()))
             state.showToast(e.message ?: "معرفناش نعدل الليفل")
-          } finally { busy = false }
+          }
         }
       },
     )
@@ -1329,7 +1424,8 @@ fun DetailRow(label: String, value: String) {
     Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp,
       modifier = Modifier.weight(1f))
     Text(value, fontWeight = FontWeight.Bold, fontSize = 13.sp,
-      color = MaterialTheme.colorScheme.onSurface)
+      color = MaterialTheme.colorScheme.onSurface, maxLines = 3,
+      modifier = Modifier.weight(1.4f))
   }
 }
 
@@ -1347,7 +1443,7 @@ fun AdminBroadcasts(state: AppState) {
   var deleteTarget by remember { mutableStateOf<JSONObject?>(null) }
   var deleteScope by remember { mutableStateOf<String?>(null) }
   var confirmBroadcast by remember { mutableStateOf(false) }
-  val list = state.adminBroadcastsList.ifEmpty { state.broadcasts }
+  val list = state.adminBroadcastsList
 
   fun load() { state.refreshAdminBroadcasts() }
 
@@ -1444,7 +1540,7 @@ fun AdminBroadcasts(state: AppState) {
                   state.showToast("الإذاعة اتبعتت لكل المستخدمين")
                   title = ""; body = ""; imageUrl = ""; link = ""
                   load()
-                  state.refreshBroadcasts(notify = false)
+                  state.refreshBroadcasts(notify = true)
                 } catch (e: Exception) {
                   state.showToast(e.message ?: "معرفناش نبعت الإذاعة")
                 } finally { sending = false }
@@ -1515,22 +1611,26 @@ fun AdminBroadcasts(state: AppState) {
               Text(b.strOf("body", "message", "text"), fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
               Spacer(Modifier.height(5.dp))
-              Row(verticalAlignment = Alignment.CenterVertically) {
+              // الوقت في سطر لوحده بعرض كامل (إصلاح 1.0.46): الصف
+              // الضيق كان بيقص «منذ 23 ساعة» ويبين الرقم بس بلا وحدة.
+              Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 AdminPill(
                   if (target.isNotBlank()) "خاصة لـ$target" else "لكل الناس",
                   MaterialTheme.colorScheme.primary.copy(alpha = 0.13f),
                   MaterialTheme.colorScheme.primary,
                 )
-                Spacer(Modifier.width(8.dp))
-                Text(relativeTime(b.strOf("created_at", "date")), fontSize = 11.5.sp,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.width(8.dp))
                 AdminPill(
                   remainingTime(b.strOf("expires_at")),
                   Color(0xFF7C3AED).copy(alpha = 0.16f),
                   Color(0xFF7C3AED),
                 )
               }
+              Spacer(Modifier.height(5.dp))
+              Text(
+                relativeTime(b.strOf("created_at", "date"))
+                  .ifBlank { "منذ وقت قريب" },
+                fontSize = 12.sp, maxLines = 2,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = { deleteTarget = b }) {
               Icon(Icons.Rounded.Delete, contentDescription = "احذف الرسالة",
@@ -1559,7 +1659,7 @@ fun AdminBroadcasts(state: AppState) {
             val res = Api.adminDeleteBroadcasts(scopeKey)
             state.showToast("اتحذف ${fmt(res.longOf("deleted"))} رسالة")
             load()
-            state.refreshBroadcasts(notify = false)
+            state.refreshBroadcasts(notify = true)
           } catch (e: Exception) {
             state.showToast(e.message ?: "معرفناش نحذف الرسائل")
           }
@@ -1580,7 +1680,7 @@ fun AdminBroadcasts(state: AppState) {
             Api.adminDeleteBroadcast(id)
             state.showToast("اتحذفت الإذاعة")
             load()
-            state.refreshBroadcasts(notify = false)
+            state.refreshBroadcasts(notify = true)
           } catch (e: Exception) { state.showToast(e.message ?: "معرفناش نحذف") }
         }
       },
@@ -1624,6 +1724,67 @@ private val FLAG_GROUPS = listOf(
     defaultOn = false),
 )
 
+private class SchedTaskDraft(
+  val id: String, title: String, body: String,
+  startHour: Int, endHour: Int, enabled: Boolean,
+) {
+  var title by mutableStateOf(title)
+  var body by mutableStateOf(body)
+  var startHour by mutableIntStateOf(startHour.coerceIn(0, 23))
+  var endHour by mutableIntStateOf(endHour.coerceIn(0, 23))
+  var enabled by mutableStateOf(enabled)
+}
+
+/** ساعة 0-23 بصيغة واضحة: 8 صباحًا / 1 مساءً / 12 بالليل */
+private fun hourLabel(hour: Int): String {
+  val h = hour.coerceIn(0, 23)
+  val display = if (h % 12 == 0) 12 else h % 12
+  val period = when {
+    h in 0..4 -> "بالليل"
+    h < 12 -> "صباحًا"
+    h == 12 -> "الضهر"
+    h < 18 -> "مساءً"
+    else -> "بالليل"
+  }
+  return "$display $period"
+}
+
+/** اختيار ساعة 1-12 مع صباحًا/مساءً بوضوح، والقيمة 0-23 */
+@Composable
+private fun HourPeriodField(
+  label: String, hour: Int, onChange: (Int) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val pm = hour.coerceIn(0, 23) >= 12
+  val display = if (hour % 12 == 0) 12 else hour % 12
+  var text by remember(hour) { mutableStateOf(display.toString()) }
+  Column(modifier) {
+    OutlinedTextField(
+      text,
+      { v ->
+        text = v.filter { it.isDigit() }.take(2)
+        val n = text.toIntOrNull()
+        if (n != null && n in 1..12) {
+          onChange((n % 12) + if (pm) 12 else 0)
+        }
+      },
+      label = { Text(label) },
+      supportingText = { Text(hourLabel(hour)) },
+      singleLine = true,
+      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+      modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(13.dp),
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+      FilterChip(selected = !pm, onClick = {
+        onChange(hour.coerceIn(0, 23) % 12)
+      }, label = { Text("صباحًا") })
+      FilterChip(selected = pm, onClick = {
+        onChange((hour.coerceIn(0, 23) % 12) + 12)
+      }, label = { Text("مساءً") })
+    }
+  }
+}
+
 @Composable
 fun AdminControl(state: AppState) {
   val scope = rememberCoroutineScope()
@@ -1636,7 +1797,10 @@ fun AdminControl(state: AppState) {
   var levelGems by remember { mutableStateOf("") }
   var dailyWithdrawLimit by remember { mutableStateOf("") }
   var maintenanceMessage by remember { mutableStateOf("") }
+  var supportWhatsapp by remember { mutableStateOf("") }
+  val schedTasks = remember { mutableStateListOf<SchedTaskDraft>() }
   var confirmSave by remember { mutableStateOf(false) }
+  var pendingTaskDelete by remember { mutableStateOf<SchedTaskDraft?>(null) }
   var pendingSwitch by remember { mutableStateOf<Pair<FlagGroup, Boolean>?>(null) }
   var saving by remember { mutableStateOf(false) }
   var dirty by remember { mutableStateOf(false) }
@@ -1651,6 +1815,36 @@ fun AdminControl(state: AppState) {
       dailyWithdrawLimit =
         settings.longOf("daily_withdraw_egp_limit", default = 50).toString()
       maintenanceMessage = settings.strOf("maintenance_message")
+      supportWhatsapp = settings.strOf("support_whatsapp").ifBlank { "01000000000" }
+      schedTasks.clear()
+      val taskArr = settings.optJSONArray("scheduled_tasks")
+      if (taskArr != null) {
+        for (i in 0 until taskArr.length()) {
+          val o = taskArr.optJSONObject(i) ?: continue
+          schedTasks.add(SchedTaskDraft(
+            id = o.optString("id").ifBlank { "task-$i" },
+            title = o.optString("title"),
+            body = o.optString("body"),
+            startHour = o.optInt("start_hour", 1),
+            endHour = o.optInt("end_hour", 5),
+            enabled = o.optBoolean("enabled", true),
+          ))
+        }
+      } else {
+        // خادم أقدم: المهمة الواحدة القديمة تبان عنصرًا واحدًا
+        schedTasks.add(SchedTaskDraft(
+          id = "legacy-1",
+          title = settings.strOf("scheduled_reminder_title")
+            .ifBlank { "قيام الليل" },
+          body = settings.strOf("scheduled_reminder_body"),
+          startHour = settings.longOf(
+            "scheduled_reminder_start_hour", default = 1).toInt(),
+          endHour = settings.longOf(
+            "scheduled_reminder_end_hour", default = 5).toInt(),
+          enabled = settings.optBoolean(
+            "scheduled_reminder_enabled", false),
+        ))
+      }
     }
   }
 
@@ -1667,7 +1861,8 @@ fun AdminControl(state: AppState) {
     val keys = s.keys()
     while (keys.hasNext()) {
       val k = keys.next()
-      if (s.opt(k) is Boolean && k !in knownKeys) extraKeys.add(k)
+      if (s.opt(k) is Boolean && k !in knownKeys &&
+        k != "scheduled_reminder_enabled") extraKeys.add(k)
     }
     // مفاتيح معروفة تظهر حتى لو الخادم لسه مرجعهاش
     val groups = FLAG_GROUPS.filter { group ->
@@ -1787,6 +1982,249 @@ fun AdminControl(state: AppState) {
               label = { Text("رسالة وضع الصيانة") },
               modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(13.dp),
             )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+              supportWhatsapp,
+              { supportWhatsapp = it.filter { c -> c.isDigit() || c == '+' }; dirty = true },
+              label = { Text("رقم واتساب الدعم الفني") },
+              supportingText = { Text("الرقم اللي خانة «التواصل مع الدعم الفني» هتحوّل عليه واتساب على طول") },
+              leadingIcon = {
+                Image(
+                  painter = androidx.compose.ui.res.painterResource(
+                    com.iqra.app.R.drawable.whatsapp),
+                  contentDescription = "واتساب",
+                  modifier = Modifier.size(24.dp),
+                )
+              },
+              singleLine = true,
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+              modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(13.dp),
+            )
+          }
+        }
+      }
+      item {
+        AdminPanel {
+          Column(Modifier.padding(16.dp)) {
+            AdminSectionHeader(Icons.Rounded.NotificationsActive,
+              "المهام المجدولة",
+              "تذكيرات يومية توصل الناس إشعار في وقت عشوائي جوه مدى كل مهمة",
+              trailing = {
+                AdminCountPill(schedTasks.count { it.enabled }, "شغالة")
+              })
+            Spacer(Modifier.height(14.dp))
+            if (schedTasks.isEmpty()) {
+              Box(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                  .background(MaterialTheme.colorScheme.surfaceVariant
+                    .copy(alpha = 0.45f)).padding(18.dp),
+                contentAlignment = Alignment.Center,
+              ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                  Icon(Icons.Rounded.Schedule, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(30.dp))
+                  Spacer(Modifier.height(8.dp))
+                  Text("مفيش مهام مجدولة دلوقتي",
+                    fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
+                  Text("ضيف واحدة من الأزرار اللي تحت",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.5.sp)
+                }
+              }
+              Spacer(Modifier.height(12.dp))
+            }
+            schedTasks.forEachIndexed { index, task ->
+              if (index > 0) Spacer(Modifier.height(12.dp))
+              val night = task.startHour < 6 || task.startHour >= 18
+              val accent = if (night) Color(0xFF7C6BD9) else Color(0xFFE8A13A)
+              Box(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                  .background(Brush.linearGradient(listOf(
+                    accent.copy(alpha = if (task.enabled) 0.16f else 0.05f),
+                    MaterialTheme.colorScheme.surfaceVariant
+                      .copy(alpha = 0.35f))))
+                  .border(1.dp, accent.copy(
+                    alpha = if (task.enabled) 0.55f else 0.22f),
+                    RoundedCornerShape(18.dp))
+                  .padding(14.dp),
+              ) {
+                Column {
+                  Row(Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                      Modifier.size(46.dp).clip(RoundedCornerShape(14.dp))
+                        .background(Brush.linearGradient(listOf(
+                          accent, accent.copy(alpha = 0.65f)))),
+                      contentAlignment = Alignment.Center,
+                    ) {
+                      Icon(
+                        if (night) Icons.Rounded.NightsStay
+                        else Icons.Rounded.WbSunny,
+                        contentDescription = null, tint = Color.White,
+                        modifier = Modifier.size(25.dp))
+                    }
+                    Spacer(Modifier.width(11.dp))
+                    Column(Modifier.weight(1f)) {
+                      Text(
+                        task.title.ifBlank { "مهمة ${index + 1}" },
+                        fontWeight = FontWeight.ExtraBold, fontSize = 15.5.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                      Text(
+                        "كل يوم بين ${hourLabel(task.startHour)} " +
+                          "و${hourLabel(task.endHour)}",
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    AdminPill(
+                      text = if (task.enabled) "شغالة" else "واقفة",
+                      container = if (task.enabled)
+                        Color(0xFF0B7A67).copy(alpha = 0.16f)
+                      else MaterialTheme.colorScheme.surfaceVariant,
+                      content = if (task.enabled) Color(0xFF0B7A67)
+                      else MaterialTheme.colorScheme.onSurfaceVariant)
+                  }
+                  Spacer(Modifier.height(12.dp))
+                  // شريط مدى اليوم: المدى المختار ملوّن على 24 ساعة
+                  Box(
+                    Modifier.fillMaxWidth().height(10.dp)
+                      .clip(RoundedCornerShape(50))
+                      .background(MaterialTheme.colorScheme.surfaceVariant
+                        .copy(alpha = 0.7f)),
+                  ) {
+                    val startF = task.startHour / 24f
+                    val spanF = ((task.endHour - task.startHour + 24) % 24)
+                      .let { if (it == 0) 24 else it } / 24f
+                    // القطعة في موضعها الحقيقي من اليوم، ولو عدّت
+                    // نص الليل تكمل من أول الشريط
+                    Row(Modifier.fillMaxWidth().height(10.dp)) {
+                      val firstEnd = minOf(1f, startF + spanF)
+                      if (startF > 0f) Spacer(Modifier.weight(startF))
+                      Box(Modifier.weight((firstEnd - startF).coerceAtLeast(0.01f))
+                        .height(10.dp).clip(RoundedCornerShape(50))
+                        .background(accent))
+                      if (startF + spanF > 1f) {
+                        Box(Modifier.weight(startF + spanF - 1f)
+                          .height(10.dp).clip(RoundedCornerShape(50))
+                          .background(accent))
+                      } else if (firstEnd < 1f) {
+                        Spacer(Modifier.weight(1f - firstEnd))
+                      }
+                    }
+                  }
+                  Row(Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("12 بالليل", fontSize = 10.5.sp,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("الضهر", fontSize = 10.5.sp,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("12 بالليل", fontSize = 10.5.sp,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  }
+                  Spacer(Modifier.height(12.dp))
+                  OutlinedTextField(task.title,
+                    { task.title = it; dirty = true },
+                    label = { Text("عنوان التذكير") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(13.dp))
+                  Spacer(Modifier.height(10.dp))
+                  OutlinedTextField(task.body,
+                    { task.body = it; dirty = true },
+                    label = { Text("نص التذكير") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(13.dp))
+                  Spacer(Modifier.height(10.dp))
+                  Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    HourPeriodField("من ساعة", task.startHour,
+                      { task.startHour = it; dirty = true },
+                      Modifier.weight(1f))
+                    HourPeriodField("لساعة", task.endHour,
+                      { task.endHour = it; dirty = true },
+                      Modifier.weight(1f))
+                  }
+                  Spacer(Modifier.height(8.dp))
+                  Row(Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                      "هييجي عشوائي جوه المدى ده كل يوم، مرة واحدة بس",
+                      fontSize = 12.sp,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      modifier = Modifier.weight(1f))
+                    Switch(checked = task.enabled, onCheckedChange = {
+                      task.enabled = it; dirty = true
+                    })
+                    IconButton(onClick = { pendingTaskDelete = task }) {
+                      Icon(Icons.Rounded.Delete,
+                        contentDescription = "احذف المهمة دي",
+                        tint = MaterialTheme.colorScheme.error)
+                    }
+                  }
+                }
+              }
+            }
+            Spacer(Modifier.height(14.dp))
+            Button(
+              onClick = {
+                if (schedTasks.size < 50) {
+                  schedTasks.add(SchedTaskDraft(
+                    id = java.util.UUID.randomUUID().toString(),
+                    title = "", body = "",
+                    startHour = 8, endHour = 11, enabled = true))
+                  dirty = true
+                }
+              },
+              modifier = Modifier.fillMaxWidth().height(52.dp),
+              shape = RoundedCornerShape(14.dp),
+            ) {
+              Icon(Icons.Rounded.Add, contentDescription = null,
+                modifier = Modifier.size(20.dp))
+              Spacer(Modifier.width(7.dp))
+              Text("ضيف مهمة جديدة", fontWeight = FontWeight.ExtraBold)
+            }
+            Spacer(Modifier.height(9.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+              OutlinedButton(
+                onClick = {
+                  if (schedTasks.size < 50) {
+                    schedTasks.add(SchedTaskDraft(
+                      id = java.util.UUID.randomUUID().toString(),
+                      title = "صلاة الضحى",
+                      body = "ركعتين ضحى صدقة عن كل مفصل، قوم صلّي واقرأ وردك",
+                      startHour = 8, endHour = 11, enabled = true))
+                    dirty = true
+                  }
+                },
+                modifier = Modifier.weight(1f).height(50.dp),
+                shape = RoundedCornerShape(14.dp),
+              ) {
+                Icon(Icons.Rounded.WbSunny, contentDescription = null,
+                  tint = Color(0xFFE8A13A), modifier = Modifier.size(19.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("ضحى 8-11 صباحًا", fontWeight = FontWeight.Bold,
+                  maxLines = 1)
+              }
+              OutlinedButton(
+                onClick = {
+                  if (schedTasks.size < 50) {
+                    schedTasks.add(SchedTaskDraft(
+                      id = java.util.UUID.randomUUID().toString(),
+                      title = "قيام الليل",
+                      body = "قوم صلّي ركعتين واقرأ وردك، ربنا يتقبل منك",
+                      startHour = 1, endHour = 5, enabled = true))
+                    dirty = true
+                  }
+                },
+                modifier = Modifier.weight(1f).height(50.dp),
+                shape = RoundedCornerShape(14.dp),
+              ) {
+                Icon(Icons.Rounded.NightsStay, contentDescription = null,
+                  tint = Color(0xFF7C6BD9), modifier = Modifier.size(19.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("قيام ليل 1-5 بالليل", fontWeight = FontWeight.Bold,
+                  maxLines = 1)
+              }
+            }
           }
         }
       }
@@ -1797,7 +2235,10 @@ fun AdminControl(state: AppState) {
           modifier = Modifier.fillMaxWidth().height(56.dp),
           shape = RoundedCornerShape(15.dp),
         ) {
-          Text(if (saving) "بيتحفظ…" else "احفظ التحكمات",
+          Text(
+            if (saving) "بيتحفظ…"
+            else if (dirty) "احفظ التحكمات • فيه تعديلات لم تُحفظ"
+            else "احفظ التحكمات",
             fontWeight = FontWeight.ExtraBold, fontSize = 15.5.sp)
         }
       }
@@ -1822,8 +2263,8 @@ fun AdminControl(state: AppState) {
         state.store.putCachedJson("admin_settings", updated)
         scope.launch {
           try {
-            Api.adminSaveSettings(payload)
-            state.showToast("اتحفظ")
+            state.applyAdminSettings(Api.adminSaveSettings(payload))
+            state.showToast("اتحفظ ✓")
             state.refreshConfig()
           } catch (e: Exception) {
             state.adminSettings = settings
@@ -1831,6 +2272,19 @@ fun AdminControl(state: AppState) {
             state.showToast(e.message ?: "معرفناش نحفظ")
           }
         }
+      },
+    )
+  }
+
+  pendingTaskDelete?.let { task ->
+    AdminConfirm(
+      text = "هل أنت متأكد؟ هتحذف مهمة «${task.title.ifBlank { "المجدولة" }}» " +
+        "ومش هتوصل للناس تاني بعد الحفظ.",
+      confirmLabel = "نعم، احذف", destructive = true,
+      onDismiss = { pendingTaskDelete = null },
+      onConfirm = {
+        schedTasks.remove(task); dirty = true
+        pendingTaskDelete = null
       },
     )
   }
@@ -1843,6 +2297,19 @@ fun AdminControl(state: AppState) {
       onDismiss = { confirmSave = false },
       onConfirm = {
         confirmSave = false
+        if (listOf(gemsPerEgp, minWithdraw, levelGems, dailyWithdrawLimit)
+            .any { (it.toLongOrNull() ?: 0) <= 0 }) {
+          state.showToast("فيه خانة رقمية فاضية أو صفر — اكتب رقم أكبر من صفر الأول، وحد جواهر اليوم بس اللي فاضي يعني بلا حد")
+          return@AdminConfirm
+        }
+        if (schedTasks.any { it.enabled && it.title.isBlank() }) {
+          state.showToast("اكتب عنوان لكل مهمة مجدولة شغالة الأول")
+          return@AdminConfirm
+        }
+        if (maintenanceMessage.trim().length > 300) {
+          state.showToast("رسالة الصيانة أطول من 300 حرف — قصّرها الأول")
+          return@AdminConfirm
+        }
         saving = true
         scope.launch {
           try {
@@ -1851,16 +2318,29 @@ fun AdminControl(state: AppState) {
               .put("daily_withdraw_egp_limit",
                 dailyWithdrawLimit.toLongOrNull() ?: 50)
               .put("maintenance_message", maintenanceMessage.trim())
+              .put("support_whatsapp", supportWhatsapp.trim())
+              .put("scheduled_tasks", JSONArray().also { arr ->
+                schedTasks.forEach { task ->
+                  arr.put(JSONObject()
+                    .put("id", task.id)
+                    .put("title", task.title.trim().take(80))
+                    .put("body", task.body.trim().take(300))
+                    .put("start_hour", task.startHour)
+                    .put("end_hour", task.endHour)
+                    .put("enabled", task.enabled))
+                }
+              })
             gemsPerEgp.toLongOrNull()?.takeIf { it > 0 }
               ?.let { payload.put("gems_per_egp", it) }
             minWithdraw.toLongOrNull()?.takeIf { it > 0 }
               ?.let { payload.put("min_withdraw_gems", it) }
             levelGems.toLongOrNull()?.takeIf { it > 0 }
               ?.let { payload.put("level_gems", it) }
-            Api.adminSaveSettings(payload)
+            // رد الخادم نفسه يتطبق فورًا، فاللي ظاهر هو المحفوظ فعلًا
+            state.applyAdminSettings(Api.adminSaveSettings(payload))
             dirty = false
-            state.refreshAdminSettings()
-            state.showToast("اتحفظت التحكمات")
+            state.refreshAdminSettings(force = true)
+            state.showToast("اتحفظت التحكمات ✓")
             state.refreshConfig()
           } catch (e: Exception) {
             state.showToast(e.message ?: "معرفناش نحفظ")
@@ -2018,6 +2498,13 @@ private data class AdminTextEntry(
   val value: String, val edited: Boolean,
 )
 
+/** تطبيع بحث الكلمات: بلا تشكيل ولا فرق همزة/تاء مربوطة/ياء، عشان كلمة أحمد تجيب النص على طول */
+private fun normalizeWordSearch(text: String): String =
+  text.lowercase()
+    .replace(Regex("[\u064B-\u0652\u0670\u0640]"), "")
+    .replace('إ', 'ا').replace('أ', 'ا').replace('آ', 'ا')
+    .replace('ة', 'ه').replace('ى', 'ي').replace('ؤ', 'و').replace('ئ', 'ي')
+
 @Composable
 private fun AdminTexts(state: AppState) {
   val scope = rememberCoroutineScope()
@@ -2030,7 +2517,7 @@ private fun AdminTexts(state: AppState) {
 
   // بحث مؤجل: الكتابة ما تعيدش فلترة 797 نص مع كل حرف على خيط الواجهة
   LaunchedEffect(query) {
-    kotlinx.coroutines.delay(250)
+    kotlinx.coroutines.delay(60)
     debouncedQuery = query
   }
 
@@ -2065,11 +2552,16 @@ private fun AdminTexts(state: AppState) {
     entries.map { it.group }.filter { it.isNotBlank() }.distinct()
   }
   val filtered = remember(entries, debouncedQuery, groupFilter) {
-    val q = debouncedQuery.trim()
+    val words = normalizeWordSearch(debouncedQuery).split(Regex("\\s+"))
+      .filter { it.isNotBlank() }
     entries.filter { entry ->
-      (groupFilter.isBlank() || entry.group == groupFilter) &&
-        (q.isBlank() || entry.defaultText.contains(q) ||
-          entry.value.contains(q) || entry.group.contains(q))
+      // البحث بالكلمة عالمي: بيجيب النص من أي شاشة على طول
+      (words.isNotEmpty() || groupFilter.isBlank() || entry.group == groupFilter) &&
+        (words.isEmpty() || run {
+          val haystack = normalizeWordSearch(
+            entry.defaultText + " " + entry.value + " " + entry.group)
+          words.all { haystack.contains(it) }
+        })
     }
   }
   val groupCounts = remember(filtered) {
@@ -2085,14 +2577,17 @@ private fun AdminTexts(state: AppState) {
     verticalArrangement = Arrangement.spacedBy(12.dp),
     contentPadding = PaddingValues(bottom = 24.dp),
   ) {
-    item(key = "boot-phrases") { AdminBootPhrases(state) }
     item(key = "texts-search") {
       Column {
         OutlinedTextField(
           value = query,
           onValueChange = { query = it },
-          label = { Text("دوّر على كلمة أو شاشة") },
+          label = { Text("ابحث بالكلمة نفسها وهتظهر على طول") },
           leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+          trailingIcon = if (query.isNotBlank()) {
+            { IconButton(onClick = { query = "" }) {
+              Icon(Icons.Rounded.Close, contentDescription = "امسح البحث") } }
+          } else null,
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
           shape = RoundedCornerShape(14.dp),
@@ -2117,6 +2612,15 @@ private fun AdminTexts(state: AppState) {
             }
           }
         }
+        if (query.isNotBlank()) {
+          Spacer(Modifier.height(8.dp))
+          Text(
+            if (filtered.isEmpty()) "مفيش كلمة مطابقة لبحثك، جرّب كلمة تانية"
+            else "لقينا ${fmt(filtered.size)} نص مطابق، اضغط عليه وعدّله براحتك",
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.Bold, fontSize = 13.sp,
+          )
+        }
         if (editedCount > 0) {
           Spacer(Modifier.height(8.dp))
           Text(
@@ -2127,6 +2631,7 @@ private fun AdminTexts(state: AppState) {
         }
       }
     }
+    if (query.isBlank()) item(key = "boot-phrases") { AdminBootPhrases(state) }
     when {
       error.isNotBlank() && entries.isEmpty() -> item(key = "texts-error") {
         AdminEmpty(Icons.Rounded.TextFields, error)
@@ -2372,6 +2877,23 @@ private fun AdminUserLog(username: String) {
             item {
               Text("جمع النهاردة ${fmt(d.longOf("gems_today"))} جوهرة في ${fmt(d.longOf("ayahs_today"))} آية",
                 fontSize = 14.sp, fontWeight = FontWeight.Bold)
+              val lastAct = d.strOf("last_activity")
+              if (lastAct.isNotBlank()) {
+                Text("آخر نشاط ${relativeTime(lastAct)} • الساعة ${exactClock(lastAct)}",
+                  fontSize = 12.5.sp,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+              val periods = d.optJSONObject("periods")
+              listOf("today" to "النهاردة", "week" to "الأسبوع",
+                     "month" to "الشهر").forEach { (key, label) ->
+                val per = periods?.optJSONObject(key)
+                if (per != null) Text(
+                  "$label: جمع ${fmt(per.longOf("gems"))} جوهرة في " +
+                    "${fmt(per.longOf("ayahs"))} آية • قرأ " +
+                    humanDuration(per.longOf("seconds")),
+                  fontSize = 12.5.sp,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
               Spacer(Modifier.height(10.dp))
               Text("سحبه", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
               Spacer(Modifier.height(6.dp))
@@ -2408,14 +2930,19 @@ private fun AdminUserLog(username: String) {
             }
             items(items) { r ->
               val secs = (r.longOf("duration_ms") / 1000).coerceAtLeast(0)
-              Text(
-                "سورة ${fmt(r.optInt("surah"))} آية ${fmt(r.optInt("ayah"))} • " +
-                  "+${fmt(r.longOf("gems"))} جوهرة • قرأها في ${fmt(secs)} ثانية • " +
-                  "بدأ ${relativeTime(r.strOf("started_at"))} وخلص ${relativeTime(r.strOf("created_at"))}",
-                fontSize = 12.5.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 3.dp),
-              )
+              Column(Modifier.padding(vertical = 4.dp)) {
+                Text(
+                  "سورة ${fmt(r.optInt("surah"))} آية ${fmt(r.optInt("ayah"))} • " +
+                    "+${fmt(r.longOf("gems"))} جوهرة • قرأها في " +
+                    humanDuration(secs),
+                  fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(
+                  "بدأ الساعة ${exactClock(r.strOf("started_at"))} • " +
+                    "خلص الساعة ${exactClock(r.strOf("created_at"))} " +
+                    "(${relativeTime(r.strOf("created_at"))})",
+                  fontSize = 12.sp,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
             }
           }
         }
@@ -2432,51 +2959,214 @@ private fun AdminUsageAnalysis(state: AppState) {
   val scope = rememberCoroutineScope()
   var data by remember { mutableStateOf<JSONObject?>(null) }
   var detailUser by remember { mutableStateOf<JSONObject?>(null) }
-  LaunchedEffect(Unit) {
-    data = runCatching { Api.adminUsageAnalysis() }.getOrNull()
+  var query by remember { mutableStateOf("") }
+  var loading by remember { mutableStateOf(true) }
+  LaunchedEffect(query) {
+    // بحث فوري بالبريد/الاسم/ID مع تهدئة بسيطة وهو بيكتب
+    if (query.isNotBlank()) kotlinx.coroutines.delay(350)
+    loading = true
+    runCatching { Api.adminUsageAnalysis(query.trim()) }
+      .onSuccess { data = it }
+    loading = false
   }
-  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+  Column(Modifier.fillMaxSize()) {
+    OutlinedTextField(
+      query, { query = it },
+      label = { Text("ابحث بالبريد الإلكتروني أو الاسم أو الـID") },
+      leadingIcon = {
+        Icon(Icons.Rounded.Search, contentDescription = null)
+      },
+      trailingIcon = if (query.isNotBlank()) {
+        {
+          IconButton(onClick = { query = "" }) {
+            Icon(Icons.Rounded.Close, contentDescription = "امسح البحث")
+          }
+        }
+      } else null,
+      singleLine = true,
+      modifier = Modifier.fillMaxWidth(),
+      shape = RoundedCornerShape(14.dp),
+    )
+    Spacer(Modifier.height(12.dp))
     val d = data
     if (d == null) {
       Text("بنجهز التحليل…", color = MaterialTheme.colorScheme.onSurfaceVariant)
       return@Column
     }
     val warnings = d.items("warnings")
-    if (warnings.isEmpty()) {
+    if (warnings.isNotEmpty()) {
+      Text("⚠ تحذيرات (${warnings.size}) — المشبوه ظاهر الأول تحت",
+        fontWeight = FontWeight.ExtraBold,
+        color = Color(0xFFB91C1C))
+      Spacer(Modifier.height(12.dp))
+    }
+    if (warnings.isEmpty() && query.isBlank()) {
       Text("مفيش تحذيرات سرعة غير طبيعية دلوقتي",
         fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
       Spacer(Modifier.height(12.dp))
     }
-    d.items("items").forEach { r ->
-      val suspicious = r.optBoolean("suspicious")
-      Box(
-        Modifier.fillMaxWidth().padding(vertical = 5.dp)
-          .clip(RoundedCornerShape(14.dp))
-          .background(if (suspicious) Color(0xFF7F1010)
-            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-          // الضغط على المستخدم في التحليل يجيب تفاصيله (أحمد 1.0.26)
-          .clickable {
-            val uname = r.strOf("username")
-            scope.launch {
-              detailUser = runCatching { Api.adminUser(uname) }
-                .getOrDefault(JSONObject().put("username", uname))
+    val rows = d.items("items").sortedWith(
+      compareByDescending<JSONObject> { it.optBoolean("script_suspect") }
+        .thenByDescending { it.optBoolean("suspicious") })
+    if (rows.isEmpty() && !loading) {
+      AdminEmpty(Icons.Rounded.Search,
+        if (query.isBlank()) "مفيش قراءة في آخر شهر لسه"
+        else "مفيش مستخدم مطابق لبحثك")
+    }
+    LazyColumn(
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+      contentPadding = PaddingValues(bottom = 20.dp),
+    ) {
+      items(rows) { r ->
+        val suspicious = r.optBoolean("suspicious")
+        Box(
+          Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(
+              if (suspicious) Color(0xFF7F1010)
+              else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+            .border(1.dp,
+              if (suspicious) Color(0xFFB91C1C)
+              else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+              RoundedCornerShape(16.dp))
+            .clickable {
+              val uname = r.strOf("username")
+              scope.launch {
+                detailUser = runCatching { Api.adminUser(uname) }
+                  .getOrDefault(JSONObject().put("username", uname))
+              }
             }
-          }
-          .padding(14.dp),
-      ) {
-        Column {
-          Text(
-            (if (suspicious) "⚠ تحذير سكربت: " else "") + r.strOf("username"),
-            fontWeight = FontWeight.ExtraBold, fontSize = 15.sp,
-            color = if (suspicious) Color.White
-              else MaterialTheme.colorScheme.onSurface)
-          Text(
-            "جمع ${fmt(r.longOf("gems_week"))} جوهرة في ${fmt(r.longOf("ayahs_week"))} آية " +
-              "الأسبوع ده • معدله يخلص الختمة في ${r.optDouble("projected_khatma_minutes")} دقيقة • " +
-              "آخر نشاط ${relativeTime(r.strOf("last_at"))}",
-            fontSize = 13.sp,
-            color = if (suspicious) Color(0xFFFFE4E4)
+            .padding(14.dp),
+        ) {
+          Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Text(
+                (if (suspicious) "⚠ تحذير سكربت: " else "") +
+                  r.strOf("display_name").ifBlank { r.strOf("username") },
+                fontWeight = FontWeight.ExtraBold, fontSize = 15.sp,
+                color = if (suspicious) Color.White
+                else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f), maxLines = 1,
+                overflow = TextOverflow.Ellipsis)
+              AdminPill(
+                text = "ID ${fmt(r.longOf("user_id"))}",
+                container = MaterialTheme.colorScheme.primary.copy(alpha = 0.13f),
+                content = MaterialTheme.colorScheme.primary)
+            }
+            Text(r.strOf("email").ifBlank { r.strOf("username") },
+              fontSize = 12.5.sp,
+              color = if (suspicious) Color(0xFFFFE4E4)
+              else MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(8.dp))
+            listOf(
+              Triple("النهاردة", "gems_today", "seconds_today"),
+              Triple("الأسبوع", "gems_week", "seconds_week"),
+              Triple("الشهر", "gems_month", "seconds_month"),
+            ).forEach { (label, gemsKey, secsKey) ->
+              Text(
+                "$label: جمع ${fmt(r.longOf(gemsKey))} جوهرة • قرأ " +
+                  humanDuration(r.longOf(secsKey)),
+                fontSize = 13.sp,
+                color = if (suspicious) Color(0xFFFFE4E4)
+                else MaterialTheme.colorScheme.onSurface)
+            }
+            Spacer(Modifier.height(6.dp))
+            val firstAt = r.strOf("first_at")
+            val lastAt = r.strOf("last_at")
+            val lastActivity = r.strOf("last_activity")
+            if (firstAt.isNotBlank()) Text(
+              "بدأ قراءة الساعة ${exactClock(firstAt)} • " +
+                "آخر آية خلصها الساعة ${exactClock(lastAt)}",
+              fontSize = 12.5.sp,
+              color = if (suspicious) Color(0xFFFFE4E4)
               else MaterialTheme.colorScheme.onSurfaceVariant)
+            if (lastActivity.isNotBlank()) Text(
+              "آخر نشاط ${relativeTime(lastActivity)} • " +
+                "الساعة ${exactClock(lastActivity)}",
+              fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
+              color = if (suspicious) Color.White
+              else MaterialTheme.colorScheme.primary)
+            if (r.optBoolean("script_suspect")) {
+              Spacer(Modifier.height(8.dp))
+              Box(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                  .background(Color.White.copy(alpha = 0.14f))
+                  .padding(11.dp),
+              ) {
+                Column {
+                  Text("ليه ده سكربت؟", fontWeight = FontWeight.ExtraBold,
+                    fontSize = 13.5.sp, color = Color.White)
+                  Text(
+                    "جمع ${fmt(r.longOf("script_gems_15min"))} جوهرة في " +
+                      "ربع ساعة واحدة بس (من الساعة " +
+                      "${exactClock(r.strOf("script_window_start"))} " +
+                      "للساعة ${exactClock(r.strOf("script_window_end"))})، " +
+                      "يعني ختم جزء كامل 20 صفحة و10,000 حرف في أقل " +
+                      "من ربع ساعة، وده مستحيل قراءة طبيعية. " +
+                      "دوس عليه عشان تفتح تفاصيله وتحذره أو تحظره.",
+                    fontSize = 12.5.sp, color = Color(0xFFFFE4E4))
+                }
+              }
+              Spacer(Modifier.height(6.dp))
+            }
+            // مركز تحليل المستخدم: جلسات متواصلة ومؤشرات مراجعة
+            val sessions = r.items("sessions")
+            if (sessions.isNotEmpty()) {
+              Spacer(Modifier.height(8.dp))
+              Text(
+                "جلسات قراءة متواصلة الشهر ده: " +
+                  "${fmt(r.longOf("sessions_count_month"))} جلسة • " +
+                  "أطول جلسة ${humanDuration(r.longOf("longest_session_seconds"))}",
+                fontSize = 13.sp, fontWeight = FontWeight.ExtraBold,
+                color = if (suspicious) Color.White
+                else MaterialTheme.colorScheme.onSurface)
+              sessions.take(3).forEach { sess ->
+                Text(
+                  "من الساعة ${exactClock(sess.strOf("started_at"))} " +
+                    "للساعة ${exactClock(sess.strOf("ended_at"))} • " +
+                    "قعد ${humanDuration(sess.longOf("span_seconds"))} • " +
+                    "جمع ${fmt(sess.longOf("gems"))} جوهرة في " +
+                    "${fmt(sess.longOf("ayahs"))} آية",
+                  fontSize = 12.5.sp,
+                  color = if (suspicious) Color(0xFFFFE4E4)
+                  else MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+            }
+            val flags = r.optJSONArray("flags")
+            if (flags != null && flags.length() > 0) {
+              Spacer(Modifier.height(8.dp))
+              Box(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                  .background(Color(0xFFE8A13A).copy(alpha = 0.16f))
+                  .border(1.dp, Color(0xFFE8A13A).copy(alpha = 0.55f),
+                    RoundedCornerShape(12.dp))
+                  .padding(11.dp),
+              ) {
+                Column {
+                  Text("مؤشرات تستاهل مراجعة قبل أي قرار",
+                    fontWeight = FontWeight.ExtraBold, fontSize = 13.5.sp,
+                    color = if (suspicious) Color.White
+                    else MaterialTheme.colorScheme.onSurface)
+                  for (i in 0 until flags.length()) {
+                    Text("• ${flags.optString(i)}", fontSize = 12.5.sp,
+                      color = if (suspicious) Color(0xFFFFE4E4)
+                      else MaterialTheme.colorScheme.onSurfaceVariant)
+                  }
+                  Text("دي مؤشرات مش حكم نهائي، راجع اللوج الأول عشان ما نظلمش حد",
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                    color = if (suspicious) Color.White
+                    else MaterialTheme.colorScheme.primary)
+                }
+              }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+              "معدله يخلص الختمة في " +
+                humanDuration(r.longOf("projected_khatma_seconds")),
+              fontSize = 12.5.sp,
+              color = if (suspicious) Color(0xFFFFE4E4)
+              else MaterialTheme.colorScheme.onSurfaceVariant)
+          }
         }
       }
     }

@@ -6,6 +6,9 @@ import java.util.Locale
 
 data class Me(
   val username: String = "",
+  val email: String = "",
+  val userId: Long = 0,
+  val displayName: String = "",
   val gems: Long = 0,
   val totalGems: Long = 0,
   val banned: Boolean = false,
@@ -19,6 +22,7 @@ data class Me(
   val shape: String? = null,
   val reciter: String? = null,
   val mushafDark: Boolean? = null,
+  val font: String? = null,
   val avatarUrl: String? = null,
   val serverLevel: Long? = null,
   val levelBonus: Long = 0,
@@ -39,7 +43,10 @@ fun parseMe(root: JSONObject): Me {
   val gems = o.longOf("gems", "balance_gems", "balance")
   val total = o.longOf("total_gems", "totalGems", "lifetime_gems", default = gems)
   return Me(
-    username = o.strOf("username", "name"),
+    username = o.strOf("username"),
+    email = o.strOf("email").ifBlank { o.strOf("username").takeIf { it.contains("@") } ?: "" },
+    userId = o.longOf("user_id"),
+    displayName = o.strOf("display_name", "name").ifBlank { o.strOf("username").substringBefore("@") },
     gems = gems,
     totalGems = maxOf(total, gems),
     banned = o.boolOf("banned", "is_banned"),
@@ -54,6 +61,7 @@ fun parseMe(root: JSONObject): Me {
     shape = settings.strOf("shape", "page_shape", "style").ifBlank { null },
     reciter = settings.strOf("reciter").ifBlank { null },
     mushafDark = if (settings.has("mushaf_dark")) settings.optBoolean("mushaf_dark", false) else null,
+    font = settings.strOf("font").ifBlank { null },
     avatarUrl = o.strOf("avatar_url", "avatarUrl").ifBlank { null },
     serverLevel = if (o.has("level") && !o.isNull("level")) o.optLong("level") else null,
     levelBonus = o.longOf("level_bonus"),
@@ -161,4 +169,38 @@ fun remainingTime(iso: String): String {
     seconds < 5184000 -> "متبقي شهر"
     else -> unit(seconds / 2592000, "شهر", "شهرين", "شهور", "شهر")
   }
+}
+
+/** ساعة دقيقة ثانية بتوقيت القاهرة للوج والتحليل (أحمد 1.0.49) */
+fun exactClock(iso: String): String {
+  val millis = parseServerMillis(iso)
+  if (millis <= 0L) return ""
+  val t = java.time.Instant.ofEpochMilli(millis)
+    .atZone(java.time.ZoneId.of("Africa/Cairo"))
+  val h12 = if (t.hour % 12 == 0) 12 else t.hour % 12
+  val period = when {
+    t.hour == 0 -> "بالليل"; t.hour < 12 -> "صباحًا"
+    t.hour == 12 -> "الضهر"; else -> "مساءً"
+  }
+  return "%d:%02d:%02d %s".format(h12, t.minute, t.second, period)
+}
+
+/** مدة مفهومة: يوم وكام ساعة وكام دقيقة وكام ثانية، مش 1400 دقيقة */
+fun humanDuration(totalSeconds: Long): String {
+  var rest = totalSeconds.coerceAtLeast(0)
+  val days = rest / 86400; rest %= 86400
+  val hours = rest / 3600; rest %= 3600
+  val minutes = rest / 60; val seconds = rest % 60
+  fun unit(n: Long, one: String, two: String, few: String, many: String) =
+    when {
+      n == 1L -> one; n == 2L -> two
+      n in 3..10 -> "${fmt(n)} $few"; else -> "${fmt(n)} $many"
+    }
+  val parts = mutableListOf<String>()
+  if (days > 0) parts += unit(days, "يوم", "يومين", "أيام", "يوم")
+  if (hours > 0) parts += unit(hours, "ساعة", "ساعتين", "ساعات", "ساعة")
+  if (minutes > 0) parts += unit(minutes, "دقيقة", "دقيقتين", "دقائق", "دقيقة")
+  if (seconds > 0 || parts.isEmpty())
+    parts += unit(seconds, "ثانية", "ثانيتين", "ثواني", "ثانية")
+  return parts.joinToString(" و")
 }

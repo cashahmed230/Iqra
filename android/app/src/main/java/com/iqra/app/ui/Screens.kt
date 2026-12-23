@@ -1,5 +1,8 @@
 package com.iqra.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -10,6 +13,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Diamond
 import androidx.compose.material.icons.rounded.Star
@@ -465,6 +469,11 @@ fun AccountScreen(state: AppState) {
   var avatarError by remember { mutableStateOf("") }
   var avatarProgress by remember { mutableStateOf(-1f) }
   var avatarDone by remember { mutableStateOf(false) }
+  var editName by remember { mutableStateOf(false) }
+  var nameDraft by remember(me?.displayName) { mutableStateOf(me?.displayName ?: "") }
+  var nameError by remember { mutableStateOf("") }
+  var nameSaving by remember { mutableStateOf(false) }
+  var copiedWhat by remember { mutableStateOf("") }
   // اختيار صورة بروفايل: أي صورة من المعرض مهما كان حجمها/نوعها،
   // تتفك بتصغير عينة وترفع مع شريط تقدم حقيقي تحت الصورة.
   // السبب القديم لعدم ظهور حاجة: حد 2 ميجا وأنواع محدودة كانت ترفض
@@ -526,16 +535,21 @@ fun AccountScreen(state: AppState) {
           }
         }
         val url = res.strOf("avatar_url")
+        // نجاح بلا رابط صورة = فشل ظاهر، مش «تم» والصورة ما اتغيرتش
+        require(url.isNotBlank()) { "معرفناش نرفع الصورة، حاول تاني" }
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-          if (url.isNotBlank()) state.setAvatarUrl(url)
+          if (url.isNotBlank()) {
+            state.setAvatarUrl(url)
+            // الصورة تتحدث لحظيًا في الترتيب محليًا بلا طلبات شبكة
+            state.patchMyLeaderboardRow(avatar = url)
+          }
           avatarProgress = 1f
           avatarDone = true
-          // الصورة تتحدث لحظيًا في الترتيب كمان
-          listOf("daily", "weekly", "monthly").forEach { state.refreshLeaderboard(it) }
         }
         kotlinx.coroutines.delay(1_600)
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-          avatarPreview = null
+          // المعاينة تفضل ظاهرة: هي الصورة المرفوعة نفسها، ومسحها
+          // كان بيرجع الافتراضية لو جلب الصورة من الخادم اتأخر/فشل
           avatarProgress = -1f
           avatarDone = false
         }
@@ -551,6 +565,55 @@ fun AccountScreen(state: AppState) {
   }
   var tab by remember { mutableStateOf(state.accountTab) } // 0 حسابي، 1 سحب، 2 إثباتات
   LaunchedEffect(state.accountTab) { tab = state.accountTab }
+  if (editName) {
+    AlertDialog(
+      onDismissRequest = { if (!nameSaving) editName = false },
+      title = { Text("غيّر اسمك", fontWeight = FontWeight.ExtraBold) },
+      text = {
+        Column {
+          OutlinedTextField(
+            value = nameDraft,
+            onValueChange = { if (it.length <= 40) nameDraft = it },
+            singleLine = true,
+            label = { Text("اسمك اللي الناس تشوفه") },
+            supportingText = { Text("عربي أو إنجليزي ومسافات وإيموجي 😂❤️ • ${nameDraft.length}/40") },
+            isError = nameError.isNotBlank(),
+          )
+          if (nameError.isNotBlank()) Text(nameError,
+            color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+        }
+      },
+      confirmButton = {
+        Button(enabled = !nameSaving && nameDraft.trim().length >= 2, onClick = {
+          // تحديث فوري في نفس اللحظة (أحمد 1.0.49): الاسم يبان
+          // والحوار يقفل قبل رد الخادم، ولو فشل يرجع القديم
+          val newName = nameDraft.trim()
+          val oldName = state.me?.displayName ?: ""
+          state.me = state.me?.copy(displayName = newName)
+          state.patchMyLeaderboardRow(name = newName)
+          editName = false; nameError = ""
+          scope.launch {
+            runCatching { Api.updateName(newName) }
+              .onSuccess { res ->
+                val saved = res.strOf("display_name", "name").ifBlank { newName }
+                if (saved != newName) {
+                  state.me = state.me?.copy(displayName = saved)
+                  state.patchMyLeaderboardRow(name = saved)
+                }
+              }
+              .onFailure {
+                state.me = state.me?.copy(displayName = oldName)
+                state.patchMyLeaderboardRow(name = oldName)
+                state.showToast(it.message ?: "معرفناش نحفظ الاسم، حاول تاني")
+              }
+          }
+        }) { Text("احفظ الاسم") }
+      },
+      dismissButton = {
+        TextButton(enabled = !nameSaving, onClick = { editName = false }) { Text("إلغاء") }
+      },
+    )
+  }
   Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
     // تبويبات كبسولة واحدة فخمة بدل شرائح متناثرة
     Row(
@@ -616,7 +679,7 @@ fun AccountScreen(state: AppState) {
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.size(116.dp).clip(CircleShape))
                 } else {
-                  FramedAvatar(me?.username ?: "؟", me?.avatarUrl, 0, 116)
+                  FramedAvatar(me?.displayName?.ifBlank { "؟" } ?: "؟", me?.avatarUrl, 1, 150)
                 }
               }
               Box(
@@ -636,8 +699,86 @@ fun AccountScreen(state: AppState) {
               AvatarUploadBar(avatarProgress, avatarDone)
             }
             Spacer(Modifier.height(10.dp))
-            Text(me?.username ?: "", color = Color.White,
-              fontWeight = FontWeight.ExtraBold, fontSize = 27.sp, maxLines = 1)
+            Text(me?.displayName?.ifBlank { me?.username?.substringBefore("@") ?: "" } ?: "",
+              color = Color.White, fontWeight = FontWeight.ExtraBold,
+              fontSize = 27.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.clip(RoundedCornerShape(14.dp))
+                .clickable { nameDraft = me?.displayName ?: ""; nameError = ""; editName = true }
+                .padding(horizontal = 14.dp, vertical = 4.dp))
+            Text("دوس على اسمك عشان تغيّره في أي وقت ✏️",
+              color = Color(0xFFF3D27A), fontSize = 12.sp,
+              fontWeight = FontWeight.SemiBold,
+              modifier = Modifier.clickable {
+                nameDraft = me?.displayName ?: ""; nameError = ""; editName = true
+              })
+            // بريد المستخدم ظاهر، والضغط عليه ينسخه على طول عشان
+            // يبعته لأحمد، والتأكيد في مكانه من غير رسالة طايرة
+            val email = me?.email?.ifBlank { me?.username?.takeIf { it.contains("@") } ?: "" } ?: ""
+            if (email.isNotBlank()) {
+              Spacer(Modifier.height(8.dp))
+              Row(
+                Modifier.clip(RoundedCornerShape(50))
+                  .background(Color.White.copy(alpha = 0.12f))
+                  .border(1.dp, Color(0xFFF3D27A).copy(alpha = 0.55f), RoundedCornerShape(50))
+                  .clickable {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                      as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("بريد إقرأ", email))
+                    copiedWhat = "email"
+                    scope.launch {
+                      kotlinx.coroutines.delay(2_200)
+                      if (copiedWhat == "email") copiedWhat = ""
+                    }
+                  }
+                  .padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Icon(Icons.Rounded.ContentCopy, contentDescription = "انسخ البريد",
+                  tint = Color(0xFFF3D27A), modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(7.dp))
+                Text(email, color = Color.White, fontSize = 13.sp,
+                  fontWeight = FontWeight.SemiBold, maxLines = 1,
+                  overflow = TextOverflow.Ellipsis)
+              }
+              Text(if (copiedWhat == "email") "اتنسخ ✓ الصقه وابعته على طول"
+                   else "دوس على بريدك عشان يتنسخ",
+                color = if (copiedWhat == "email") Color(0xFF8CF5C0) else Color.White.copy(alpha = 0.75f),
+                fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 5.dp))
+            }
+            if ((me?.userId ?: 0) > 0) {
+              Spacer(Modifier.height(8.dp))
+              Row(
+                Modifier.clip(RoundedCornerShape(50))
+                  .background(Color.White.copy(alpha = 0.12f))
+                  .border(1.dp, Color(0xFFF3D27A).copy(alpha = 0.55f), RoundedCornerShape(50))
+                  .clickable {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                      as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText(
+                      "ID إقرأ", (me?.userId ?: 0).toString()))
+                    copiedWhat = "id"
+                    scope.launch {
+                      kotlinx.coroutines.delay(2_200)
+                      if (copiedWhat == "id") copiedWhat = ""
+                    }
+                  }
+                  .padding(horizontal = 14.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Icon(Icons.Rounded.ContentCopy, contentDescription = "انسخ الـID",
+                  tint = Color(0xFFF3D27A), modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(7.dp))
+                Text("ID ${fmt(me?.userId ?: 0)}", color = Color.White,
+                  fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+              }
+              Text(if (copiedWhat == "id") "اتنسخ ✓ الصقه وابعته على طول"
+                   else "دوس على الـID بتاعك عشان يتنسخ",
+                color = if (copiedWhat == "id") Color(0xFF8CF5C0)
+                  else Color.White.copy(alpha = 0.75f),
+                fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(top = 5.dp))
+            }
             Spacer(Modifier.height(7.dp))
             // شريط ليفل حسابي نفس خانة الليفل اللي فوق بالظبط:
             // من الشمال لليمين، LV والنجمة شمال، وكلها برتقاني بتغلي
@@ -663,9 +804,10 @@ fun AccountScreen(state: AppState) {
               GemIcon(Modifier.size(30.dp))
               Spacer(Modifier.width(8.dp))
               Text(fmt(me?.gems ?: 0), color = Color.White,
-                fontWeight = FontWeight.ExtraBold, fontSize = 34.sp)
+                fontWeight = FontWeight.ExtraBold, maxLines = 1, softWrap = false,
+                fontSize = autoNumberSp(fmt(me?.gems ?: 0), 34f, 16f).sp)
             }
-            Text("جوهرة • يعني ${egpText(me?.gems ?: 0, state.gemsPerEgp)} • الجواهر هي الفلوس: ${fmt(state.minWithdrawGems)} جوهرة = ${egpText(state.minWithdrawGems, state.gemsPerEgp)}",
+            Text("${fmt(me?.gems ?: 0)} جوهرة = ${egpText(me?.gems ?: 0, state.gemsPerEgp)}",
               color = Color(0xFFF3D27A), fontSize = 15.sp,
               fontWeight = FontWeight.Bold)
           }
@@ -752,7 +894,8 @@ fun StatCard(
           fontWeight = FontWeight.SemiBold, maxLines = 1)
       }
       Spacer(Modifier.height(8.dp))
-      Text(value, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp,
+      Text(value, fontWeight = FontWeight.ExtraBold,
+        fontSize = autoNumberSp(value, 17f, 10f).sp,
         maxLines = 2, lineHeight = 23.sp)
     }
   }
@@ -994,15 +1137,26 @@ fun WithdrawTab(state: AppState) {
         TextButton(onClick = {
           confirm = false
           sending = true
+          // خصم فوري في نفس اللحظة، والخادم يؤكد في الخلفية
+          val before = state.me
+          before?.let {
+            state.me = it.copy(gems = (it.gems - amount).coerceAtLeast(0))
+          }
+          withdrawError = ""
+          sliderTouched = false
+          amountText = ""
           scope.launch {
             try {
-              Api.withdraw(phone, amount)
-              withdrawError = ""
-              sliderTouched = false
-              amountText = ""
-              state.refreshMe()
+              val res = Api.withdraw(phone, amount)
+              if (res.has("gems")) {
+                state.me?.let {
+                  state.me = it.copy(gems = res.optLong("gems", it.gems))
+                }
+              }
               state.refreshMyWithdrawals()
+              state.pollOnce()
             } catch (e: Exception) {
+              state.me = before
               withdrawError = e.message ?: "معرفناش نبعت الطلب، حاول تاني"
             } finally { sending = false }
           }
@@ -1039,10 +1193,10 @@ fun ProofsTab(state: AppState) {
         val egp = w.optDouble("amount_egp", -1.0)
         Card(Modifier.fillMaxWidth().padding(vertical = 4.dp), shape = RoundedCornerShape(16.dp)) {
           Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            AvatarCircle(w.strOf("username", "user", default = "؟"))
+            AvatarCircle(w.strOf("display_name", "username", "user", default = "؟"))
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-              Text(w.strOf("username", "user"), fontWeight = FontWeight.SemiBold)
+              Text(w.strOf("display_name", "username", "user"), fontWeight = FontWeight.SemiBold)
               Text(relativeTime(w.strOf("created_at", "date", "paid_at")),
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -1129,6 +1283,7 @@ fun LeaderboardScreen(state: AppState) {
               val u = top.getOrNull(idx)
               if (u == null) { Spacer(Modifier.weight(1f)); return@forEach }
               val username = u.strOf("username", "user")
+              val displayName = u.strOf("display_name").ifBlank { username.substringBefore("@") }
               val gems = u.longOf("gems", "total_gems", "earned", "score")
               val isMe = username == state.me?.username
               val (grad, icon) = when (idx) {
@@ -1149,9 +1304,9 @@ fun LeaderboardScreen(state: AppState) {
                 Icon(icon, contentDescription = null, tint = Color.White,
                   modifier = Modifier.size(if (idx == 0) 40.dp else 30.dp))
                 Spacer(Modifier.height(6.dp))
-                FramedAvatar(username.ifBlank { "؟" }, u.strOf("avatar_url").ifBlank { null }, (idx + 1).toLong(), if (idx == 0) 40 else 34)
+                FramedAvatar(displayName.ifBlank { "؟" }, u.strOf("avatar_url").ifBlank { null }, (idx + 1).toLong(), if (idx == 0) 40 else 34)
                 Spacer(Modifier.height(6.dp))
-                Text(if (isMe) "$username (أنت)" else username,
+                Text(if (isMe) "$displayName (أنت)" else displayName,
                   color = Color.White, fontWeight = FontWeight.ExtraBold,
                   fontSize = if (idx == 0) 16.sp else 14.sp, maxLines = 1,
                   overflow = TextOverflow.Ellipsis)
@@ -1172,6 +1327,7 @@ fun LeaderboardScreen(state: AppState) {
         items(items.drop(3).withIndex().toList()) { (i, u) ->
           val index = i + 3
           val username = u.strOf("username", "user")
+          val displayName = u.strOf("display_name").ifBlank { username.substringBefore("@") }
           val gems = u.longOf("gems", "total_gems", "earned", "score")
           val rank = u.longOf("rank", default = (index + 1).toLong())
           val isMe = username == state.me?.username
@@ -1191,10 +1347,10 @@ fun LeaderboardScreen(state: AppState) {
                   color = MaterialTheme.colorScheme.onSurfaceVariant)
               }
               Spacer(Modifier.width(10.dp))
-              FramedAvatar(username.ifBlank { "؟" }, u.strOf("avatar_url").ifBlank { null }, rank, 32)
+              FramedAvatar(displayName.ifBlank { "؟" }, u.strOf("avatar_url").ifBlank { null }, rank, 32)
               Spacer(Modifier.width(10.dp))
               Column(Modifier.weight(1f)) {
-                Text(if (isMe) "$username (أنت)" else username,
+                Text(if (isMe) "$displayName (أنت)" else displayName,
                   fontWeight = FontWeight.SemiBold, maxLines = 1,
                   overflow = TextOverflow.Ellipsis)
                 val lvl = u.longOf("level", default = -1)
@@ -1228,10 +1384,10 @@ fun LeaderboardScreen(state: AppState) {
                     color = Color.White)
                 }
                 Spacer(Modifier.width(10.dp))
-                FramedAvatar(state.me?.username ?: "؟", myInfo?.strOf("avatar_url")?.ifBlank { null } ?: state.me?.avatarUrl, myRank, 32)
+                FramedAvatar(state.me?.displayName?.ifBlank { "؟" } ?: "؟", myInfo?.strOf("avatar_url")?.ifBlank { null } ?: state.me?.avatarUrl, myRank, 32)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                  Text("${state.me?.username ?: ""} (أنت)", fontWeight = FontWeight.SemiBold)
+                  Text("${state.me?.displayName?.ifBlank { state.me?.username?.substringBefore("@") ?: "" } ?: ""} (أنت)", fontWeight = FontWeight.SemiBold)
                   Text("ترتيبك الحالي", fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -1268,7 +1424,7 @@ fun LeaderboardScreen(state: AppState) {
 fun BroadcastsScreen(state: AppState) {
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
-  LaunchedEffect(Unit) { state.refreshBroadcasts(notify = false) }
+  LaunchedEffect(Unit) { state.refreshBroadcasts(notify = true) }
   Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
     SectionTitle("الإذاعة والإشعارات ")
     if (state.broadcasts.isEmpty()) {
@@ -1459,6 +1615,20 @@ fun SettingsScreen(state: AppState) {
     }
 
     Spacer(Modifier.height(16.dp))
+    Text("اللغة", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+    Spacer(Modifier.height(10.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      listOf("ar" to "العربية", "en" to "English").forEach { (code, label) ->
+        Button(onClick = { state.language = code; state.saveSettings() },
+          modifier = Modifier.weight(1f).height(52.dp), shape = RoundedCornerShape(14.dp),
+          colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+            containerColor = if (state.language == code) MaterialTheme.colorScheme.primary
+              else MaterialTheme.colorScheme.surfaceVariant)) {
+          Text(label, fontWeight = FontWeight.Bold)
+        }
+      }
+    }
+    Spacer(Modifier.height(16.dp))
     Text("شكل الصفحة", fontWeight = FontWeight.Bold, fontSize = 17.sp)
     Text("اختار الشكل اللي يريح عينك، وهيتحفظ على حسابك",
       fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1515,6 +1685,40 @@ fun SettingsScreen(state: AppState) {
       }
     }
 
+    Spacer(Modifier.height(16.dp))
+    Text("خط المصحف", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+    Text("اختار الخط لوحده، من غير ما شكل الصفحة وألوانها تتغير",
+      fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Spacer(Modifier.height(10.dp))
+    var fontMenu by remember { mutableStateOf(false) }
+    val currentFont = quranFontOption(state.font)
+    Box(Modifier.fillMaxWidth()) {
+      Card(Modifier.fillMaxWidth().clickable { fontMenu = true }, shape = RoundedCornerShape(14.dp)) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+          Column(Modifier.weight(1f)) {
+            Text(currentFont.name, fontWeight = FontWeight.Bold)
+            Text("بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ", fontFamily = currentFont.family, fontSize = 19.sp)
+          }
+          Text("▾", fontSize = 18.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+      }
+      DropdownMenu(expanded = fontMenu, onDismissRequest = { fontMenu = false },
+        modifier = Modifier.heightIn(max = 380.dp)) {
+        QURAN_FONTS.forEach { option ->
+          DropdownMenuItem(
+            text = { Column {
+              Text(option.name, fontWeight = if (state.font == option.id) FontWeight.Bold else FontWeight.Normal)
+              Text("بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ", fontFamily = option.family, fontSize = 20.sp)
+            } },
+            trailingIcon = if (state.font == option.id) {
+              { Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp)) }
+            } else null,
+            onClick = { state.font = option.id; state.saveSettings(); fontMenu = false },
+          )
+        }
+      }
+    }
+
     Spacer(Modifier.height(8.dp))
     Text("صوت القارئ", fontWeight = FontWeight.Bold, fontSize = 17.sp)
     Spacer(Modifier.height(8.dp))
@@ -1552,7 +1756,52 @@ fun SettingsScreen(state: AppState) {
     }
 
     Spacer(Modifier.height(16.dp))
-    ChangePasswordCard(state)
+    GlassCard(Modifier.fillMaxWidth().clickable { state.startTour() }) {
+      Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Rounded.MenuBook, contentDescription = null,
+          tint = Color(0xFF16A34A), modifier = Modifier.size(30.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+          Text("شرح طريقة الاستخدام", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+          Text("جولة سريعة على خانات التطبيق كلها",
+            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text("‹", fontSize = 26.sp, color = Color(0xFF16A34A),
+          fontWeight = FontWeight.Bold)
+      }
+    }
+
+    Spacer(Modifier.height(16.dp))
+    // التواصل مع الدعم الفني: أيقونة واتساب الخضراء، والرقم من تحكمات الأدمن
+    val supportContext = LocalContext.current
+    GlassCard(Modifier.fillMaxWidth().clickable {
+      runCatching {
+        supportContext.startActivity(Intent(Intent.ACTION_VIEW,
+          Uri.parse("https://wa.me/" + state.supportWhatsappIntl)))
+      }
+    }) {
+      Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+          Modifier.size(48.dp).clip(CircleShape).background(Color(0xFF25D366)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Image(
+            painter = painterResource(R.drawable.whatsapp_white),
+            contentDescription = "واتساب",
+            modifier = Modifier.size(30.dp),
+          )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+          Text("التواصل مع الدعم الفني", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+          Text("دوس هنا وكلمنا واتساب على طول",
+            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text("‹", fontSize = 26.sp, color = Color(0xFF25D366),
+          fontWeight = FontWeight.Bold)
+      }
+    }
+
     Spacer(Modifier.height(16.dp))
     OutlinedButton(
       onClick = { scope.launch { state.logout() } },

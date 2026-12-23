@@ -1,7 +1,8 @@
 package com.iqra.app.data
 
 import com.iqra.app.DeviceKey
-import com.iqra.app.TurnstilePool
+import com.iqra.app.Integrity
+import com.iqra.app.RecaptchaPool
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -11,11 +12,55 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-class ApiException(message: String, val code: Int = 0) : Exception(message)
+class ApiException(message: String, val code: Int = 0,
+  val captchaRequired: Boolean = false) : Exception(message)
 
 object Api {
   const val BASE = "https://ahmedhassn5513-iqra.hf.space"
   @Volatile var token: String? = null
+  // نسخة التطبيق الحقيقية من النظام، تتظبط عند الإقلاع (مش ثابتة في الكود)
+  @Volatile var appVersion: String = "1.0.49"
+  @Volatile var onUpdateRequired: (() -> Unit)? = null
+
+  // طبقة تشفير AES-256-GCM فوق HTTPS (أحمد 1.0.48): جسم كل
+  // ريكوست ورد متشفر بمفتاح مشتق من توكن الجلسة، IV عشوائي
+  // كل مرة فالجسم ما يتكررش، وربط AAD بالطريقة والمسار وnonce
+  // الجهاز فالجسم ما يتنقلش لريكوست تاني ولا يتعاد استخدامه.
+  // خفيف: JSON صغير وتشفيره أجزاء من الميلي ثانية.
+  private fun encKey(): javax.crypto.spec.SecretKeySpec? =
+    token?.let {
+      val digest = java.security.MessageDigest.getInstance("SHA-256")
+        .digest("iqra-enc-v1:$it".toByteArray(Charsets.UTF_8))
+      javax.crypto.spec.SecretKeySpec(digest, "AES")
+    }
+
+  private fun encryptEnvelope(plain: String, aad: String): String? =
+    runCatching {
+      val key = encKey() ?: return null
+      val iv = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }
+      val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+      cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key,
+        javax.crypto.spec.GCMParameterSpec(128, iv))
+      cipher.updateAAD(aad.toByteArray(Charsets.UTF_8))
+      val blob = iv + cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+      JSONObject().put("enc",
+        android.util.Base64.encodeToString(blob, android.util.Base64.NO_WRAP)
+      ).toString()
+    }.getOrNull()
+
+  private fun decryptEnvelope(text: String, aad: String): String? =
+    runCatching {
+      val key = encKey() ?: return null
+      val enc = JSONObject(text).optString("enc")
+      if (enc.isBlank()) return null
+      val blob = android.util.Base64.decode(enc, android.util.Base64.NO_WRAP)
+      val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+      cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key,
+        javax.crypto.spec.GCMParameterSpec(128, blob.copyOfRange(0, 12)))
+      cipher.updateAAD(aad.toByteArray(Charsets.UTF_8))
+      String(cipher.doFinal(blob.copyOfRange(12, blob.size)),
+        Charsets.UTF_8)
+    }.getOrNull()
 
   private fun egyptianError(code: Int, serverMsg: String?): String {
     if (!serverMsg.isNullOrBlank() && serverMsg.length < 160) return serverMsg
@@ -38,41 +83,83 @@ object Api {
     body: JSONObject? = null,
     auth: Boolean = true,
   ): JSONObject {
-    // توكن كابتشا مخفي جديد لكل ريكوست (عدا فحص الصحة والإعدادات)
-    val turnstile = if (path == "/api/health" || path == "/api/config") null
-      else TurnstilePool.nextToken()
+    try {
+      return requestOnce(method, path, body, auth)
+    } catch (e: ApiException) {
+      // توكن كابتشا اترفض مرة: نرمي المخزون ونعيد بتوكن جديد مرة
+      // واحدة بس، عشان عطل عابر ما يقفلش الدخول ولا الاستخدام.
+      if (e.code == 403 && e.captchaRequired && path.startsWith("/api/")) {
+        RecaptchaPool.invalidate()
+        return requestOnce(method, path, body, auth)
+      }
+      throw e
+    }
+  }
+
+  private suspend fun requestOnce(
+    method: String,
+    path: String,
+    body: JSONObject? = null,
+    auth: Boolean = true,
+  ): JSONObject {
+    // كابتشا Google reCAPTCHA مخفية (أحمد 1.0.47): توكن واحد
+    // لكل مستخدم يتجدد كل ساعة وبيتبعت في كل ريكوست. Cloudflare
+    // اتشالت خالص (تمويه غير مفعل، ما بتبعتش توكن). بلا مفاتيح
+    // Google على الخادم النظام نايم ومفيش توكن ولا حجب.
+    val recaptcha = if (path in setOf("/api/config", "/api/auth/google",
+        "/api/me/device-key")) RecaptchaPool.cachedHourlyToken()
+      else RecaptchaPool.hourlyToken()
     return withContext(Dispatchers.IO) {
+    // التشفير لكل ريكوست مسجل؛ بوابات الإقلاع بلا توكن تعدي عادي
+    val encrypt = auth && token != null &&
+      path !in setOf("/api/config", "/api/auth/google", "/api/health")
+    val nonce = java.util.UUID.randomUUID().toString()
+    val aad = "$method\n$path\n$nonce"
+    val envelope = if (encrypt && body != null) {
+      encryptEnvelope(body.toString(), aad)
+    } else null
+    val useEnc = encrypt && (body == null || envelope != null)
+    val wireBody = envelope ?: body?.toString()
     val conn = (URL(BASE + path).openConnection() as HttpURLConnection).apply {
-      turnstile?.let { setRequestProperty("X-Turnstile-Token", it) }
-      DeviceKey.signHeaders(method, path, body?.toString())
+      recaptcha?.let { setRequestProperty("X-Recaptcha-Token", it) }
+      if (useEnc) setRequestProperty("X-Enc", "aesgcm1")
+      setRequestProperty("X-Device-Nonce", nonce)
+      DeviceKey.signHeaders(method, path, wireBody, nonce)
         .forEach { (k, v) -> setRequestProperty(k, v) }
       requestMethod = method
       connectTimeout = 10_000
       readTimeout = 15_000
       setRequestProperty("Accept", "application/json")
       setRequestProperty("User-Agent", "Iqra-Android/1.0")
+      setRequestProperty("X-App-Version", appVersion)
+      setRequestProperty("X-App-Cert-Sha256", Integrity.certSha256())
       if (auth) token?.let { setRequestProperty("Authorization", "Bearer $it") }
-      if (body != null) {
+      if (wireBody != null) {
         doOutput = true
         setRequestProperty("Content-Type", "application/json; charset=utf-8")
       }
     }
     try {
-      if (body != null) {
-        conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+      if (wireBody != null) {
+        conn.outputStream.use { it.write(wireBody.toByteArray(Charsets.UTF_8)) }
       }
       val code = conn.responseCode
       val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-      val text = stream?.bufferedReader(Charsets.UTF_8)?.use(BufferedReader::readText).orEmpty()
+      val rawText = stream?.bufferedReader(Charsets.UTF_8)?.use(BufferedReader::readText).orEmpty()
+      val text = if (useEnc) {
+        decryptEnvelope(rawText, aad + "\nresponse") ?: rawText
+      } else rawText
       val json = when {
         text.isBlank() -> JSONObject()
         text.trimStart().startsWith("[") -> JSONObject().put("items", JSONArray(text))
         else -> runCatching { JSONObject(text) }.getOrElse { JSONObject().put("raw", text) }
       }
+      if (code == 426) onUpdateRequired?.invoke()
       if (code !in 200..299) {
         val msg = json.optString("message").ifBlank { json.optString("error") }
           .ifBlank { json.optString("detail") }
-        throw ApiException(egyptianError(code, msg), code)
+        throw ApiException(egyptianError(code, msg), code,
+          json.optBoolean("captcha_required", false))
       }
       json
     } catch (e: ApiException) {
@@ -88,13 +175,9 @@ object Api {
   fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
 
   // ---- Auth ----
-  suspend fun register(username: String, password: String, deviceId: String) =
-    request("POST", "/api/auth/register", JSONObject()
-      .put("username", username).put("password", password).put("device_id", deviceId), auth = false)
-
-  suspend fun login(username: String, password: String, deviceId: String) =
-    request("POST", "/api/auth/login", JSONObject()
-      .put("username", username).put("password", password).put("device_id", deviceId), auth = false)
+  suspend fun googleLogin(idToken: String, deviceId: String) =
+    request("POST", "/api/auth/google", JSONObject()
+      .put("id_token", idToken).put("device_id", deviceId), auth = false)
 
   /** فحص اتصال حقيقي بالخادم بمهلة قصيرة (أحمد 1.0.25) */
   suspend fun health(): Boolean = withContext(Dispatchers.IO) {
@@ -111,26 +194,29 @@ object Api {
       .put("public_key", publicKey).put("device_id", deviceId))
 
   suspend fun me() = request("GET", "/api/me")
+  suspend fun updateName(name: String) =
+    request("PUT", "/api/me/name", JSONObject().put("name", name))
   suspend fun config() = request("GET", "/api/config", auth = false)
 
   suspend fun changePassword(current: String, new: String) =
     request("POST", "/api/me/change-password", JSONObject()
       .put("current_password", current).put("new_password", new))
 
-  suspend fun saveSettings(theme: String, shape: String, reciter: String, mushafDark: Boolean) =
+  suspend fun saveSettings(theme: String, shape: String, reciter: String, mushafDark: Boolean, font: String) =
     request("PUT", "/api/me/settings", JSONObject()
-      .put("theme", theme).put("shape", shape).put("reciter", reciter).put("mushaf_dark", mushafDark))
+      .put("theme", theme).put("shape", shape).put("reciter", reciter).put("mushaf_dark", mushafDark).put("font", font))
 
   /** رفع صورة البروفايل مع نسبة تقدم حقيقية من بايتات الإرسال */
   suspend fun uploadAvatar(
     imageBase64: String,
     onProgress: (Float) -> Unit = {},
   ): JSONObject = withContext(Dispatchers.IO) {
-    val payloadText = JSONObject().put("image_base64", imageBase64).toString()
+    val plainText = JSONObject().put("image_base64", imageBase64).toString()
+    val nonce = java.util.UUID.randomUUID().toString()
+    val aad = "POST\n/api/me/avatar\n$nonce"
+    val payloadText = encryptEnvelope(plainText, aad) ?: plainText
     val payload = payloadText.toByteArray(Charsets.UTF_8)
-    // نفس حماية باقي الريكوستات: توقيع جهاز + كابتشا مخفية (1.0.26:
-    // كان رفع الصورة بلا توقيع فيترفض بعد تسجيل مفتاح الجهاز)
-    val turnstile = TurnstilePool.nextToken()
+    val recaptcha: String? = RecaptchaPool.hourlyToken()
     val conn = (URL(BASE + "/api/me/avatar").openConnection() as HttpURLConnection).apply {
       requestMethod = "POST"
       connectTimeout = 10_000
@@ -139,10 +225,14 @@ object Api {
       setFixedLengthStreamingMode(payload.size)
       setRequestProperty("Accept", "application/json")
       setRequestProperty("Content-Type", "application/json; charset=utf-8")
-      turnstile?.let { setRequestProperty("X-Turnstile-Token", it) }
-      DeviceKey.signHeaders("POST", "/api/me/avatar", payloadText)
+      recaptcha?.let { setRequestProperty("X-Recaptcha-Token", it) }
+      if (payloadText != plainText) setRequestProperty("X-Enc", "aesgcm1")
+      setRequestProperty("X-Device-Nonce", nonce)
+      DeviceKey.signHeaders("POST", "/api/me/avatar", payloadText, nonce)
         .forEach { (k, v) -> setRequestProperty(k, v) }
       token?.let { setRequestProperty("Authorization", "Bearer $it") }
+      setRequestProperty("X-App-Version", appVersion)
+      setRequestProperty("X-App-Cert-Sha256", Integrity.certSha256())
     }
     try {
       conn.outputStream.use { out ->
@@ -157,9 +247,11 @@ object Api {
       }
       val code = conn.responseCode
       val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-      val text = stream?.bufferedReader(Charsets.UTF_8)?.use(BufferedReader::readText).orEmpty()
+      val rawText = stream?.bufferedReader(Charsets.UTF_8)?.use(BufferedReader::readText).orEmpty()
+      val text = decryptEnvelope(rawText, aad + "\nresponse") ?: rawText
       val json = if (text.isBlank()) JSONObject()
         else runCatching { JSONObject(text) }.getOrElse { JSONObject() }
+      if (code == 426) onUpdateRequired?.invoke()
       if (code !in 200..299) {
         val msg = json.optString("message").ifBlank { json.optString("error") }
           .ifBlank { json.optString("detail") }
@@ -187,11 +279,13 @@ object Api {
     request("POST", "/api/withdraw", JSONObject().put("phone", phone).put("amount_gems", amountGems))
 
   suspend fun myWithdrawals() = request("GET", "/api/me/withdrawals")
-  suspend fun publicWithdrawals() = request("GET", "/api/withdrawals/public", auth = false)
+  suspend fun publicWithdrawals() = request("GET", "/api/withdrawals/public")
   suspend fun leaderboard(period: String) =
     request("GET", "/api/leaderboard?period=$period")
 
   suspend fun broadcasts() = request("GET", "/api/broadcasts")
+  /** استطلاع واحد خفيف: حسابي + إشعارات + شارة الأدمن (1.0.49) */
+  suspend fun poll() = request("GET", "/api/poll")
   suspend fun markBroadcastRead(id: String) =
     request("POST", "/api/broadcasts/${enc(id)}/read", JSONObject())
 
@@ -206,7 +300,8 @@ object Api {
   suspend fun adminUser(username: String) = request("GET", "/api/admin/users/${enc(username)}")
   suspend fun adminUserLog(username: String) =
     request("GET", "/api/admin/users/${enc(username)}/log")
-  suspend fun adminUsageAnalysis() = request("GET", "/api/admin/usage-analysis")
+  suspend fun adminUsageAnalysis(q: String = "") =
+    request("GET", "/api/admin/usage-analysis?q=${enc(q)}")
   suspend fun adminLevel(username: String, delta: Int) =
     request("POST", "/api/admin/users/${enc(username)}/level",
       JSONObject().put("delta", delta))

@@ -20,8 +20,8 @@ android {
         applicationId = "com.iqra.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 35
-        versionName = "1.0.34"
+        versionCode = 49
+        versionName = "1.0.49"
         ndk { abiFilters += "arm64-v8a" }
     }
 
@@ -80,4 +80,7 @@ dependencies {
     // مطابقة للمطبوع، إبهات/تظليل كلمة وحرف. بيانات الصفحات من CDN
     // quran.ws بشروط مصدرها (مجمع الملك فهد) وتُكاش على الجهاز.
     implementation("ws.quran:qvp-android:0.11.0")
+    implementation("androidx.credentials:credentials:1.3.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 }

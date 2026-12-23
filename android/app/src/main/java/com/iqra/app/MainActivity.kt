@@ -50,6 +50,8 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -142,12 +144,32 @@ class MainActivity : ComponentActivity() {
       isAppearanceLightStatusBars = false
       isAppearanceLightNavigationBars = false
     }
+    Integrity.init(this)
+    // روت/محاكي/استنساخ: التطبيق ما يفتحش أساسًا، لا تحميل ولا
+    // تسجيل ولا أي شاشة، وخطأ غريب من غير سبب (أحمد 1.0.39)
+    if (Integrity.environmentBlocked(this)) {
+      setContent {
+        Column(
+          Modifier.fillMaxSize().background(Color.Black).padding(28.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.Center,
+        ) {
+          Text("حصل خطأ غير متوقع", fontSize = 20.sp,
+            fontWeight = FontWeight.Bold, color = Color.White,
+            textAlign = TextAlign.Center)
+          Spacer(Modifier.height(10.dp))
+          Text("ERR-0x3F7A", fontSize = 13.sp, color = Color(0xFF9E9E9E),
+            textAlign = TextAlign.Center)
+        }
+      }
+      return
+    }
     state = AppState(this)
     if (intent?.getBooleanExtra("open_broadcasts", false) == true) {
       state.screen = Screen.BROADCASTS
     }
     setContent {
-      CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+      CompositionLocalProvider(LocalLayoutDirection provides if (state.language == "en") LayoutDirection.Ltr else LayoutDirection.Rtl) {
         IqraTheme(dark = state.dark, style = pageStyle(state.shape)) {
           IqraRoot(state)
         }
@@ -169,6 +191,8 @@ class MainActivity : ComponentActivity() {
       runCatching { state.tilawa.stopSession() }
       runCatching { state.reciterPlayer.stop() }
       state.readingActive = false
+      // لو خرج في نص جولة الشرح تتلغي وما ترجعش تزوله عند الدخول تاني
+      if (state.tourStep >= 0) state.cancelTour()
     }
     super.onStop()
   }
@@ -205,8 +229,13 @@ fun IqraRoot(state: AppState) {
   PageBackground(style, state.dark) {
    TouchSparkleOverlay {
     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+      // مضيف reCAPTCHA الشفاف ورا المحتوى خالص (1.0.47):
+      // كان آخر عنصر فوق الشاشة بحجم 320×70 فبياكل لمسة الجرس
+      // والشريط العلوي. ورا المحتوى يولّد التوكن من غير ما يحجب أي لمسة.
+      RecaptchaPool.InvisibleHost()
       when {
         !appIntegrityOk() -> TamperedScreen()
+        state.updateRequired -> UpdateRequiredScreen()
         // تسجيل الدخول الأول قبل شريط التحميل (أحمد 1.0.32)
         !state.loggedIn && state.netChecked && !state.isOnline -> NoInternetScreen(state)
         state.adBlocked -> AdBlockScreen(state)
@@ -217,12 +246,10 @@ fun IqraRoot(state: AppState) {
         state.bootLoading || !state.netChecked -> BootLoadingScreen(state)
         !state.isOnline -> NoInternetScreen(state)
         state.adBlocked -> AdBlockScreen(state)
-        !state.onboardingSeen -> OnboardingScreen(state)
         state.me?.banned == true -> BannedScreen(state)
         else -> MainScaffold(state)
       }
       FlyingGems(state.gemBurst, Modifier.fillMaxSize())
-      TurnstilePool.InvisibleHost()
     }
    }
   }
@@ -489,194 +516,118 @@ fun BannedScreen(state: AppState) {
 }
 
 @Composable
-fun OnboardingScreen(state: AppState) {
-  var page by remember { mutableIntStateOf(0) }
-  val pages = listOf(
-    Triple(Icons.Rounded.MenuBook, "أهلًا بيك في إقرأ",
-      "هنا هتقرأ القرآن آية آية، من الفاتحة لحد الناس، وبعدين تبدأ ختمة جديدة. مفيش اختيار سورة ومفيش تخطي، عشان تختم بجد."),
-    Triple(Icons.Rounded.Notifications, "كل حرف صح بجوهرة",
-      "اقرأ الآية بصوتك، والتطبيق هيسمعك ويتابعك كلمة كلمة بالترتيب. أول ما تخلّص الآية كلها، الجواهر هتتضاف على طول."),
-    Triple(Icons.Rounded.EmojiEvents, "الجواهر بتتحول لفلوس",
-      "كل ${com.iqra.app.data.fmt(state.gemsPerEgp)} جوهرة = 1 جنيه، وتقدر تسحب من ${com.iqra.app.data.fmt(state.minWithdrawGems)} جوهرة على فودافون كاش. الفلوس دي تشجيع على قراءة القرآن بس."),
-    Triple(Icons.Rounded.Person, "مش عارف تقرأ؟ اسمع الأول",
-      "دوس اسمع الآية وهيقرأ لك من الكلمة اللي قبل اللي واقف عندها، ثم اللي واقف عندها ويكمل لحد آخر الآية بصوت مشاري راشد العفاسي أو قراء تانيين، وتقدر توقفه بإيدك وقت ما تحب وتقرأ أنت. الهدف إنك تقرأ، مش تسمع بس."),
-  )
-  // مقاسات تلقائية: المحتوى يتوسّط ويتدرج مع عرض الشاشة وارتفاعها،
-  // والزرار ثابت تحت داخل منطقة الأمان، والمحتوى يتمرر لو الخط كبير.
-  BoxWithConstraints(Modifier.fillMaxSize()) {
-    val compact = maxHeight < 640.dp
-    val titleSize = when {
-      maxWidth < 340.dp -> 26.sp
-      maxWidth > 600.dp -> 36.sp
-      else -> 31.sp
-    }
-    Column(
-      Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 12.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-      Row(Modifier.fillMaxWidth().widthIn(max = 560.dp),
-        horizontalArrangement = Arrangement.End) {
-        TextButton(
-          onClick = { state.finishOnboarding() },
-          modifier = Modifier.heightIn(min = 48.dp),
-        ) { Text("تخطي الشرح", fontSize = 16.sp) }
-      }
-      Column(
-        Modifier.weight(1f).fillMaxWidth().widthIn(max = 560.dp)
-          .verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-      ) {
-        val (icon, title, body) = pages[page]
-        Box(
-          Modifier.size(if (compact) 76.dp else 104.dp).clip(CircleShape)
-            .background(Brush.linearGradient(
-              listOf(Color(0xFF06222B), Color(0xFF0B7A67), Color(0xFFC9A227)))),
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(icon, contentDescription = null, tint = Color(0xFFF3D27A),
-            modifier = Modifier.size(if (compact) 38.dp else 52.dp))
-        }
-        Spacer(Modifier.height(if (compact) 14.dp else 22.dp))
-        Text(title, fontSize = titleSize, lineHeight = titleSize * 1.35f,
-          fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-        Spacer(Modifier.height(12.dp))
-        Text(body, textAlign = TextAlign.Center, fontSize = 17.sp, lineHeight = 28.sp,
-          color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(24.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-          pages.indices.forEach { i ->
-            Box(
-              Modifier.size(if (i == page) 26.dp else 9.dp, 9.dp)
-                .clip(RoundedCornerShape(50))
-                .background(
-                  if (i == page) MaterialTheme.colorScheme.primary
-                  else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                )
-            )
-          }
-        }
-      }
-      Spacer(Modifier.height(12.dp))
-      Button(
-        onClick = {
-          if (page < pages.lastIndex) page++
-          else state.finishOnboarding()
-        },
-        modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp).heightIn(min = 58.dp),
-        shape = RoundedCornerShape(16.dp),
-      ) {
-        Text(if (page < pages.lastIndex) "التالي" else "يلا نبدأ نقرأ",
-          fontWeight = FontWeight.Bold, fontSize = 17.sp)
-      }
-      Spacer(Modifier.height(8.dp))
+fun UpdateRequiredScreen() {
+  val context = androidx.compose.ui.platform.LocalContext.current
+  Column(Modifier.fillMaxSize().padding(28.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.Center) {
+    Image(painter = painterResource(R.drawable.login_hero), contentDescription = "إقرأ",
+      contentScale = ContentScale.Crop,
+      modifier = Modifier.size(190.dp).clip(RoundedCornerShape(34.dp)))
+    Spacer(Modifier.height(26.dp))
+    Text("تم تحديث التطبيق، حدّث التطبيق", fontSize = 25.sp,
+      fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+    Spacer(Modifier.height(12.dp))
+    Text("جواهرك وبياناتك محفوظة زي ما هي، حدّث وكمل من مكانك",
+      fontSize = 16.sp, textAlign = TextAlign.Center,
+      color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Spacer(Modifier.height(28.dp))
+    Button(onClick = {
+      context.startActivity(Intent(Intent.ACTION_VIEW,
+        Uri.parse("https://ahmedhassn5513-iqra.hf.space/")))
+    }, modifier = Modifier.fillMaxWidth().height(58.dp),
+      shape = RoundedCornerShape(16.dp)) {
+      Text("حمّل النسخة الجديدة", fontWeight = FontWeight.Bold, fontSize = 18.sp)
     }
   }
+}
+
+
+/** شعار G الرسمي الملون (vector بألوان جوجل الأربعة الصحيحة). */
+@Composable
+private fun GoogleGLogo(modifier: Modifier = Modifier) {
+  Image(
+    painter = painterResource(R.drawable.google_g),
+    contentDescription = "Google",
+    modifier = modifier,
+  )
 }
 
 @Composable
 fun AuthScreen(state: AppState) {
   val scope = rememberCoroutineScope()
-  var registerMode by remember { mutableStateOf(false) }
-  var username by remember { mutableStateOf("") }
-  var password by remember { mutableStateOf("") }
+  val context = androidx.compose.ui.platform.LocalContext.current
   var busy by remember { mutableStateOf(false) }
   var authError by remember { mutableStateOf("") }
-
+  // تجهيز منتقي حسابات جوجل بدري في الخلفية عشان الضغطة تفتح طلقة
+  LaunchedEffect(Unit) { GoogleSignIn.prepare(context) }
   Column(
     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.Center,
   ) {
-    // صورة إقرأ الرسمية بحجم واضح في الدخول وإنشاء الحساب،
-    // مربعة 1:1 كما هي بلا تشويه ولا قص
     Image(
       painter = painterResource(R.drawable.login_hero),
       contentDescription = "إقرأ — القرآن الكريم",
       contentScale = ContentScale.Crop,
-      modifier = Modifier.size(236.dp)
-        .clip(RoundedCornerShape(30.dp))
-        .border(1.5.dp, Color(0xFFC9A227).copy(alpha = 0.65f),
-          RoundedCornerShape(30.dp)),
+      modifier = Modifier.size(236.dp).clip(RoundedCornerShape(30.dp))
+        .border(1.5.dp, Color(0xFFC9A227).copy(alpha = 0.65f), RoundedCornerShape(30.dp)),
     )
     Spacer(Modifier.height(18.dp))
     Text("إقرأ", style = MaterialTheme.typography.headlineLarge, fontSize = 40.sp)
-    Text("القرآن الكريم • اقرأ واكسب جواهر ",
+    Text("القرآن الكريم • اقرأ واكسب جواهر",
       color = MaterialTheme.colorScheme.onSurfaceVariant)
     Spacer(Modifier.height(28.dp))
-
     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
-      Column(Modifier.padding(20.dp)) {
-        Text(if (registerMode) "اعمل حساب جديد" else "سجل دخولك",
-          style = MaterialTheme.typography.titleLarge)
-        Spacer(Modifier.height(14.dp))
-        OutlinedTextField(
-          value = username,
-          onValueChange = { username = it.trim() },
-          label = { Text("اسم المستخدم") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-          shape = RoundedCornerShape(14.dp),
-        )
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(
-          value = password,
-          onValueChange = { password = it },
-          label = { Text("كلمة السر") },
-          singleLine = true,
-          visualTransformation = PasswordVisualTransformation(),
-          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-          modifier = Modifier.fillMaxWidth(),
-          shape = RoundedCornerShape(14.dp),
-        )
+      Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("سجل دخولك بجوجل", style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(8.dp))
+        Text("دوس على جوجل واختار حساب Gmail بتاعك على طول",
+          color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp,
+          textAlign = TextAlign.Center)
         if (authError.isNotBlank()) {
           Spacer(Modifier.height(10.dp))
-          Text(authError, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+          Text(authError, color = MaterialTheme.colorScheme.error, fontSize = 13.sp,
+            textAlign = TextAlign.Center)
         }
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(18.dp))
         Button(
           onClick = {
-            if (username.length < 3) {
-              authError = "اسم المستخدم لازم يكون 3 حروف على الأقل"
-              return@Button
-            }
-            if (password.length < 6) {
-              authError = "كلمة السر لازم تكون 6 حروف على الأقل"
-              return@Button
-            }
-            authError = ""
-            busy = true
+            authError = ""; busy = true
             scope.launch {
               try {
-                val res = if (registerMode)
-                  Api.register(username, password, state.store.deviceId)
-                else
-                  Api.login(username, password, state.store.deviceId)
-                state.afterAuth(res, username)
+                val idToken = GoogleSignIn.signIn(context)
+                val res = Api.googleLogin(idToken, state.store.deviceId)
+                val user = res.optJSONObject("user")
+                state.afterAuth(res, user?.optString("username") ?: "")
               } catch (e: Exception) {
-                authError = e.message ?: "معرفناش نسجل دخولك، حاول تاني"
+                authError = e.message ?: "معرفناش ندخلك بجوجل، حاول تاني"
               } finally { busy = false }
             }
           },
           enabled = !busy,
           modifier = Modifier.fillMaxWidth().height(56.dp),
-          shape = RoundedCornerShape(16.dp),
+          shape = RoundedCornerShape(28.dp),
+          colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+            containerColor = Color.White, contentColor = Color(0xFF1F1F1F),
+            disabledContainerColor = Color.White,
+            disabledContentColor = Color(0xFF1F1F1F)),
+          elevation = androidx.compose.material3.ButtonDefaults.buttonElevation(
+            defaultElevation = 1.dp),
         ) {
-          Text(if (busy) "لحظة واحدة…" else if (registerMode) "اعمل الحساب وابدأ" else "دخول",
-            fontWeight = FontWeight.Bold, fontSize = 17.sp)
-        }
-        Spacer(Modifier.height(8.dp))
-        TextButton(
-          onClick = { registerMode = !registerMode },
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Text(if (registerMode) "عندك حساب؟ سجل دخولك"
-          else "لسه معندكش حساب؟ اعمل حساب جديد")
+          GoogleGLogo(Modifier.size(22.dp))
+          Spacer(Modifier.width(12.dp))
+          Text(
+            if (busy) "لحظة واحدة…"
+            else if (state.language == "en") "Continue with Google"
+            else "المتابعة مع Google",
+            fontWeight = FontWeight.Medium, fontSize = 17.sp,
+            color = Color(0xFF1F1F1F))
         }
       }
     }
     Spacer(Modifier.height(16.dp))
-    Text("الفلوس في إقرأ تشجيع على قراءة القرآن فقط ",
+    Text("الفلوس في إقرأ تشجيع على قراءة القرآن فقط",
       fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
       textAlign = TextAlign.Center)
   }
@@ -786,7 +737,7 @@ fun MainScaffold(state: AppState) {
   LaunchedEffect(state.screen) {
     val navigated = state.screen != lastScreen
     lastScreen = state.screen
-    if (navigated && !state.readingActive &&
+    if (navigated && state.screen != Screen.BROADCASTS && state.tourStep < 0 && !state.readingActive &&
       state.featureEnabled("ads_enabled") &&
       VideoAdGate.due(adContext, me?.username ?: "")) {
       VideoAdGate.markShown(adContext, me?.username ?: "")
@@ -796,9 +747,13 @@ fun MainScaffold(state: AppState) {
   LaunchedEffect(state.readingActive) {
     if (state.readingActive) showVideoAd = false
   }
+  // المستخدم الجديد يدخل على الخانات نفسها بجولة شرح (أحمد 1.0.45)
+  LaunchedEffect(Unit) {
+    if (!state.onboardingSeen && state.tourStep < 0) state.startTour()
+  }
   // زر الرجوع يرجع لشاشة القراءة بدل الخروج من التطبيق
-  BackHandler(enabled = state.screen != Screen.READING) {
-    state.screen = Screen.READING
+  BackHandler(enabled = state.tourStep >= 0 || state.screen != Screen.READING) {
+    if (state.tourStep >= 0) state.cancelTour() else state.screen = Screen.READING
   }
   Scaffold(
     containerColor = Color.Transparent,
@@ -827,7 +782,7 @@ fun MainScaffold(state: AppState) {
         Row(verticalAlignment = Alignment.CenterVertically) {
           // الجرس يختفي أثناء جلسة القراءة حتى لا يقاطع القارئ
           if (state.readingActive) Spacer(Modifier.width(48.dp))
-          else IconButton(onClick = { state.screen = Screen.BROADCASTS }) {
+          else IconButton(onClick = { state.screen = Screen.BROADCASTS }, modifier = Modifier.size(56.dp)) {
             BadgedBox(badge = {
               if (state.unreadBroadcasts > 0) {
                 Badge { Text(state.unreadBroadcasts.toString()) }
@@ -910,8 +865,99 @@ fun MainScaffold(state: AppState) {
       }
     }
   }
-  if (showVideoAd && !state.readingActive) {
+  if (state.tourStep >= 0) TourOverlay(state)
+  if (showVideoAd && state.tourStep < 0 && !state.readingActive) {
     VideoAdOverlay(onClose = { showVideoAd = false })
+  }
+}
+
+
+/**
+ * جولة شرح على الخانات نفسها (أحمد 1.0.45) بدل شرح أول مرة القديم:
+ * إقرأ ثم حسابي ثم الترتيب ثم الإعدادات، زرار أخضر واحد «التالي»
+ * وآخر خطوة «إنهاء». الشاشة الحقيقية باينة ورا بطاقة الشرح.
+ */
+@Composable
+private fun TourOverlay(state: AppState) {
+  val steps = listOf(
+    Triple("خانة إقرأ — هنا هتقرأ", Icons.Rounded.MenuBook,
+      "دي صفحة مصحف حقيقية بتجويد ملوّن، والقراءة بالترتيب من الفاتحة للناس وبعدين ختمة جديدة.\n" +
+      "🎙️ رسمة المايك الحمرا: دوس عليها واقرأ بصوتك كلمة كلمة بالترتيب، اللي قلته هيبهت واللي لسه هتقوله ظاهر واضح، وكل حرف صح بجوهرة بتتضاف أول ما الآية تكمل.\n" +
+      "🔊 الزرار الأخضر اللي جنب المايك: لسماع الشيخ، بيبدأ من قبل الكلمة اللي واقف عندها ويكمل لآخر الآية، وتقدر توقفه بإيدك وتقرأ أنت."),
+    Triple("خانة حسابي — جواهرك وفلوسك", Icons.Rounded.Person,
+      "صورتك فوق: دوس على الكاميرا وغيّرها بأي صورة في أي وقت. واسمك دوس عليه وغيّره براحتك.\n" +
+      "تحت الصورة جواهرك = فلوسك على طول، وكل ما تقرأ الليفل بتاعك يعلى.\n" +
+      "ومن هنا تسحب على فودافون كاش لما توصل للحد الأدنى، وتشوف إثباتات السحب، وبريدك والـID بتوعك بيتنسخوا بالضغط عليهم."),
+    Triple("خانة الترتيب — مين بيقرأ أكتر", Icons.Rounded.EmojiEvents,
+      "هنا أعلى 50 قارئ، وتقدر تشوف الترتيب اليومي والأسبوعي والشهري.\n" +
+      "الأول والتاني والتالت على منصة ذهبي وفضي وبرونزي، وكل واحد بإطار فخم حوالين صورته.\n" +
+      "الترتيب بيتحدث لحظيًا أول ما تكسب جواهر، وصف «أنت» بيوريك ترتيبك وجمعت كام."),
+    Triple("خانة الإعدادات — ظبطها على ذوقك", Icons.Rounded.Settings,
+      "من هنا الوضع الداكن، وداكن للمصحف بس، وتذكير الورد، واللغة عربي أو إنجليزي.\n" +
+      "وتختار شكل الصفحة وخط المصحف وصوت القارئ اللي يريحك، وكل اختيار بيتحفظ على حسابك.\n" +
+      "وفيها «التواصل مع الدعم الفني» واتساب، وزرار «شرح طريقة الاستخدام» يعيد الجولة دي في أي وقت."),
+  )
+  val step = state.tourStep.coerceIn(0, steps.lastIndex)
+  val (title, icon, body) = steps[step]
+  Box(
+    Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f))
+      .clickable(enabled = false) {},
+    contentAlignment = Alignment.BottomCenter,
+  ) {
+    Card(
+      Modifier.fillMaxWidth().widthIn(max = 640.dp)
+        .padding(horizontal = 16.dp, vertical = 96.dp),
+      shape = RoundedCornerShape(22.dp),
+      colors = CardDefaults.cardColors(
+        containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+      Column(Modifier.padding(20.dp).heightIn(max = 560.dp)
+        .verticalScroll(rememberScrollState())) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Box(
+            Modifier.size(46.dp).clip(CircleShape)
+              .background(Color(0xFF0B7A67)),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(icon, contentDescription = null, tint = Color.White,
+              modifier = Modifier.size(26.dp))
+          }
+          Spacer(Modifier.width(12.dp))
+          Text(title, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp,
+            modifier = Modifier.weight(1f))
+          Text("${step + 1} / ${steps.size}", fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(body, fontSize = 15.5.sp, lineHeight = 26.sp,
+          color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(14.dp))
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(7.dp),
+          modifier = Modifier.align(Alignment.CenterHorizontally),
+        ) {
+          steps.indices.forEach { i ->
+            Box(
+              Modifier.size(if (i == step) 26.dp else 9.dp, 9.dp)
+                .clip(RoundedCornerShape(50))
+                .background(
+                  if (i == step) Color(0xFF16A34A)
+                  else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)))
+          }
+        }
+        Spacer(Modifier.height(14.dp))
+        Button(
+          onClick = { state.advanceTour() },
+          modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+          shape = RoundedCornerShape(16.dp),
+          colors = ButtonDefaults.buttonColors(
+            containerColor = Color(0xFF16A34A), contentColor = Color.White),
+        ) {
+          Text(if (step < steps.lastIndex) "التالي" else "إنهاء",
+            fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+        }
+      }
+    }
   }
 }
 
@@ -949,48 +995,31 @@ private fun ScreenEnter(content: @Composable () -> Unit) {
  */
 @Composable
 private fun appIntegrityOk(): Boolean {
-  val context = androidx.compose.ui.platform.LocalContext.current
-  return remember {
-    runCatching {
-      if (context.packageName != "com.iqra.app") return@runCatching false
-      val info = if (Build.VERSION.SDK_INT >= 28) {
-        context.packageManager.getPackageInfo(
-          context.packageName,
-          android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
-      } else {
-        @Suppress("DEPRECATION")
-        context.packageManager.getPackageInfo(
-          context.packageName,
-          android.content.pm.PackageManager.GET_SIGNATURES)
-      }
-      val certs = if (Build.VERSION.SDK_INT >= 28) {
-        info.signingInfo?.apkContentsSigners
-      } else {
-        @Suppress("DEPRECATION") info.signatures
-      }
-      val digest = certs?.firstOrNull()?.let {
-        java.security.MessageDigest.getInstance("SHA-256")
-          .digest(it.toByteArray())
-          .joinToString("") { b -> "%02x".format(b) }
-      }
-      digest == "587e5f390d5005b6a11951decb7edc32d1b3fad52ef96f7ade03577678d414a9"
-    }.getOrDefault(true) // فشل الفحص نفسه لا يقفل على شرعي
-  }
+  val context = LocalContext.current
+  return remember { Integrity.isOriginal(context) }
 }
 
 @Composable
 private fun TamperedScreen() {
+  val context = LocalContext.current
   Column(
     Modifier.fillMaxSize().padding(28.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.Center,
   ) {
-    Text("النسخة دي مش أصلية", fontSize = 24.sp,
+    Text("انت عملت حاجة غلط", fontSize = 24.sp,
       fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center,
       color = MaterialTheme.colorScheme.onSurface)
     Spacer(Modifier.height(12.dp))
-    Text("حمّل «إقرأ» الأصلي من الرابط الرسمي عشان حسابك وجواهرك يبقوا في أمان",
+    Text("النسخة دي مش أصلية، حمّل النسخة الأصلية عشان حسابك وجواهرك يبقوا في أمان",
       fontSize = 16.sp, textAlign = TextAlign.Center,
       color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Spacer(Modifier.height(24.dp))
+    Button(onClick = {
+      runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Api.BASE)))
+      }
+    }) { Text("حمّل النسخة الأصلية") }
   }
 }
+

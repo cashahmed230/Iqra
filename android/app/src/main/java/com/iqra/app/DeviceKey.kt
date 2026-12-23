@@ -51,11 +51,12 @@ object DeviceKey {
     Base64.encodeToString(keyPair().public.encoded, Base64.NO_WRAP)
 
   /** هيدرز التوقيع لهذا الريكوست، أو فاضية لو لسه ما اتسجلش */
-  fun signHeaders(method: String, path: String, body: String?): Map<String, String> {
+  fun signHeaders(method: String, path: String, body: String?,
+                  nonce: String = UUID.randomUUID().toString()):
+      Map<String, String> {
     if (!registered) return emptyMap()
     return runCatching {
       val ts = (System.currentTimeMillis() / 1000).toString()
-      val nonce = UUID.randomUUID().toString()
       val bodyHash = MessageDigest.getInstance("SHA-256")
         .digest((body ?: "").toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }

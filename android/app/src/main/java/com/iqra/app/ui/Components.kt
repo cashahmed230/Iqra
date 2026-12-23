@@ -244,6 +244,23 @@ fun GemIcon(modifier: Modifier = Modifier) {
   }
 }
 
+/** حجم خط يصغر تلقائيًا كل ما الرقم يكبر (مليون/عشرة مليون)
+ *  عشان الرقم ما يطلعش على مساحته ولا يدخل في اللي جنبه. */
+fun autoNumberSp(text: String, base: Float, min: Float = 8f, shift: Int = 0): Float {
+  val len = text.length + shift
+  val factor = when {
+    len <= 6 -> 1f
+    len == 7 -> 0.88f
+    len == 8 -> 0.78f
+    len == 9 -> 0.68f
+    len == 10 -> 0.60f
+    len == 11 -> 0.53f
+    len == 12 -> 0.47f
+    else -> 0.42f
+  }
+  return (base * factor).coerceAtLeast(min)
+}
+
 @Composable
 fun GemCounter(gems: Long, modifier: Modifier = Modifier) {
   var shown by remember { mutableLongStateOf(gems) }
@@ -270,7 +287,9 @@ fun GemCounter(gems: Long, modifier: Modifier = Modifier) {
   ) {
     GemIcon(Modifier.size(24.dp))
     Spacer(Modifier.width(6.dp))
-    Text(fmt(shown), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = Color.White)
+    Text(fmt(shown), fontWeight = FontWeight.ExtraBold,
+      fontSize = autoNumberSp(fmt(shown), 16f).sp, color = Color.White,
+      maxLines = 1, softWrap = false)
   }
 }
 
@@ -376,8 +395,9 @@ fun LevelBadge(
             Text("LV", fontWeight = FontWeight.ExtraBold, fontSize = (11 * scale).sp,
                 color = Color.White, style = shadow)
             Spacer(Modifier.width((3 * scale).dp))
-            Text(fmt(level), fontWeight = FontWeight.ExtraBold, fontSize = (15 * scale).sp,
-                color = Color.White, style = shadow)
+            Text(fmt(level), fontWeight = FontWeight.ExtraBold,
+                fontSize = (autoNumberSp(fmt(level), 15f, 8f, shift = 2) * scale).sp,
+                color = Color.White, style = shadow, maxLines = 1, softWrap = false)
             Spacer(Modifier.width((3 * scale).dp))
             // نجمة فخمة في ميدالية ذهبية صغيرة تليق بالبروفايل
             Box(
@@ -393,7 +413,8 @@ fun LevelBadge(
             }
             Spacer(Modifier.weight(1f))
             Text(fmt(remaining), fontWeight = FontWeight.ExtraBold,
-                fontSize = (10 * scale).sp, color = Color.White, style = shadow)
+                fontSize = (autoNumberSp(fmt(remaining), 10f, 7f) * scale).sp,
+                color = Color.White, style = shadow, maxLines = 1, softWrap = false)
         }
       }
       }
@@ -518,7 +539,7 @@ fun FramedAvatar(name: String, imageUrl: String? = null, rank: Long = 0, size: I
       contentAlignment = Alignment.Center,
     ) {
       if (url != null) {
-        NetImage(url, Modifier.fillMaxSize().clip(CircleShape))
+        NetImage(url, Modifier.fillMaxSize().clip(CircleShape), fallbackText = name.take(1).uppercase())
       } else {
         Text(name.take(1).uppercase(), color = Color.White,
           fontWeight = FontWeight.Bold, fontSize = (diameter / 2.4f).sp)
@@ -652,7 +673,7 @@ fun Press3DButton(
 
 /** صورة من النت مع كاش على الجهاز (من غير مكتبات تقيلة) */
 @Composable
-fun NetImage(url: String, modifier: Modifier = Modifier) {
+fun NetImage(url: String, modifier: Modifier = Modifier, fallbackText: String = "") {
   val context = LocalContext.current
   var bitmap by androidx.compose.runtime.remember(url) {
     androidx.compose.runtime.mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
@@ -666,6 +687,17 @@ fun NetImage(url: String, modifier: Modifier = Modifier) {
           val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
           conn.connectTimeout = 15_000
           conn.readTimeout = 20_000
+          // هيدرز التطبيق لروابط خادمنا بس (صورة البروفايل المرفوعة
+          // كانت بتترفض 426/403 من غيرها فما ظهرتش أبدًا 1.0.47)،
+          // ومفيش بصمة ولا توكن كابتشا يتسرب لخادم خارجي
+          if (url.startsWith(com.iqra.app.data.Api.BASE)) {
+            conn.setRequestProperty("X-App-Version",
+              com.iqra.app.data.Api.appVersion)
+            conn.setRequestProperty("X-App-Cert-Sha256",
+              com.iqra.app.Integrity.certSha256())
+            com.iqra.app.RecaptchaPool.cachedHourlyToken()
+              ?.let { conn.setRequestProperty("X-Recaptcha-Token", it) }
+          }
           if (conn.responseCode !in 200..299) { conn.disconnect(); return false }
           // كتابة ذرية: إغلاق مفاجئ أثناء التنزيل لا يسيب صورة نصف
           // محملة في الكاش تظهر مكسورة/فاضية في كل دخول بعد كده
@@ -704,7 +736,9 @@ fun NetImage(url: String, modifier: Modifier = Modifier) {
   } else {
     Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant),
       contentAlignment = Alignment.Center) {
-      Icon(Icons.Rounded.Image, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(32.dp))
+      if (fallbackText.isNotBlank()) Text(fallbackText, color = Color.White,
+        fontWeight = FontWeight.Bold, fontSize = 20.sp)
+      else Icon(Icons.Rounded.Image, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(32.dp))
     }
   }
 }

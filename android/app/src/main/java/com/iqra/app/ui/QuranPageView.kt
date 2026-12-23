@@ -105,14 +105,15 @@ fun QuranPageView(
     playingReciter: Boolean,
     mushafDark: Boolean,
     shape: String = "emerald",
+    font: String = "uthmanic",
     extrasReady: Int,
     modifier: Modifier = Modifier,
     onFontFailed: () -> Unit,
 ) {
     val context = LocalContext.current
     // تحقق فعلي من تحميل الخط على الجهاز قبل الاعتماد عليه
-    val pageFont = quranFontFor(shape)
-    val fontOk = remember(shape) {
+    val pageFont = quranFontById(font)
+    val fontOk = remember(font) {
         runCatching {
             ResourcesCompat.getFont(context, R.font.uthmanic_hafs) != null
         }.getOrDefault(false)

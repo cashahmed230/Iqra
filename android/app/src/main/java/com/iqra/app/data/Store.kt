@@ -117,6 +117,14 @@ class Store(context: Context) {
     set(v) { prefs.edit().putString("shape", v).commit() }
 
   // داكن المصحف فقط، منفصل عن داكن التطبيق، افتراضيه متعطل
+  var language: String
+    get() = safeString("language")?.takeIf { it == "en" } ?: "ar"
+    set(v) { prefs.edit().putString("language", v).commit() }
+
+  var font: String
+    get() = safeString("font")?.takeIf { it.isNotBlank() } ?: "uthmanic"
+    set(v) { prefs.edit().putString("font", v).commit() }
+
   var mushafDark: Boolean
     get() = safeBoolean("mushaf_dark", false)
     set(v) { prefs.edit().putBoolean("mushaf_dark", v).commit() }
@@ -125,6 +133,35 @@ class Store(context: Context) {
   var reminderEnabled: Boolean
     get() = safeBoolean("reminder_enabled", true)
     set(v) { prefs.edit().putBoolean("reminder_enabled", v).commit() }
+
+  // مهمة مجدولة من الأدمن: تذكير يومي عشوائي جوه مدى ساعات
+  var scheduledReminderEnabled: Boolean
+    get() = safeBoolean("sched_reminder_enabled", false)
+    set(v) { prefs.edit().putBoolean("sched_reminder_enabled", v).commit() }
+  var scheduledReminderTitle: String
+    get() = safeString("sched_reminder_title") ?: "قيام الليل"
+    set(v) { prefs.edit().putString("sched_reminder_title", v).commit() }
+  var scheduledReminderBody: String
+    get() = safeString("sched_reminder_body") ?: ""
+    set(v) { prefs.edit().putString("sched_reminder_body", v).commit() }
+  var scheduledReminderStartHour: Int
+    get() = safeInt("sched_reminder_start", 1).coerceIn(0, 23)
+    set(v) { prefs.edit().putInt("sched_reminder_start", v.coerceIn(0, 23)).commit() }
+  var scheduledReminderEndHour: Int
+    get() = safeInt("sched_reminder_end", 5).coerceIn(0, 23)
+    set(v) { prefs.edit().putInt("sched_reminder_end", v.coerceIn(0, 23)).commit() }
+  var scheduledReminderNextMs: Long
+    get() = runCatching { prefs.getLong("sched_reminder_next", 0L) }.getOrDefault(0L)
+    set(v) { prefs.edit().putLong("sched_reminder_next", v).commit() }
+
+  // مهام مجدولة متعددة (أحمد 1.0.48): قائمة JSON من الخادم،
+  // وموعد كل مهمة الجاي محفوظ بمعرفها فما يتغيرش مع كل فتح
+  var scheduledTasksJson: String
+    get() = safeString("sched_tasks_json") ?: ""
+    set(v) { prefs.edit().putString("sched_tasks_json", v).commit() }
+  var scheduledTaskNextJson: String
+    get() = safeString("sched_task_next_json") ?: "{}"
+    set(v) { prefs.edit().putString("sched_task_next_json", v).commit() }
 
   var reminderIntervalHours: Int
     get() = safeInt("reminder_interval_hours", 1).coerceIn(1, 24)
@@ -195,21 +232,33 @@ class Store(context: Context) {
     prefs.edit().putString("cache_$key", value?.toString()).apply()
   }
 
+  // seen/read مربوطين بالحساب (أحمد 1.0.49): تبديل حساب على نفس
+  // الجهاز كان بيورّث seen الأول فإشعارات التاني تتبتلع صامتًا.
+  private fun acctKey(base: String): String =
+    base + "_" + (username ?: "guest")
+
   fun seenBroadcastIds(): MutableSet<String> =
-    safeStringSet("seen_broadcasts")
+    safeStringSet(acctKey("seen_broadcasts"))
 
   fun markBroadcastSeen(id: String) {
+    if (id.isBlank()) return
     val s = seenBroadcastIds(); s.add(id)
-    prefs.edit().putStringSet("seen_broadcasts", s).apply()
+    prefs.edit().putStringSet(acctKey("seen_broadcasts"), s).commit()
   }
 
   fun readBroadcastIds(): MutableSet<String> =
-    safeStringSet("read_broadcasts")
+    safeStringSet(acctKey("read_broadcasts"))
 
   fun markBroadcastRead(id: String) {
+    if (id.isBlank()) return
     val s = readBroadcastIds(); s.add(id)
-    prefs.edit().putStringSet("read_broadcasts", s).apply()
+    prefs.edit().putStringSet(acctKey("read_broadcasts"), s).commit()
   }
+
+  /** أول تجهيز صامت للإذاعات العامة القديمة، مرة لكل حساب */
+  var broadcastsPrimed: Boolean
+    get() = safeBoolean(acctKey("broadcasts_primed"), false)
+    set(v) { prefs.edit().putBoolean(acctKey("broadcasts_primed"), v).commit() }
 
   // قفل واحد لمخزن الإتمامات المعلقة: خيوط الإرسال والواجهة لا تتسابق
   private val pendingLock = Any()
@@ -294,8 +343,25 @@ class Store(context: Context) {
     return if (s in 1..114 && a in 1..AYAH_COUNTS[s - 1] && k >= 1) Triple(s, a, k) else null
   }
 
+  /** موضع الكلمة داخل الآية (أحمد 1.0.30): يتحفظ فورًا على القرص
+   *  فالخروج والدخول يكمل عند نفس الكلمة مش أول الآية. */
+  fun saveWordProgress(username: String, surah: Int, ayah: Int, khatma: Int, word: Int) {
+    if (username.isBlank()) return
+    prefs.edit().putString("word_user", username)
+      .putInt("word_surah", surah).putInt("word_ayah", ayah)
+      .putInt("word_khatma", khatma).putInt("word_index", word.coerceAtLeast(0))
+      .commit()
+  }
+  fun loadWordProgress(username: String, surah: Int, ayah: Int, khatma: Int): Int {
+    if (safeString("word_user") != username) return 0
+    if (safeInt("word_surah", 0) != surah || safeInt("word_ayah", 0) != ayah ||
+      safeInt("word_khatma", 1) != khatma) return 0
+    return safeInt("word_index", 0).coerceAtLeast(0)
+  }
+
   fun clearSession() {
     val e = prefs.edit().remove("token").remove("username").remove("me_json")
+      .remove("broadcasts_json")
       .remove("progress_user").remove("progress_surah")
       .remove("progress_ayah").remove("progress_khatma")
     // كاش الشاشات بتاع الحساب ده (ترتيب/أدمن/سحوبات) ما يفضلش لحساب تاني

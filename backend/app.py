@@ -17,7 +17,7 @@ import secrets
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 from zoneinfo import ZoneInfo
 
 from bson import ObjectId
@@ -32,7 +32,9 @@ from pydantic import BaseModel, Field
 
 BASE = Path(__file__).resolve().parent
 CAIRO = ZoneInfo("Africa/Cairo")
-VERSION = "1.0.34"
+VERSION = "1.0.49"
+PUBLIC_DOWNLOAD_URL = os.environ.get(
+    "PUBLIC_DOWNLOAD_URL", "https://ahmedhassn5513-iqra.hf.space/").strip()
 
 MONGODB_URI = os.environ.get("MONGODB_URI", "")
 JWT_SECRET = os.environ.get("JWT_SECRET", "")
@@ -40,8 +42,15 @@ ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "ahmedhassn5566").strip().lowe
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 # كابتشا Cloudflare Turnstile مخفية (أحمد 1.0.25): المفاتيح من
 # أسرار الخادم فقط؛ بلا مفاتيح النظام نايم ولا يدعي حماية.
-TURNSTILE_SITEKEY = os.environ.get("TURNSTILE_SITEKEY", "").strip()
-TURNSTILE_SECRET = os.environ.get("TURNSTILE_SECRET", "").strip()
+TURNSTILE_SITEKEY = os.environ.get("TURNSTILE_SITE_KEY") or os.environ.get("TURNSTILE_SITEKEY", "").strip()
+TURNSTILE_SECRET = os.environ.get("TURNSTILE_SECRET_KEY", "") or os.environ.get("TURNSTILE_SECRET", "").strip()
+# كابتشا Google reCAPTCHA v3 مخفية (أحمد 1.0.47، تجربة بدل
+# Cloudflare اللي فرّغت الترتيب والمستخدمين): المفاتيح من أسرار
+# الخادم فقط. بلا مفاتيح النظام نايم تمامًا: مفيش توكن مطلوب
+# ومفيش حجب، فالترتيب والأدمن يشتغلوا. Cloudflare تمويه غير
+# مفعل: ما فيش حارسها ولا توكنها في أي ريكوست.
+RECAPTCHA_SITEKEY = os.environ.get("RECAPTCHA_SITE_KEY", "").strip()
+RECAPTCHA_SECRET = os.environ.get("RECAPTCHA_SECRET_KEY", "").strip()
 
 # folder = النسخة الخفيفة الأسرع (64/40kbps حيث وُجدت وتُحقّق منها
 # فعليًا بأول وآخر آية — دراسة 04)، hq نسخة أعلى على EveryAyah،
@@ -81,14 +90,26 @@ DEFAULT_SETTINGS = {
     "registration_enabled": True,
     "maintenance_mode": False,
     "maintenance_message": "بنعمل صيانة سريعة، ارجع لنا كمان شوية يا بطل",
-    "min_accuracy": 0.01,
-    "daily_gem_cap": 0,  # صفر = بلا حد أقصى لجواهر اليوم
+    "min_accuracy": 0.9,
+    "daily_gem_cap": 0,  # صفر/فاضي في الأدمن = بلا حد يومي، الناس تجمع براحتها (أحمد 1.0.46)
     "gems_per_egp": 5000,
     "min_withdraw_gems": 25000,
     "level_gems": 10000,
     "earning_enabled": True,
     "daily_withdraw_egp_limit": 50,  # حد سحب الشخص في اليوم بالجنيه، صفر = بلا حد
     "max_accounts_per_device": 1,
+    "support_whatsapp": "01000000000",  # رقم واتساب الدعم، الأدمن يغيّره في أي وقت
+    # مهمة مجدولة (أحمد 1.0.46): تذكير يومي عشوائي جوه مدى ساعات
+    "scheduled_reminder_enabled": False,
+    "scheduled_reminder_title": "قيام الليل",
+    "scheduled_reminder_body": "قوم صلّي ركعتين واقرأ وردك، ربنا يتقبل منك",
+    "scheduled_reminder_start_hour": 1,
+    "scheduled_reminder_end_hour": 5,
+    # مهام مجدولة متعددة (أحمد 1.0.48): الأدمن يضيف ويحذف ويكتب
+    # براحته، وكل مهمة ليها مفتاحها ومدى ساعاتها صباحي/مسائي.
+    # القائمة الفاضية هنا افتراضي بس؛ المهمة القديمة الواحدة بتتهاجر
+    # لقائمة من عنصر واحد عند القراءة لو مفيش قائمة محفوظة.
+    "scheduled_tasks": [],
 }
 
 # ---------------- بيانات القرآن ----------------
@@ -247,16 +268,202 @@ if db is None and client is not None:
 if client is not None and db is not None and db.name in ("admin", "test", ""):
     db = client["iqra"]
 
-app = FastAPI(title="إقرأ", version=VERSION)
+app = FastAPI(title="إقرأ", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(GZipMiddleware, minimum_size=400)
+
+
+class EncryptedEnvelopeMiddleware:
+    """تشفير جسم الريكوست والرد AES-256-GCM (أحمد 1.0.48).
+
+    طبقة فوق HTTPS: التطبيق يبعت {"enc": base64(iv+ciphertext)}
+    بهيدر X-Enc: aesgcm1، والرد يرجع بنفس الشكل. المفتاح مشتق
+    من توكن الجلسة نفسه فالخادم والتطبيق بس اللي يعرفوه، وIV
+    عشوائي كل ريكوست فالجسم ما يتكررش شكله أبدًا، وAAD مربوط
+    بالطريقة والمسار وnonce الجهاز فالجسم ما يتنقلش لريكوست
+    تاني. بلا هيدر التشفير الريكوست يعدي عادي (صحة/إعدادات/
+    دخول جوجل/صورة بروفايل)، فمفيش كسر لأي مسار قائم.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = {k.decode("latin-1").lower(): v.decode("latin-1")
+                   for k, v in scope.get("headers", [])}
+        auth = headers.get("authorization", "")
+        if auth.lower().startswith("bearer ") and scope.get("path", "").startswith("/api/") \
+                and headers.get("x-enc") != "aesgcm1":
+            # كل ريكوست مسجل لازم مشفر (إصلاح 1.0.49): مفيش سقوط
+            # صامت لنص عادي لو التشفير فشل في التطبيق
+            payload = json.dumps(
+                {"detail": "طلبك ما اتأكدش، حاول تاني"},
+                ensure_ascii=False).encode()
+            await send({"type": "http.response.start", "status": 403,
+                        "headers": [(b"content-type", b"application/json; charset=utf-8"),
+                                    (b"content-length", str(len(payload)).encode())]})
+            await send({"type": "http.response.body", "body": payload})
+            return
+        if (headers.get("x-enc") != "aesgcm1"
+                or not auth.lower().startswith("bearer ")):
+            await self.app(scope, receive, send)
+            return
+        token = auth[7:].strip()
+        key = hashlib.sha256(
+            f"iqra-enc-v1:{token}".encode()).digest()
+        raw_path = scope.get("raw_path") or scope.get("path", "").encode()
+        path = raw_path.decode("latin-1")
+        if scope.get("query_string"):
+            path += "?" + scope["query_string"].decode("latin-1")
+        aad = (f"{scope.get('method', '')}\n{path}\n"
+               f"{headers.get('x-device-nonce', '')}").encode()
+        # قراءة الجسم المشفر وفكه قبل الراوتر
+        body = b""
+        while True:
+            message = await receive()
+            if message["type"] == "http.request":
+                body += message.get("body", b"")
+                if not message.get("more_body"):
+                    break
+            elif message["type"] == "http.disconnect":
+                break
+        if body:
+            try:
+                from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+                blob = base64.b64decode(json.loads(body)["enc"])
+                plain = AESGCM(key).decrypt(blob[:12], blob[12:], aad)
+            except Exception:
+                payload = json.dumps(
+                    {"detail": "طلبك ما اتأكدش، حاول تاني"},
+                    ensure_ascii=False).encode()
+                await send({"type": "http.response.start", "status": 403,
+                            "headers": [
+                                (b"content-type",
+                                 b"application/json; charset=utf-8"),
+                                (b"content-length",
+                                 str(len(payload)).encode())]})
+                await send({"type": "http.response.body", "body": payload})
+                return
+        else:
+            plain = b""
+        sent = False
+
+        async def replay():
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {"type": "http.request", "body": plain,
+                        "more_body": False}
+            return {"type": "http.disconnect"}
+
+        # بلا gzip على JSON المشفر: ضغط النص المشفر ما بيكسبش حاجة
+        scope = dict(scope)
+        scope["headers"] = [
+            (k, v) for k, v in scope.get("headers", [])
+            if k.lower() not in (b"accept-encoding", b"content-length")]
+        scope["headers"].append(
+            (b"content-length", str(len(plain)).encode()))
+        # التقاط الرد وتشفيره قبل ما يطلع
+        start = None
+        chunks = []
+
+        async def capture(message):
+            nonlocal start
+            if message["type"] == "http.response.start":
+                start = message
+            elif message["type"] == "http.response.body":
+                chunks.append(message.get("body", b""))
+
+        await self.app(scope, replay, capture)
+        resp_body = b"".join(chunks)
+        resp_headers = [(k, v) for k, v in start.get("headers", [])
+                        if k.lower() not in (b"content-length",
+                                             b"content-encoding")]
+        ctype = dict((k.lower(), v) for k, v in resp_headers).get(
+            b"content-type", b"")
+        if b"application/json" in ctype or not resp_body:
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+            iv = os.urandom(12)
+            blob = iv + AESGCM(key).encrypt(
+                iv, resp_body or b"{}", aad + b"\nresponse")
+            payload = json.dumps(
+                {"enc": base64.b64encode(blob).decode()}).encode()
+            resp_headers = [(k, v) for k, v in resp_headers
+                            if k.lower() != b"content-type"]
+            resp_headers += [
+                (b"content-type", b"application/json; charset=utf-8"),
+                (b"x-enc-response", b"aesgcm1"),
+                (b"content-length", str(len(payload)).encode())]
+            await send({"type": "http.response.start",
+                        "status": start["status"],
+                        "headers": resp_headers})
+            await send({"type": "http.response.body", "body": payload})
+        else:
+            resp_headers.append(
+                (b"content-length", str(len(resp_body)).encode()))
+            await send({"type": "http.response.start",
+                        "status": start["status"],
+                        "headers": resp_headers})
+            await send({"type": "http.response.body", "body": resp_body})
+
+
+app.add_middleware(EncryptedEnvelopeMiddleware)
 
 # ---- توقيع ريكوستات الجهاز (أحمد 1.0.25): EC P-256 + منع إعادة ----
 _SIGN_EXEMPT = {"/api/health", "/api/config", "/health",
-                "/api/auth/login", "/api/auth/register",
+                "/api/auth/google",
                 "/api/me/device-key"}
 
 _device_key_cache: dict = {}   # username -> (pub, expires_at)
-_seen_nonces: dict = {}        # digest -> expires_at (منع إعادة، بلا رحلة قاعدة بيانات)
+_seen_nonces: dict = {}
+_login_hits: dict = {}   # حد محاولات دخول جوجل لكل IP        # digest -> expires_at (منع إعادة، بلا رحلة قاعدة بيانات)
+
+
+@app.middleware("http")
+async def app_integrity_guard(request: Request, call_next):
+    # حماية كسر التوقيع (أحمد 1.0.37): بصمة شهادة مش أصلية تترفض.
+    # حد صريح: البصمة بتتبعت من التطبيق، فنسخة معدلة على جهاز
+    # مروت ممكن تزورها؛ دي طبقة فوق توقيع الجهاز والكابتشا،
+    # ومفيش حماية مطلقة.
+    path = request.url.path
+    # صورة البروفايل المرفوعة عامة أصلًا وبتتجاب بـ<img>/NetImage
+    # من غير هيدرز تطبيق؛ إعفاؤها زي حارسَي التوقيع والكابتشا
+    # (سبب إن الصورة المرفوعة ما ظهرتش وفضلت الافتراضية 1.0.47)
+    if (path.startswith("/api/") and path not in ("/api/health", "/api/config")
+            and not (request.method == "GET" and "/avatar" in path)):
+        cert = request.headers.get("x-app-cert-sha256", "").strip().lower()
+        version = request.headers.get("x-app-version", "").strip()
+        def parts(x):
+            try: return tuple(int(i) for i in x.split("."))
+            except Exception: return (0,)
+        original = "0000000000000000000000000000000000000000000000000000000000000000"
+        if cert != original:
+            return JSONResponse(status_code=403, content={
+                "detail": "انت عملت حاجة غلط، حمّل النسخة الأصلية",
+                "tampered": True})
+    return await call_next(request)
+
+@app.middleware("http")
+async def forced_update_guard(request: Request, call_next):
+    # تحديث إجباري: نسخة أقدم من المنشورة تتقفل (البيانات محفوظة)
+    v = request.headers.get("x-app-version", "").strip()
+    if (request.url.path.startswith("/api/")
+            and request.url.path not in ("/api/health", "/api/config")
+            and not (request.method == "GET" and "/avatar" in request.url.path)):
+        def parts(x):
+            try:
+                t = tuple(int(i) for i in x.split("."))
+                return t + (0,) * (3 - len(t))
+            except Exception: return (0, 0, 0)
+        # نفس الإصدار الحالي بس يدخل، أي قديم أو مختلف يقف إجباري
+        if parts(v) != parts(VERSION):
+            return JSONResponse({"detail": "تم تحديث التطبيق، حدّث التطبيق",
+                                 "update_required": True, "version": VERSION},
+                                status_code=426)
+    return await call_next(request)
+
 
 @app.middleware("http")
 async def device_signature_guard(request: Request, call_next):
@@ -277,7 +484,8 @@ async def device_signature_guard(request: Request, call_next):
         pub = (user or {}).get("device_public_key")
         _device_key_cache[username] = (pub, time.time() + 300)
     if not pub:
-        return await call_next(request)  # لسه ما سجلش مفتاحه
+        return JSONResponse(status_code=403, content={
+            "detail": "طلبك ما اتأكدش، سجّل دخولك تاني", "device_key_required": True})
     ts = request.headers.get("x-device-timestamp", "")
     nonce = request.headers.get("x-device-nonce", "")
     signature = request.headers.get("x-device-signature", "")
@@ -286,7 +494,11 @@ async def device_signature_guard(request: Request, call_next):
     # كاملًا بعلامة الاستفهام (?period=daily) والخادم كان بيتحقق من
     # المسار بس، فكل طلب فيه استعلام اترفض 403 والشاشة فضلت فاضية.
     # التحقق دلوقتي على نفس اللي اتوقّع: المسار + الاستعلام كاملًا.
-    full_path = path + (("?" + request.url.query) if request.url.query else "")
+    # التطبيق بيوقّع المسار المشفّر زي ما هو (%40 في البريد)؛ التحقق
+    # على raw_path الخام مش path المفكوك، وإلا طلبات الأدمن على
+    # مستخدم ببريده بتترفض 403 بصمت (سبب 1.0.40)
+    raw = request.scope.get("raw_path") or path.encode()
+    full_path = raw.decode("latin-1") + (("?" + request.url.query) if request.url.query else "")
     ok = False
     try:
         if abs(time.time() - int(ts)) <= 300 and nonce and signature:
@@ -312,6 +524,20 @@ async def device_signature_guard(request: Request, call_next):
                 else:
                     _seen_nonces[digest] = now_ts + 360
                     ok = True
+                    # نفس الريكوست ما يتعادش حتى بعد إعادة تشغيل
+                    # الخادم: بصمة النونس محفوظة بفهرس فريد؛ خطأ
+                    # قاعدة عابر ما يقفلش الاستخدام (الذاكرة شغالة)
+                    # الحفظ في القاعدة للإجراءات المغيّرة بس؛ طلبات
+                    # القراءة (استطلاع/ترتيب) منع إعادتها في الذاكرة
+                    # فلا رحلة قاعدة بيانات تبطئ كل فحص (أحمد 1.0.49)
+                    if request.method not in ("GET", "HEAD", "OPTIONS"):
+                        try:
+                            await db.request_nonces.insert_one(
+                                {"_id": digest, "used_at": now()})
+                        except DuplicateKeyError:
+                            ok = False
+                        except Exception:
+                            pass
             except InvalidSignature:
                 ok = False
     except Exception:
@@ -321,55 +547,118 @@ async def device_signature_guard(request: Request, call_next):
             "detail": "طلبك ما اتأكدش، حاول تاني"})
     return await call_next(request)
 
-# ---- حماية Turnstile: توكن مخفي جديد لكل ريكوست، لمرة واحدة ----
-_TURNSTILE_EXEMPT = {"/api/health", "/api/config", "/health"}
+# ---- حماية reCAPTCHA: توكن ساعي لكل مستخدم في كل ريكوست ----
+# Cloudflare Turnstile اتشالت خالص في 1.0.47 (تمويه غير مفعل،
+# مفيش حارس ولا توكن) لأنها رجّعت فراغ الترتيب والمستخدمين.
+# التجربة دلوقتي Google reCAPTCHA v3 مخفية: توكن واحد لكل
+# مستخدم يتجدد كل ساعة وبيتبعت في كل ريكوست، والخادم يتحقق
+# منه عند Google أول مرة بس (التوكن أصلًا لمرة واحدة ودقيقتين)
+# ويربط بصمته بالمستخدم ساعة كاملة، فطلبات الفتح المتوازية ما
+# تفرّغش الشاشات وكوتا Google ما تخلصش (تحقق واحد/مستخدم/ساعة).
+# بلا مفاتيح Google على الخادم: مفيش حجب خالص. المعفي بوابات
+# الإقلاع بس: صحة/إعدادات/دخول جوجل/تسجيل مفتاح الجهاز.
+_RECAPTCHA_EXEMPT_PATHS = {"/api/health", "/api/config",
+                           "/api/auth/google", "/api/me/device-key"}
+_recaptcha_locks: dict = {}
+_recaptcha_locks_guard = asyncio.Lock()
 
-def _siteverify(token: str, remoteip: str) -> bool:
+
+async def _recaptcha_lock(digest: str):
+    async with _recaptcha_locks_guard:
+        lock = _recaptcha_locks.get(digest)
+        if lock is None:
+            if len(_recaptcha_locks) > 5000:
+                _recaptcha_locks.clear()
+            lock = asyncio.Lock()
+            _recaptcha_locks[digest] = lock
+        return lock
+
+
+def _recaptcha_siteverify(token: str, remoteip: str) -> bool:
     import urllib.parse, urllib.request
     data = urllib.parse.urlencode({
-        "secret": TURNSTILE_SECRET, "response": token,
+        "secret": RECAPTCHA_SECRET, "response": token,
         "remoteip": remoteip or "",
     }).encode()
     req = urllib.request.Request(
-        "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+        "https://www.google.com/recaptcha/api/siteverify",
         data=data, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=8) as r:
-            return bool(json.load(r).get("success"))
-    except Exception:
+            data = json.load(r)
+            ok = bool(data.get("success"))
+            score = data.get("score")
+            if ok and isinstance(score, (int, float)) and score < 0.5:
+                ok = False
+            if ok and data.get("action") not in (None, "iqra_app"):
+                ok = False
+            if not ok:
+                print("recaptcha reject:", data.get("error-codes"),
+                      data.get("score"), data.get("action"), flush=True)
+            return ok
+    except Exception as e:
+        print("recaptcha verify error:", type(e).__name__, flush=True)
         return False
 
+
 @app.middleware("http")
-async def turnstile_guard(request: Request, call_next):
+async def recaptcha_guard(request: Request, call_next):
     path = request.url.path
-    if (not TURNSTILE_SECRET or request.method == "OPTIONS"
-            or path in _TURNSTILE_EXEMPT or not path.startswith("/api/")
+    if (not (RECAPTCHA_SECRET and RECAPTCHA_SITEKEY)
+            or request.method == "OPTIONS" or not path.startswith("/api/")
+            or path in _RECAPTCHA_EXEMPT_PATHS
             or (request.method == "GET" and "/avatar" in path)):
         return await call_next(request)
-    token = (request.headers.get("x-turnstile-token") or "").strip()
-    if not token or len(token) > 2048:
+    token = request.headers.get("x-recaptcha-token", "").strip()
+    if not token or len(token) > 4096:
         return JSONResponse(status_code=403, content={
-            "detail": "طلبك ما اتأكدش، حاول تاني"})
-    # إعادة نفس التوكن خطأ وما يكملش خالص: بصمته تتسجل قبل التحقق
+            "detail": "طلبك ما اتأكدش، حاول تاني", "captcha_required": True})
     digest = hashlib.sha256(token.encode()).hexdigest()
+    auth = request.headers.get("authorization", "")
+    owner = parse_token(auth[7:].strip()) if auth.lower().startswith("bearer ") else None
     try:
-        await db.turnstile_used.insert_one(
-            {"_id": digest, "used_at": now()})
-    except DuplicateKeyError:
-        return JSONResponse(status_code=403, content={
-            "detail": "طلبك ما اتأكدش، حاول تاني"})
+        existing = await db.recaptcha_sessions.find_one({"_id": digest})
     except Exception:
-        return JSONResponse(status_code=403, content={
-            "detail": "طلبك ما اتأكدش، حاول تاني"})
-    ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() \
-        or (request.client.host if request.client else "")
-    if not await asyncio.to_thread(_siteverify, token, ip):
-        return JSONResponse(status_code=403, content={
-            "detail": "طلبك ما اتأكدش، حاول تاني"})
+        existing = None
+    if existing and existing.get("expires_at") and existing["expires_at"] > now():
+        bound = existing.get("owner")
+        if bound and owner and bound != owner:
+            return JSONResponse(status_code=403, content={
+                "detail": "طلبك ما اتأكدش، حاول تاني", "captcha_required": True})
+        if owner and not bound:
+            try:
+                await db.recaptcha_sessions.update_one(
+                    {"_id": digest}, {"$set": {"owner": owner}})
+            except Exception:
+                pass
+        return await call_next(request)
+    async with await _recaptcha_lock(digest):
+        try:
+            existing = await db.recaptcha_sessions.find_one({"_id": digest})
+        except Exception:
+            existing = None
+        if existing and existing.get("expires_at") and existing["expires_at"] > now():
+            bound = existing.get("owner")
+            if bound and owner and bound != owner:
+                return JSONResponse(status_code=403, content={
+                    "detail": "طلبك ما اتأكدش، حاول تاني", "captcha_required": True})
+            return await call_next(request)
+        ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() \
+            or (request.client.host if request.client else "")
+        if not await asyncio.to_thread(_recaptcha_siteverify, token, ip):
+            return JSONResponse(status_code=403, content={
+                "detail": "طلبك ما اتأكدش، حاول تاني", "captcha_required": True})
+        try:
+            await db.recaptcha_sessions.update_one(
+                {"_id": digest},
+                {"$set": {"owner": owner, "expires_at": now() + timedelta(hours=1)}},
+                upsert=True)
+        except Exception:
+            pass
     return await call_next(request)
 
 
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=["https://ahmedhassn5513-iqra.hf.space"], allow_methods=["GET","POST","PUT","DELETE"], allow_headers=["Authorization","Content-Type","X-App-Version","X-App-Cert-Sha256","X-Turnstile-Token","X-Recaptcha-Token","X-Device-Timestamp","X-Device-Nonce","X-Device-Signature","X-Enc"])
 
 
 def now() -> datetime:
@@ -440,6 +729,7 @@ class SettingsIn(BaseModel):
     shape: str | None = None
     reciter: str | None = None
     mushaf_dark: bool | None = None
+    font: str | None = None
 
 
 class CompleteIn(BaseModel):
@@ -498,13 +788,43 @@ class BroadcastIn(BaseModel):
     image_url: str = Field(default="", max_length=500)
     link_url: str = Field(default="", max_length=500)
     duration: str = "forever"  # hour | day | month | forever
-    target_username: str = Field(default="", max_length=30)
+    target_username: str = Field(default="", max_length=254)
 
 
 # ---------------- مساعدات ----------------
 _settings_cache: dict | None = None
 _settings_cache_at: float = 0.0
 _SETTINGS_TTL_S = 30.0
+
+
+def sanitize_scheduled_tasks(raw) -> list:
+    """مهام مجدولة متعددة (أحمد 1.0.48): قائمة نظيفة بحد أقصى 50،
+    كل مهمة عنوان ونص ومدى ساعات 0-23 ومفتاح تشغيل خاص بيها."""
+    tasks = []
+    if not isinstance(raw, list):
+        return tasks
+    seen_ids = set()
+    for item in raw[:50]:
+        if not isinstance(item, dict):
+            continue
+        task_id = str(item.get("id") or "").strip()[:64]
+        if not task_id or task_id in seen_ids:
+            task_id = secrets.token_urlsafe(9)
+        seen_ids.add(task_id)
+        def _hour(key, default):
+            try:
+                return max(0, min(23, int(item.get(key, default))))
+            except Exception:
+                return default
+        tasks.append({
+            "id": task_id,
+            "title": str(item.get("title") or "").strip()[:80],
+            "body": str(item.get("body") or "").strip()[:300],
+            "start_hour": _hour("start_hour", 1),
+            "end_hour": _hour("end_hour", 5),
+            "enabled": bool(item.get("enabled", True)),
+        })
+    return tasks
 
 
 async def get_settings() -> dict:
@@ -516,6 +836,28 @@ async def get_settings() -> dict:
     merged = dict(DEFAULT_SETTINGS)
     if doc:
         merged.update({k: v for k, v in doc.items() if k != "_id"})
+    # أرضيات حماية لا تنزل عنها الإعدادات المحفوظة القديمة
+    try: merged["min_accuracy"] = max(0.8, min(1.0, float(merged.get("min_accuracy") or 0.9)))
+    except Exception: merged["min_accuracy"] = 0.9
+    # حد جواهر اليوم: صفر محفوظ = بلا حد فعليًا وما يرجعش 50000
+    # (كان ده سبب إن الخانة الفاضية ترجع 50,000 بعد الحفظ)
+    try: merged["daily_gem_cap"] = max(0, int(merged.get("daily_gem_cap") or 0))
+    except Exception: merged["daily_gem_cap"] = 0
+    # مهام مجدولة متعددة: لو مفيش قائمة محفوظة أصلًا، المهمة
+    # القديمة الواحدة (1.0.46) تتهاجر عنصرًا واحدًا بنفس قيمها؛
+    # قائمة محفوظة فاضية = الأدمن حذف الكل، ما ترجعش القديمة.
+    if doc is None or "scheduled_tasks" not in doc:
+        merged["scheduled_tasks"] = sanitize_scheduled_tasks([{
+            "id": "legacy-1",
+            "title": merged.get("scheduled_reminder_title") or "قيام الليل",
+            "body": merged.get("scheduled_reminder_body") or "",
+            "start_hour": merged.get("scheduled_reminder_start_hour", 1),
+            "end_hour": merged.get("scheduled_reminder_end_hour", 5),
+            "enabled": bool(merged.get("scheduled_reminder_enabled", False)),
+        }])
+    else:
+        merged["scheduled_tasks"] = sanitize_scheduled_tasks(
+            merged.get("scheduled_tasks"))
     _settings_cache, _settings_cache_at = merged, time.time()
     return dict(merged)
 
@@ -539,16 +881,35 @@ def egp_of(gems: int, settings: dict) -> float:
     return round(gems / per, 2)
 
 
-def avatar_url(username: str, version) -> str | None:
-    if not version:
-        return None
-    return f"/api/users/{username}/avatar?v={int(version)}"
+def avatar_url(username: str, version, google_picture: str = "") -> str | None:
+    # صورة رفعها المستخدم بنفسه الأول، وبعدها صورة حساب جوجل
+    # الافتراضية تلقائيًا (أحمد 1.0.46)، ولو مفيش الاتنين يظهر
+    # أول حرف من الاسم في التطبيق.
+    try:
+        version_int = int(version) if version else 0
+    except Exception:
+        version_int = 0
+    if version_int:
+        return f"/api/users/{quote(username, safe='')}/avatar?v={version_int}"
+    pic = (google_picture or "").strip()
+    return pic if pic.startswith("https://") else None
+
+
+def display_name_of(user: dict) -> str:
+    name = str(user.get("display_name") or user.get("name") or "").strip()
+    if name and name != user.get("username"):
+        return name[:40]
+    return str(user.get("username") or "").split("@")[0][:40]
 
 
 def public_user(user: dict, settings: dict) -> dict:
     level, progress = level_of(user.get("total_gems", 0), settings, user.get("level_bonus", 0))
     return {
         "username": user["username"],
+        "user_id": int(user.get("user_id") or 0),
+        "email": user.get("email") or user["username"],
+        "display_name": display_name_of(user),
+        "name": display_name_of(user),
         "gems": user.get("gems", 0),
         "total_gems": user.get("total_gems", 0),
         "level": level,
@@ -562,7 +923,7 @@ def public_user(user: dict, settings: dict) -> dict:
         "is_admin": bool(user.get("is_admin")),
         "is_moderator": bool(user.get("is_moderator")),
         "permissions": list(user.get("permissions") or []),
-        "avatar_url": avatar_url(user["username"], user.get("avatar_updated_at")),
+        "avatar_url": avatar_url(user["username"], user.get("avatar_updated_at"), user.get("google_picture", "")),
         "created_at": user.get("created_at").isoformat() if user.get("created_at") else None,
     }
 
@@ -617,7 +978,7 @@ async def current_user(request: Request) -> dict:
     except Exception:
         tok_dev = ""
     bound = user.get("bound_device") or ""
-    if tok_dev and bound and tok_dev != bound:
+    if bound and tok_dev != bound:
         raise HTTPException(401, "الحساب اتفتح على جهاز تاني، سجّل دخولك من جديد")
     return user
 
@@ -705,27 +1066,51 @@ async def startup():
          {"expireAfterSeconds": 3600, "name": "nonce_ttl"}),
         (db.turnstile_used, [("used_at", 1)],
          {"expireAfterSeconds": 86400, "name": "turnstile_ttl"}),
+        (db.turnstile_sessions, [("expires_at", 1)],
+         {"expireAfterSeconds": 0, "name": "turnstile_session_ttl"}),
+        (db.recaptcha_sessions, [("expires_at", 1)],
+         {"expireAfterSeconds": 0, "name": "recaptcha_session_ttl"}),
     ]
     for coll, keys, opts in index_specs:
         try:
             await coll.create_index(keys, **opts)
         except Exception:
             pass
-    if ADMIN_USERNAME and ADMIN_PASSWORD:
-        existing = await db.users.find_one({"_id": ADMIN_USERNAME})
-        if not existing:
-            await db.users.insert_one({
-                "_id": ADMIN_USERNAME, "username": ADMIN_USERNAME,
-                "password_hash": hash_password(ADMIN_PASSWORD),
-                "gems": 0, "total_gems": 0,
-                "position": {"surah": 1, "ayah": 1, "khatma": 1},
-                "settings": {"theme": "dark", "shape": "emerald", "reciter": "alafasy", "mushaf_dark": False},
-                "banned": False, "is_admin": True, "device_ids": [],
-                "created_at": now(), "last_seen": now(), "nonce": None,
-            })
-        elif not existing.get("is_admin"):
-            await db.users.update_one({"_id": ADMIN_USERNAME}, {"$set": {"is_admin": True}})
-
+    # بداية من الصفر بجوجل (أحمد 1.0.36): حذف مرة واحدة موثق لكل
+    # الحسابات وبياناتها والأدمن القديم، مع حفظ إعدادات البرنامج
+    # والكلمات والإعلانات (مجموعة settings وإذاعات عامة بلا مستخدم).
+    try:
+        _wipe = await db.settings.find_one({"_id": "google_reset_1_0_36"})
+        if not _wipe:
+            for _coll in (db.users, db.ledger, db.withdrawals, db.user_log,
+                          db.broadcast_reads, db.request_nonces):
+                await _coll.delete_many({})
+            await db.broadcasts.delete_many({"target_username": {"$ne": ""}})
+            await db.settings.update_one(
+                {"_id": "google_reset_1_0_36"},
+                {"$set": {"done_at": now()}}, upsert=True)
+    except Exception:
+        pass
+    # ID تسلسلي ثابت (أحمد 1.0.39): حساب أحمد 1، والموجود التاني 2،
+    # وأي جديد بعد كده 3 وطالع بالترتيب، ويتحفظ وما يتغيرش.
+    try:
+        rows = await db.users.find({}, {"_id": 1, "user_id": 1, "created_at": 1}).to_list(100000)
+        used = {int(r["user_id"]) for r in rows if r.get("user_id")}
+        nxt = (max(used) + 1) if used else 1
+        missing = [r for r in rows if not r.get("user_id")]
+        missing.sort(key=lambda r: (0 if r["_id"] == ADMIN_EMAIL else 1,
+                                    r.get("created_at") or now()))
+        for r in missing:
+            while nxt in used:
+                nxt += 1
+            await db.users.update_one({"_id": r["_id"]}, {"$set": {"user_id": nxt}})
+            used.add(nxt); nxt += 1
+        top = max(used) if used else 0
+        await db.counters.update_one(
+            {"_id": "user_seq"}, {"$max": {"seq": top}}, upsert=True)
+        await db.users.create_index("user_id", unique=True, sparse=True)
+    except Exception:
+        pass
 
 @app.get("/health")
 @app.get("/api/health")
@@ -740,57 +1125,149 @@ async def health():
     return {"ok": ok, "app": "إقرأ", "version": VERSION}
 
 
+@app.get("/captcha")
+async def captcha_page():
+    """صفحة كابتشا مخفية للتطبيق: أصل حقيقي على نطاقنا بدل HTML محلي،
+    عشان Turnstile يولّد توكنات بثبات جوه WebView التطبيق."""
+    html = f"""<!DOCTYPE html><html><head><meta charset="utf-8">
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
+</head><body><div id="t"></div><script>
+var wid=null;
+function make(){{
+  if(!window.turnstile){{setTimeout(make,300);return;}}
+  wid=turnstile.render('#t',{{sitekey:'{TURNSTILE_SITEKEY}',size:'invisible',
+    callback:function(tok){{Android.onToken(tok);}},
+    'error-callback':function(){{Android.onError();setTimeout(reset,1500);}},
+    'expired-callback':function(){{reset();}}}});
+  turnstile.execute(wid);
+}}
+function reset(){{ if(wid!==null){{turnstile.reset(wid);turnstile.execute(wid);}} }}
+window.nextToken=function(){{ reset(); }};
+make();
+</script></body></html>"""
+    return Response(content=html, media_type="text/html",
+                    headers={"Cache-Control": "no-store"})
+
+
+@app.get("/recaptcha")
+async def recaptcha_page():
+    """صفحة reCAPTCHA v3 مخفية للتطبيق على نطاقنا (1.0.47)."""
+    html = f"""<!DOCTYPE html><html><head><meta charset="utf-8">
+<script src="https://www.google.com/recaptcha/api.js?render={RECAPTCHA_SITEKEY}"></script>
+</head><body><script>
+function make(){{
+  if(!window.grecaptcha){{setTimeout(make,300);return;}}
+  grecaptcha.ready(function(){{ window.nextToken(); }});
+}}
+window.nextToken=function(){{
+  if(!window.grecaptcha){{setTimeout(make,300);return;}}
+  grecaptcha.execute('{RECAPTCHA_SITEKEY}',{{action:'iqra_app'}})
+    .then(function(tok){{Android.onToken(tok);}})
+    .catch(function(){{Android.onError();}});
+}};
+make();
+</script></body></html>"""
+    return Response(content=html, media_type="text/html",
+                    headers={"Cache-Control": "no-store"})
+
+
 # ---------------- المصادقة ----------------
-@app.post("/api/auth/register")
-async def register(body: AuthIn):
-    settings = await get_settings()
-    if not settings["registration_enabled"]:
-        raise HTTPException(403, "التسجيل مقفول دلوقتي، جرّب بعدين")
-    username = body.username.strip().lower()
-    if not USERNAME_RE.match(username):
-        raise HTTPException(422, "اسم المستخدم من 3 لـ30 حرف أو رقم أو _ بس")
-    if len(body.password) < 6:
-        raise HTTPException(422, "كلمة السر لازم تكون 6 حروف على الأقل")
-    if username == ADMIN_USERNAME:
-        raise HTTPException(409, "اسم المستخدم ده محجوز")
-    if await db.users.find_one({"_id": username}):
-        raise HTTPException(409, "اسم المستخدم ده متاخد، جرّب اسم تاني")
+class GoogleAuthIn(BaseModel):
+    id_token: str = Field(min_length=20, max_length=4096)
+    device_id: str = Field(default="", max_length=128)
+
+
+ADMIN_EMAIL = "admin@example.com"
+# معرف OAuth عام (مش سر)؛ متغير البيئة يقدر يبدّله عند الحاجة.
+GOOGLE_WEB_CLIENT_ID = os.environ.get(
+    "GOOGLE_WEB_CLIENT_ID",
+    "",
+).strip()
+
+
+@app.post("/api/auth/google")
+async def google_login(body: GoogleAuthIn, request: Request):
+    """دخول جوجل بس: تحقق ID token عند جوجل، أدمن بالبريد الثابت."""
+    ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() \
+        or (request.client.host if request.client else "")
+    now_ts = time.time()
+    hits = [t for t in _login_hits.get(ip, []) if now_ts - t < 600]
+    if len(hits) >= 30:
+        raise HTTPException(429, "حاولت كتير بسرعة، استنى شوية وحاول تاني")
+    hits.append(now_ts)
+    _login_hits[ip] = hits
+    if not GOOGLE_WEB_CLIENT_ID:
+        raise HTTPException(503, "دخول جوجل لسه محتاج إعداد من حساب جوجل")
+    import urllib.parse, urllib.request
+    url = "https://oauth2.googleapis.com/tokeninfo?id_token=" + urllib.parse.quote(body.id_token)
+    try:
+        def _fetch():
+            with urllib.request.urlopen(url, timeout=8) as r:
+                return json.loads(r.read().decode())
+        info = await asyncio.to_thread(_fetch)
+    except Exception:
+        raise HTTPException(401, "معرفناش نتحقق من حساب جوجل، حاول تاني")
+    if info.get("aud") != GOOGLE_WEB_CLIENT_ID or info.get("email_verified") not in ("true", True):
+        raise HTTPException(401, "حساب جوجل ده مش موثق للتطبيق")
+    email = (info.get("email") or "").strip().lower()
+    sub = (info.get("sub") or "").strip()
+    if not email or not sub:
+        raise HTTPException(401, "حساب جوجل ناقص بيانات")
+    username = email
     device_id = (body.device_id or "").strip()[:128]
-    if device_id:
-        count = await db.users.count_documents({"device_ids": device_id})
-        if count >= int(settings["max_accounts_per_device"]):
-            raise HTTPException(429, "اتعمل حسابات كتير من الجهاز ده")
-    user = {
-        "_id": username, "username": username,
-        "password_hash": hash_password(body.password),
-        "gems": 0, "total_gems": 0,
-        "position": {"surah": 1, "ayah": 1, "khatma": 1},
-        "settings": {"theme": "dark", "shape": "emerald", "reciter": "alafasy", "mushaf_dark": False},
-        "banned": False, "is_admin": False,
-        "device_ids": [device_id] if device_id else [],
-        "created_at": now(), "last_seen": now(), "nonce": None,
-    }
-    await db.users.insert_one(user)
-    return {"token": make_token(username, device_id), "user": public_user(user, settings)}
-
-
-@app.post("/api/auth/login")
-async def login(body: AuthIn):
-    username = body.username.strip().lower()
+    if device_id and email != ADMIN_EMAIL:
+        max_acc = int((await get_settings()).get("max_accounts_per_device", 1) or 1)
+        others = await db.users.count_documents(
+            {"bound_device": device_id, "_id": {"$ne": username}})
+        if others >= max_acc:
+            raise HTTPException(403, "الجهاز ده مربوط بحساب تاني")
     user = await db.users.find_one({"_id": username})
-    if not user or not verify_password(body.password, user.get("password_hash", "")):
-        raise HTTPException(401, "اسم المستخدم أو كلمة السر غلط")
-    ensure_not_banned(user)
-    device_id = (body.device_id or "").strip()[:128]
-    # حساب واحد على جهاز واحد (أحمد 1.0.25): الدخول من جهاز جديد
-    # يربط الحساب بيه ويطرد القديم، فلا نسخ متعددة شغالة معًا.
-    update = {"last_seen": now()}
-    if device_id:
-        update["device_ids"] = [device_id]
-        update["bound_device"] = device_id
-    await db.users.update_one({"_id": username}, {"$set": update})
+    is_admin = email == ADMIN_EMAIL
+    if not user:
+        if not is_admin and not (await get_settings()).get("registration_enabled", True):
+            raise HTTPException(403, "إنشاء حسابات جديدة مقفول دلوقتي من الإدارة")
+        from pymongo import ReturnDocument
+        counter = await db.counters.find_one_and_update(
+            {"_id": "user_seq"}, {"$inc": {"seq": 1}},
+            upsert=True, return_document=ReturnDocument.AFTER)
+        new_user_id = int(counter.get("seq") or 1)
+        user = {
+            "_id": username, "username": username, "email": email,
+            "user_id": new_user_id,
+            "google_sub": sub, "google_picture": (info.get("picture") or "").strip(),
+            "name": info.get("name") or email.split("@")[0],
+            "display_name": (info.get("name") or email.split("@")[0])[:40],
+            "gems": 0, "total_gems": 0,
+            "position": {"surah": 1, "ayah": 1, "khatma": 1},
+            "settings": {"theme": "dark", "shape": "emerald",
+                         "reciter": "alafasy", "mushaf_dark": False,
+                         "font": "uthmanic"},
+            "banned": False, "is_admin": is_admin,
+            "device_ids": [device_id] if device_id else [],
+            "bound_device": device_id,
+            "created_at": now(), "last_seen": now(), "nonce": None,
+        }
+        await db.users.insert_one(user)
+        # إشعار للأدمن عند تسجيل مستخدم جديد (يوصله في الجرس)
+        if not is_admin:
+            await _notify_admins(
+                "مستخدم جديد سجل في إقرأ",
+                f"{user['display_name']} ({email}) — الـID بتاعه {new_user_id}.",
+                "new_user", about=username, perm="users")
+    else:
+        ensure_not_banned(user)
+        update = {"last_seen": now(), "is_admin": is_admin, "google_sub": sub,
+                  "google_picture": (info.get("picture") or "").strip()}
+        if not user.get("display_name"):
+            update["display_name"] = (user.get("name") if user.get("name") not in (None, "", email) else (info.get("name") or email.split("@")[0]))[:40]
+        if device_id:
+            update["device_ids"] = [device_id]
+            update["bound_device"] = device_id
+        await db.users.update_one({"_id": username}, {"$set": update})
+        user = {**user, **update}
     settings = await get_settings()
-    return {"token": make_token(username, device_id), "user": public_user(user, settings)}
+    return {"token": make_token(username, device_id),
+            "user": public_user(user, settings)}
 
 
 @app.get("/api/me")
@@ -798,6 +1275,48 @@ async def me(user: dict = Depends(current_user)):
     settings = await get_settings()
     return {**public_user(user, settings),
             **await withdraw_availability(user, settings)}
+
+
+class DisplayNameIn(BaseModel):
+    name: str = Field(default="", max_length=120)
+
+
+_BAD_NAME_WORDS = {
+    "fuck", "shit", "bitch", "porn", "sex", "admin", "administrator",
+    "official", "support", "iqraadmin", "ادمن", "الأدمن", "الادمن",
+    "مشرف", "إدارة", "ادارة", "رسمي", "دعم", "كس", "طيز", "شرموط",
+    "شرموطة", "قحبة", "منيوك", "زبي", "نيك", "عرص", "خول",
+}
+
+
+def clean_display_name(raw: str) -> str:
+    import unicodedata
+    name = unicodedata.normalize("NFC", raw or "")
+    # شيل تحكم واتجاهات خفية بس؛ عربي وإنجليزي ومسافات وإيموجي مسموحين
+    name = "".join(ch for ch in name if unicodedata.category(ch) not in ("Cc", "Cf"))
+    name = " ".join(name.split()).strip()
+    if not (2 <= len(name) <= 40):
+        raise HTTPException(422, "الاسم لازم يكون من حرفين لـ40 حرف")
+    if "@" in name or "http" in name.lower() or "www." in name.lower():
+        raise HTTPException(422, "الاسم ما ينفعش يكون بريد أو رابط")
+    folded = unicodedata.normalize("NFKD", name.lower())
+    folded = "".join(ch for ch in folded if not unicodedata.combining(ch))
+    folded = folded.replace("ـ", "").replace("إ", "ا").replace("أ", "ا").replace("آ", "ا")
+    compact = "".join(ch for ch in folded if ch.isalnum())
+    if any(word in compact for word in _BAD_NAME_WORDS):
+        raise HTTPException(422, "اختار اسم تاني مناسب")
+    return name
+
+
+@app.put("/api/me/name")
+async def update_my_name(body: DisplayNameIn, user: dict = Depends(current_user)):
+    """اسم اختياري يظهر للناس؛ تغييره في أي وقت ويتحفظ في الحساب."""
+    ensure_not_banned(user)
+    name = clean_display_name(body.name)
+    await db.users.update_one(
+        {"_id": user["_id"]}, {"$set": {"display_name": name}})
+    _lb_cache.clear()
+    return {"ok": True, "display_name": name, "name": name}
 
 
 class DeviceKeyIn(BaseModel):
@@ -841,6 +1360,10 @@ async def update_my_settings(body: SettingsIn, user: dict = Depends(current_user
         current["reciter"] = match["id"]
     if body.mushaf_dark is not None:
         current["mushaf_dark"] = bool(body.mushaf_dark)
+    if body.font is not None:
+        if body.font not in ("naskh_medium","naskh_bold","naskh_regular","uthmanic","amiri","scheherazade","lateef","harmattan","ruqaa"):
+            raise HTTPException(422, "الخط ده مش موجود")
+        current["font"] = body.font
     await db.users.update_one({"_id": user["_id"]}, {"$set": {"settings": current}})
     return {"settings": current}
 
@@ -879,10 +1402,14 @@ async def upload_avatar(body: AvatarIn, user: dict = Depends(current_user)):
     except Exception:
         raise HTTPException(422, "الصورة مش سليمة، جرّب صورة تانية")
     version = int(time.time() * 1000)
-    await db.users.update_one(
+    result = await db.users.update_one(
         {"_id": user["_id"]},
         {"$set": {"avatar_jpeg": jpeg, "avatar_updated_at": version}})
-    return {"ok": True, "avatar_url": avatar_url(user["username"], version)}
+    if not getattr(result, "matched_count", 1):
+        raise HTTPException(404, "الحساب مش موجود، سجّل دخولك تاني")
+    # الصورة الجديدة تظهر في الترتيب لحظيًا، مش بعد كاش 5 ثواني
+    _lb_cache.clear()
+    return {"ok": True, "avatar_url": avatar_url(user["_id"], version)}
 
 
 @app.get("/api/users/{username}/avatar")
@@ -916,8 +1443,9 @@ async def config():
     public_settings = {k: v for k, v in settings.items()
                        if k in DEFAULT_SETTINGS}
     return {
-        "app": "إقرأ", "version": VERSION,
-        "turnstile_sitekey": TURNSTILE_SITEKEY if TURNSTILE_SECRET else "",
+        "app": "إقرأ", "version": VERSION, "min_version": VERSION,
+        "turnstile_sitekey": "",  # تمويه غير مفعل (1.0.47)
+        "recaptcha_sitekey": RECAPTCHA_SITEKEY if RECAPTCHA_SECRET else "",
         "settings": public_settings,
         "texts": text_overrides(settings),
         "boot_phrases": boot_phrases(settings),
@@ -1102,6 +1630,10 @@ async def reading_complete(body: CompleteIn, user: dict = Depends(current_user))
                     "next_nonce": nonce_doc.get("value", "")}
     if gap > 20:
         raise HTTPException(409, "دي مش الآية الحالية بتاعتك، كمّل من مكانك")
+    # nonce لمرة واحدة: لازم يطابق nonce الموضع الحالي الصادر من الخادم
+    nonce_doc = user.get("nonce") or {}
+    if gap == 0 and (not body.nonce or body.nonce != nonce_doc.get("value")):
+        raise HTTPException(409, "الآية دي اتحسبت خلاص، كمّل من مكانك")
     pos = target
     device_id = (body.device_id or "").strip()[:128] or "unknown"
 
@@ -1113,14 +1645,22 @@ async def reading_complete(body: CompleteIn, user: dict = Depends(current_user))
     # رفض كامل بلا تقدم وبلا جواهر وبلا استهلاك nonce. العميل الشرعي
     # يرسل دقة كاملة ومدة لا تقل عن 46ms/حرف، فلا ينكسر قارئ حقيقي.
     try:
-        min_accuracy = float(settings.get("min_accuracy", 0.01))
+        min_accuracy = float(settings.get("min_accuracy", 0.9))
     except (TypeError, ValueError):
-        min_accuracy = 0.01
+        min_accuracy = 0.9
     if not (0 < min_accuracy <= 1):
-        min_accuracy = 0.01
+        min_accuracy = 0.9
     if accuracy < min_accuracy:
         raise HTTPException(422, "القراءة دي مش واضحة كفاية، اقرأ الآية تاني على مهلك")
-    impossible_ms = max(250, int(letters * 25))
+    impossible_ms = max(400, int(letters * 40))
+    issued = (user.get("nonce") or {}).get("issued_at")
+    if gap == 0 and issued is not None:
+        try:
+            elapsed_ms = (now() - issued).total_seconds() * 1000
+            if elapsed_ms < impossible_ms * 0.5:
+                raise HTTPException(422, "المدة دي أسرع من قراءة حقيقية، اقرأ الآية على مهلك")
+        except HTTPException: raise
+        except Exception: pass
     if int(body.duration_ms or 0) < impossible_ms:
         raise HTTPException(422, "المدة دي أسرع من قراءة حقيقية، اقرأ الآية على مهلك")
     min_ms = max(700, int(letters * 45))
@@ -1150,6 +1690,14 @@ async def reading_complete(body: CompleteIn, user: dict = Depends(current_user))
         # السقف يصفّر الجائزة ولا يوقف القراءة ولا التقدم
         awarded = min(awarded, max(0, remaining))
 
+    # سقف معدل كسب بالساعة ضد القراءة الآلية، القراءة والتقدم يكملوا
+    hour_rows = await db.ledger.aggregate([
+        {"$match": {"username": user["_id"], "type": "reading",
+                    "created_at": {"$gte": now() - timedelta(hours=1)}}},
+        {"$group": {"_id": None, "sum": {"$sum": "$delta"}}},
+    ]).to_list(1)
+    earned_hour = hour_rows[0]["sum"] if hour_rows else 0
+    awarded = min(awarded, max(0, 40000 - earned_hour))
     nxt = next_position(pos)
     if position_rank(server_pos) > position_rank(nxt):
         nxt = server_pos  # إتمام متأخر: جواهره تتحسب والموضع ما يرجعش
@@ -1183,34 +1731,32 @@ async def reading_complete(body: CompleteIn, user: dict = Depends(current_user))
                         surah=pos["surah"], ayah=pos["ayah"],
                         duration_ms=duration_ms,
                         started_at=now() - timedelta(milliseconds=duration_ms))
-        # تحذير سرعة غير طبيعية للأدمن بالمستخدم نفسه (مرة في الساعة)
+        # قاعدة أحمد: جزء كامل (10,000 حرف/جوهرة) في أقل من ربع ساعة
+        # = سكربت. إشعار للأدمن بس، مرة كل ربع ساعة لكل مستخدم.
         try:
-            since = now() - timedelta(hours=1)
-            agg = await db.ledger.aggregate([
-                {"$match": {"username": user["_id"], "type": "reading",
-                            "created_at": {"$gte": since}}},
-                {"$group": {"_id": None, "gems": {"$sum": "$delta"},
-                            "duration_ms": {"$sum": "$duration_ms"}}},
-            ]).to_list(1)
-            if agg and (agg[0].get("gems") or 0) >= 3000:
-                mins = max((agg[0].get("duration_ms") or 0) / 60000.0, 0.01)
-                projected = KHATMA_LETTERS / ((agg[0]["gems"]) / mins)
-                if projected < 15:
-                    recent = await db.broadcasts.find_one({
-                        "kind": "usage_warning", "about_username": user["_id"],
-                        "created_at": {"$gte": since}})
-                    if not recent and ADMIN_USERNAME:
-                        await db.broadcasts.insert_one({
-                            "title": "تحذير: سرعة قراءة غير طبيعية",
-                            "body": (f"المستخدم {user['_id']} بيقرأ بسرعة غير "
-                                     f"طبيعية، معدله يخلص الختمة في "
-                                     f"{projected:.0f} دقيقة تقريبًا. راجع اللوج بتاعه."),
-                            "image_url": "", "link_url": "",
-                            "target_username": ADMIN_USERNAME,
-                            "about_username": user["_id"],
-                            "kind": "usage_warning",
-                            "created_at": now(),
-                            "expires_at": now() + timedelta(days=7)})
+            window_start = now() - timedelta(minutes=15)
+            rows = await db.ledger.find(
+                {"username": user["_id"], "type": "reading",
+                 "created_at": {"$gte": window_start}},
+                {"delta": 1, "created_at": 1, "duration_ms": 1}).sort("created_at", 1).to_list(10000)
+            gems_15 = sum(int(r.get("delta") or 0) for r in rows)
+            if gems_15 >= 10000 and rows:
+                first_started = rows[0]["created_at"] - timedelta(
+                    milliseconds=rows[0].get("duration_ms") or 0)
+                span_s = max(1.0, (rows[-1]["created_at"]
+                                   - first_started).total_seconds())
+                recent = await db.broadcasts.find_one({
+                    "kind": "script_alert", "about_username": user["_id"],
+                    "created_at": {"$gte": window_start}})
+                if not recent:
+                    await _notify_admins(
+                        "تحذير سكربت: جزء في أقل من ربع ساعة",
+                        f"المستخدم {display_name_of(user)} ({user['_id']}) "
+                        f"جمع {gems_15:,} جوهرة في {span_s / 60:.1f} دقيقة بس، "
+                        f"يعني ختم جزء كامل (20 صفحة) في أقل من ربع ساعة. "
+                        f"ده سكربت حسب قاعدتك. افتح تحليل الاستخدام "
+                        f"وابحث ببريده عشان تراجعه وتحذره وتتعامل معاه.",
+                        kind="script_alert", about=user["_id"], days=30, perm="usage")
         except Exception:
             pass
     asyncio.create_task(_after_complete())
@@ -1297,6 +1843,12 @@ async def withdraw(body: WithdrawIn, user: dict = Depends(current_user)):
     await db.ledger.insert_one({
         "username": user["_id"], "delta": -body.amount_gems, "type": "withdraw_hold",
         "withdrawal_id": str(result.inserted_id), "created_at": now()})
+    # إشعار للأدمن بطلب سحب جديد كوثيقة موجهة، فيطلع إشعار نظام
+    # حتى لو الطلب جه والتطبيق مقفول (أحمد 1.0.40)
+    await _notify_admins("طلب سحب جديد في إقرأ",
+                  f"{display_name_of(user)} طلب سحب {body.amount_gems:,} "
+                  f"جوهرة ({body.amount_gems // per_egp} جنيه) على فودافون كاش.",
+                  "withdraw_request", about=user["_id"], perm="withdrawals")
     fresh = await db.users.find_one({"_id": user["_id"]})
     return {"withdrawal": withdrawal_view(doc, settings), "gems": fresh.get("gems", 0),
             "message": "طلب السحب اتبعت وبيتراجع، هيوصلك على فودافون كاش بعد الموافقة"}
@@ -1313,7 +1865,15 @@ async def my_withdrawals(user: dict = Depends(current_user)):
 async def public_withdrawals():
     settings = await get_settings()
     rows = await db.withdrawals.find({"status": "approved"}).sort("decided_at", -1).limit(50).to_list(50)
-    return {"items": [withdrawal_view(w, settings) for w in rows]}
+    users = {u["_id"]: u for u in await db.users.find(
+        {"_id": {"$in": list({w["username"] for w in rows})}},
+        {"display_name": 1, "name": 1, "username": 1}).to_list(50)}
+    items = []
+    for w in rows:
+        item = withdrawal_view(w, settings)
+        item["display_name"] = display_name_of(users.get(w["username"], {"username": w["username"]}))
+        items.append(item)
+    return {"items": items}
 
 
 # ---------------- الترتيب ----------------
@@ -1343,7 +1903,7 @@ async def leaderboard(period: str = Query("daily"), user: dict = Depends(current
         {"$lookup": {"from": "users", "localField": "_id",
                      "foreignField": "_id", "as": "_u",
                      "pipeline": [{"$project": {
-                         "banned": 1, "avatar_updated_at": 1,
+                         "banned": 1, "avatar_updated_at": 1, "google_picture": 1, "display_name": 1, "name": 1, "username": 1,
                          "total_gems": 1, "level_bonus": 1}}]}},
         {"$match": {"_u.banned": {"$ne": True}}},
     ]
@@ -1366,26 +1926,64 @@ async def leaderboard(period: str = Query("daily"), user: dict = Depends(current
             {"$sort": {"gems": -1, "_id": 1}},
             {"$project": {"_id": 1, "gems": 1, "rank": 1,
                           "avatar_updated_at": {"$first": "$_u.avatar_updated_at"},
+                          "google_picture": {"$first": "$_u.google_picture"},
+                          "display_name": {"$first": "$_u.display_name"},
+                          "google_name": {"$first": "$_u.name"},
                           "total_gems": {"$first": "$_u.total_gems"},
                           "level_bonus": {"$first": "$_u.level_bonus"}}},
         ]).to_list(10000)
         _lb_cache[period] = (time.time() + 5, rows)
     top = rows[:50]
     me_rows = [r for r in rows if r["_id"] == user["_id"]]
-    items = [{"rank": r["rank"], "username": r["_id"], "gems": r["gems"],
+    items = [{"rank": r["rank"], "username": r["_id"],
+              "display_name": (r.get("display_name") or (r.get("google_name") if r.get("google_name") != r["_id"] else None) or str(r["_id"]).split("@")[0])[:40],
+              "gems": r["gems"],
               "level": level_of(r.get("total_gems", 0) or 0, settings,
                                 r.get("level_bonus", 0) or 0)[0],
-              "avatar_url": avatar_url(r["_id"], r.get("avatar_updated_at"))} for r in top]
+              "avatar_url": avatar_url(r["_id"], r.get("avatar_updated_at"), r.get("google_picture", ""))} for r in top]
     my_gems = me_rows[0]["gems"] if me_rows else 0
     my_rank = me_rows[0]["rank"] if me_rows and my_gems > 0 else None
     return {"period": period, "items": items,
-            "me": {"rank": my_rank, "gems": my_gems,
+            "me": {"rank": my_rank, "gems": my_gems, "username": user["_id"],
+                   "display_name": display_name_of(user),
                    "level": level_of(user.get("total_gems", 0), settings,
                                      user.get("level_bonus", 0))[0],
-                   "avatar_url": avatar_url(user["username"], user.get("avatar_updated_at"))}}
+                   "avatar_url": avatar_url(user["username"], user.get("avatar_updated_at"), user.get("google_picture", ""))}}
 
 
 # ---------------- الإذاعة / الإشعارات ----------------
+
+async def _notify(target: str, title: str, body: str, kind: str,
+                  days: int = 30, about: str = ""):
+    """وثيقة إشعار موجهة؛ محاولتين وفشلها يتلوج وما يبوّظش العملية."""
+    doc = {"title": title, "body": body, "image_url": "", "link_url": "",
+           "target_username": target, "about_username": about,
+           "kind": kind, "created_at": now(),
+           "expires_at": now() + timedelta(days=days)}
+    for attempt in range(2):
+        try:
+            await db.broadcasts.insert_one(dict(doc))
+            return True
+        except Exception as e:
+            print(f"notify failed kind={kind} attempt={attempt}: {e}")
+    return False
+
+async def _notify_admins(title: str, body: str, kind: str,
+                         days: int = 30, about: str = "", perm: str = ""):
+    """إشعار للأدمن + المشرفين أصحاب الصلاحية (إصلاح 1.0.49:
+    الدالة كانت مستدعاة وغير معرّفة فإشعار السكربت ما اتعملش أبدًا)."""
+    targets = [ADMIN_EMAIL]
+    try:
+        query = {"is_moderator": True}
+        if perm:
+            query["permissions"] = perm
+        mods = await db.users.find(query, {"_id": 1}).to_list(50)
+        targets += [m["_id"] for m in mods if m["_id"] != ADMIN_EMAIL]
+    except Exception as e:
+        print(f"notify_admins lookup failed: {e}")
+    for t in targets:
+        await _notify(t, title, body, kind, days=days, about=about)
+
 def broadcast_view(b: dict, read: bool = False) -> dict:
     return {
         "id": str(b["_id"]), "title": b.get("title", ""), "body": b.get("body", ""),
@@ -1393,22 +1991,25 @@ def broadcast_view(b: dict, read: bool = False) -> dict:
         "created_at": b["created_at"].isoformat() if b.get("created_at") else None,
         "expires_at": b["expires_at"].isoformat() if b.get("expires_at") else None,
         "target_username": b.get("target_username") or None,
+        "kind": b.get("kind") or "",
+        "about_username": b.get("about_username") or "",
         "read": read,
     }
 
 
-@app.get("/api/broadcasts")
-async def broadcasts(user: dict = Depends(current_user)):
-    ensure_not_banned(user)
-    settings = await get_settings()
-    if not settings["broadcasts_enabled"]:
-        return {"items": [], "unread": 0}
+async def _broadcast_items(user: dict, settings: dict) -> dict:
+    # الإشعارات الموجهة (رصيد/سحب/تسجيل) توصل دائمًا حتى لو الإذاعة
+    # العامة مقفولة من التحكمات أو المستخدم محظور (أحمد 1.0.49:
+    # إضافة الرصيد ما وصلتش). العامة بس هي اللي يحكمها المفتاح.
+    general = ([{"target_username": None},
+                {"target_username": {"$exists": False}},
+                {"target_username": ""}]
+               if settings.get("broadcasts_enabled", True)
+               and not user.get("banned") else [])
     rows = await db.broadcasts.find(
         {"$and": [
             {"$or": [{"expires_at": None}, {"expires_at": {"$gt": now()}}]},
-            # إذاعة عامة أو رسالة خاصة ليّا أنا بس، لا تصل لأي مستخدم آخر
-            {"$or": [{"target_username": None}, {"target_username": {"$exists": False}},
-                     {"target_username": ""}, {"target_username": user["_id"]}]},
+            {"$or": general + [{"target_username": user["_id"]}]},
         ]}
     ).sort("created_at", -1).limit(50).to_list(50)
     read_ids = set()
@@ -1421,9 +2022,42 @@ async def broadcasts(user: dict = Depends(current_user)):
     return {"items": items, "unread": sum(1 for i in items if not i["read"])}
 
 
+@app.get("/api/broadcasts")
+async def broadcasts(user: dict = Depends(current_user)):
+    return await _broadcast_items(user, await get_settings())
+
+
+@app.get("/api/poll")
+async def poll(user: dict = Depends(current_user)):
+    """استطلاع واحد خفيف بدل ستة طلبات كل 15 ثانية (أحمد 1.0.49):
+    حسابي + الإشعارات + شارة طلبات السحب للأدمن في رد واحد مشفر،
+    فيوصل الرصيد والإشعار في ثواني ومن غير تقل على التطبيق."""
+    settings = await get_settings()
+    # آخر نشاط حقيقي: يتحدث من الاستطلاع بس لو عدى دقيقة (خفيف)
+    try:
+        seen = user.get("last_seen")
+        if seen is not None and seen.tzinfo is None:
+            seen = seen.replace(tzinfo=timezone.utc)
+        if seen is None or (now() - seen).total_seconds() > 60:
+            await db.users.update_one({"_id": user["_id"]},
+                                      {"$set": {"last_seen": now()}})
+    except Exception:
+        pass
+    async def pending_count():
+        perms = user.get("permissions") or []
+        if user.get("is_admin") or "withdrawals" in perms:
+            return await db.withdrawals.count_documents({"status": "pending"})
+        return 0
+    avail, inbox, pending = await asyncio.gather(
+        withdraw_availability(user, settings),
+        _broadcast_items(user, settings),
+        pending_count())
+    return {"me": {**public_user(user, settings), **avail},
+            "broadcasts": inbox, "admin_pending_withdrawals": pending}
+
+
 @app.post("/api/broadcasts/{broadcast_id}/read")
 async def broadcast_read(broadcast_id: str, user: dict = Depends(current_user)):
-    ensure_not_banned(user)
     try:
         oid = ObjectId(broadcast_id)
     except Exception:
@@ -1445,10 +2079,20 @@ class ModeratorIn(BaseModel):
     is_moderator: bool
     permissions: list[str] = []
 
+
+async def _resolve_user_id(username: str) -> str:
+    """يقبل البريد أو الـID التسلسلي في كل إجراءات الأدمن."""
+    u = username.strip().lower()
+    if u.isdigit():
+        doc = await db.users.find_one({"user_id": int(u)}, {"_id": 1})
+        if doc: return doc["_id"]
+    return u
+
 @app.post("/api/admin/users/{username}/moderator")
 async def admin_set_moderator(username: str, body: ModeratorIn,
                               user: dict = Depends(admin_user)):
     # admin_user يرفض المشرف هنا لأن perm=moderators مش في صلاحياته
+    username = await _resolve_user_id(username)
     target = await db.users.find_one({"_id": username})
     if not target:
         raise HTTPException(404, "المستخدم مش موجود")
@@ -1459,6 +2103,11 @@ async def admin_set_moderator(username: str, body: ModeratorIn,
         "is_moderator": bool(body.is_moderator),
         "permissions": perms if body.is_moderator else [],
     }})
+    await _notify(username, "صلاحية مشرف في إقرأ",
+                  "بقيت مشرف في إقرأ بصلاحيات من الإدارة."
+                  if body.is_moderator else
+                  "اتشالت صلاحية المشرف من حسابك.",
+                  "moderator_set")
     await log_event(username, "moderator_set",
                     by=user["_id"], is_moderator=bool(body.is_moderator),
                     permissions=perms)
@@ -1533,7 +2182,13 @@ async def admin_users(q: str = Query(""), banned: bool = Query(False), user: dic
     if banned:
         query["banned"] = True
     if q.strip():
-        query["_id"] = {"$regex": re.escape(q.strip().lower())}
+        term = q.strip().lower()
+        ors = [{"_id": {"$regex": re.escape(term)}},
+               {"email": {"$regex": re.escape(term)}},
+               {"display_name": {"$regex": re.escape(term), "$options": "i"}}]
+        if term.isdigit():
+            ors.append({"user_id": int(term)})
+        query["$or"] = ors
     rows = await db.users.find(query, {"avatar_jpeg": 0, "password_hash": 0,
                                        "device_public_key": 0}).sort("created_at", -1).limit(50).to_list(50)
     return {"items": [public_user(u, settings) for u in rows]}
@@ -1542,7 +2197,9 @@ async def admin_users(q: str = Query(""), banned: bool = Query(False), user: dic
 @app.get("/api/admin/users/{username}")
 async def admin_user_detail(username: str, user: dict = Depends(admin_user)):
     settings = await get_settings()
-    target = await db.users.find_one({"_id": username.lower()},
+    lookup = ({"user_id": int(username)} if username.strip().isdigit()
+              else {"_id": username.lower()})
+    target = await db.users.find_one(lookup,
                                      {"avatar_jpeg": 0, "password_hash": 0,
                                       "device_public_key": 0})
     if not target:
@@ -1567,19 +2224,25 @@ async def admin_user_detail(username: str, user: dict = Depends(admin_user)):
 
 @app.post("/api/admin/users/{username}/ban")
 async def admin_ban(username: str, body: BanIn, user: dict = Depends(admin_user)):
-    target_id = username.lower()
+    target_id = await _resolve_user_id(username)
     if target_id == user["_id"]:
         raise HTTPException(422, "مش هتحظر نفسك يا أدمن")
     result = await db.users.update_one({"_id": target_id}, {"$set": {"banned": body.banned}})
     if result.matched_count == 0:
         raise HTTPException(404, "المستخدم ده مش موجود")
+    await _notify(target_id,
+                  "حسابك اتوقف" if body.banned else "حسابك رجع يشتغل",
+                  "حسابك موقوف من الإدارة، كلّم الدعم لو شايف إن ده غلط."
+                  if body.banned else
+                  "تم فك الحظر عن حسابك، تقدر تكمل قراءتك دلوقتي.",
+                  "admin_ban")
     return {"ok": True, "username": target_id, "banned": body.banned}
 
 
 @app.post("/api/admin/users/{username}/gems")
 async def admin_gems(username: str, body: GemsIn, user: dict = Depends(admin_user)):
     settings = await get_settings()
-    target_id = username.lower()
+    target_id = await _resolve_user_id(username)
     if body.delta == 0:
         raise HTTPException(422, "العدد لازم يكون غير الصفر")
     query = {"_id": target_id}
@@ -1606,13 +2269,8 @@ async def admin_gems(username: str, body: GemsIn, user: dict = Depends(admin_use
     else:
         title, body_text = "اتخصم من رصيدك", (
             f"اتخصم {abs(body.delta):,} جوهرة ({egp_str} جنيه) من رصيدك من الإدارة.")
-    await db.broadcasts.insert_one({
-        "title": transform_text(title, settings),
-        "body": transform_text(body_text, settings),
-        "image_url": "", "link_url": "",
-        "target_username": target_id, "kind": "admin_gems",
-        "created_at": now(), "expires_at": now() + timedelta(hours=24),
-    })
+    await _notify(target_id, transform_text(title, settings),
+                  transform_text(body_text, settings), "admin_gems")
     fresh = await db.users.find_one({"_id": target_id})
     return {"user": public_user(fresh, settings)}
 
@@ -1623,7 +2281,7 @@ async def admin_level(username: str, body: LevelIn, user: dict = Depends(admin_u
     settings = await get_settings()
     if body.delta not in (1, -1):
         raise HTTPException(422, "تعديل الليفل لازم يكون +1 أو -1")
-    target = await db.users.find_one({"_id": username.lower()})
+    target = await db.users.find_one({"_id": await _resolve_user_id(username)})
     if not target:
         raise HTTPException(404, "المستخدم ده مش موجود")
     level, _ = level_of(target.get("total_gems", 0), settings,
@@ -1636,6 +2294,11 @@ async def admin_level(username: str, body: LevelIn, user: dict = Depends(admin_u
         "username": target["_id"], "delta": 0, "type": "admin_level",
         "level_delta": body.delta, "by": user["_id"], "created_at": now()})
     fresh = await db.users.find_one({"_id": target["_id"]})
+    new_level = level_of(fresh.get("total_gems", 0), settings,
+                         fresh.get("level_bonus", 0))[0]
+    await _notify(target["_id"], "ليفلك اتعدل من الإدارة",
+                  f"بقيت ليفل {new_level} دلوقتي. كمل قراءتك يا بطل.",
+                  "admin_level")
     return {"user": public_user(fresh, settings)}
 
 
@@ -1646,7 +2309,7 @@ async def admin_level_set(username: str, body: LevelSetIn,
     """تحديد ليفل المستخدم برقم مكتوب بالظبط، منفصل تمامًا عن
     الجواهر: level_bonus = الرقم المطلوب - الليفل الطبيعي من الكسب."""
     settings = await get_settings()
-    target = await db.users.find_one({"_id": username.lower()})
+    target = await db.users.find_one({"_id": await _resolve_user_id(username)})
     if not target:
         raise HTTPException(404, "المستخدم ده مش موجود")
     natural, _ = level_of(target.get("total_gems", 0), settings, 0)
@@ -1658,6 +2321,9 @@ async def admin_level_set(username: str, body: LevelSetIn,
         "level": body.level, "level_bonus": bonus,
         "by": user["_id"], "created_at": now()})
     fresh = await db.users.find_one({"_id": target["_id"]})
+    await _notify(target["_id"], "ليفلك اتعدل من الإدارة",
+                  f"بقيت ليفل {body.level} دلوقتي. كمل قراءتك يا بطل.",
+                  "admin_level")
     return {"user": public_user(fresh, settings), "level": body.level}
 
 
@@ -1681,7 +2347,7 @@ def _log_view(r: dict) -> dict:
 
 @app.get("/api/admin/users/{username}/log")
 async def admin_user_log(username: str, user: dict = Depends(admin_user)):
-    target = username.lower()
+    target = await _resolve_user_id(username)
     month_ago = now() - timedelta(days=30)
     # اللي فات عليه شهر يتحذف عند الكل (أحمد 1.0.32)، فوق TTL التلقائي
     await db.user_log.delete_many({"created_at": {"$lt": month_ago}})
@@ -1719,8 +2385,31 @@ async def admin_user_log(username: str, user: dict = Depends(admin_user)):
         "month": wsum(now() - timedelta(days=30)),
         "total": wsum(datetime.min.replace(tzinfo=timezone.utc)),
     }
+    reading_rows = [r for r in rows if r.get("kind") == "reading"]
+    def period_stats(since):
+        sel = [r for r in reading_rows if r.get("created_at")
+               and r["created_at"].replace(tzinfo=timezone.utc) >= since]
+        return {"gems": sum(r.get("gems") or 0 for r in sel),
+                "ayahs": len(sel),
+                "seconds": round(sum((r.get("duration_ms") or 0)
+                                     for r in sel) / 1000)}
+    target_doc = await db.users.find_one({"_id": target}, {"last_seen": 1})
+    last_seen = (target_doc or {}).get("last_seen")
+    if last_seen and last_seen.tzinfo is None:
+        last_seen = last_seen.replace(tzinfo=timezone.utc)
+    last_read = max([r["created_at"].replace(tzinfo=timezone.utc)
+                     for r in reading_rows if r.get("created_at")],
+                    default=None)
+    last_activity = max([x for x in (last_read, last_seen) if x],
+                        default=None)
     return {
         "username": target,
+        "last_activity": last_activity.isoformat() if last_activity else None,
+        "periods": {
+            "today": period_stats(cairo_day_start()),
+            "week": period_stats(now() - timedelta(days=7)),
+            "month": period_stats(month_ago),
+        },
         "withdraw_stats": withdraw_stats,
         "gems_today": sum(r.get("gems") or 0 for r in today
                           if r.get("kind") == "reading"),
@@ -1731,36 +2420,207 @@ async def admin_user_log(username: str, user: dict = Depends(admin_user)):
 KHATMA_LETTERS = 325665
 
 @app.get("/api/admin/usage-analysis")
-async def admin_usage_analysis(user: dict = Depends(admin_user)):
-    """تحليل استخدام المستخدمين: سرعة غير طبيعية = تحذير سكربت.
-    مثال أحمد: الختمة الطبيعية ربع لنص ساعة كحد أقصى سرعة،
-    فاللي معدله يخلصها في أقل من 15 دقيقة مشتبه فيه."""
-    since = now() - timedelta(days=7)
-    rows = await db.ledger.aggregate([
-        {"$match": {"type": "reading", "created_at": {"$gte": since}}},
-        {"$group": {"_id": "$username", "gems": {"$sum": "$delta"},
-                    "ayahs": {"$sum": 1},
-                    "duration_ms": {"$sum": "$duration_ms"},
-                    "last_at": {"$max": "$created_at"}}},
-        {"$sort": {"gems": -1}}, {"$limit": 100},
-    ]).to_list(100)
-    items = []
+async def admin_usage_analysis(q: str = Query(""),
+                               user: dict = Depends(admin_user)):
+    """تحليل استخدام دقيق لحظيًا (أحمد 1.0.49): بحث بالبريد/الاسم/ID،
+    بدأ إمتى وخلص إمتى وآخر نشاط، وجمع كام النهاردة/الأسبوع/الشهر
+    ومدة قراءة كل فترة بالثانية. سرعة غير طبيعية = تحذير سكربت:
+    معدل يخلص الختمة في أقل من 15 دقيقة."""
+    month_ago = now() - timedelta(days=30)
+    match = {"type": "reading", "created_at": {"$gte": month_ago}}
+    term = q.strip().lower()
+    if term:
+        ors = [{"_id": {"$regex": re.escape(term)}},
+               {"email": {"$regex": re.escape(term)}},
+               {"display_name": {"$regex": re.escape(term), "$options": "i"}}]
+        if term.isdigit():
+            ors.append({"user_id": int(term)})
+        found = await db.users.find({"$or": ors}, {"_id": 1}).to_list(100)
+        match["username"] = {"$in": [u["_id"] for u in found]}
+    rows = await db.ledger.find(match).sort("created_at", -1).to_list(100000)
+    day_start = cairo_day_start()
+    week_start = now() - timedelta(days=7)
+    by_user: dict = {}
     for r in rows:
-        minutes = max((r.get("duration_ms") or 0) / 60000.0, 0.01)
-        rate = (r.get("gems") or 0) / minutes  # حرف/جوهرة في الدقيقة
+        u = by_user.setdefault(r["username"], {
+            "username": r["username"], "gems_today": 0, "ayahs_today": 0,
+            "seconds_today": 0.0, "gems_week": 0, "ayahs_week": 0,
+            "seconds_week": 0.0, "gems_month": 0, "ayahs_month": 0,
+            "seconds_month": 0.0, "first_at": None, "last_at": None})
+        created = r.get("created_at")
+        if created and created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        dur_s = max(0.0, (r.get("duration_ms") or 0) / 1000.0)
+        started = created - timedelta(seconds=dur_s) if created else None
+        gems = int(r.get("delta") or 0)
+        u["gems_month"] += gems; u["ayahs_month"] += 1
+        u["seconds_month"] += dur_s
+        if created and created >= week_start:
+            u["gems_week"] += gems; u["ayahs_week"] += 1
+            u["seconds_week"] += dur_s
+        if created and created >= day_start:
+            u["gems_today"] += gems; u["ayahs_today"] += 1
+            u["seconds_today"] += dur_s
+        if started and (u["first_at"] is None or started < u["first_at"]):
+            u["first_at"] = started
+        if created and (u["last_at"] is None or created > u["last_at"]):
+            u["last_at"] = created
+    # بحث بلا قراءة في آخر شهر: المستخدم يظهر بصفر وآخر نشاطه الحقيقي
+    if term:
+        ors = [{"_id": {"$regex": re.escape(term)}},
+               {"email": {"$regex": re.escape(term)}},
+               {"display_name": {"$regex": re.escape(term), "$options": "i"}}]
+        if term.isdigit():
+            ors.append({"user_id": int(term)})
+        for doc in await db.users.find({"$or": ors}).to_list(100):
+            by_user[doc["_id"]] = {
+                "username": doc["_id"], "gems_today": 0, "ayahs_today": 0,
+                "seconds_today": 0.0, "gems_week": 0, "ayahs_week": 0,
+                "seconds_week": 0.0, "gems_month": 0, "ayahs_month": 0,
+                "seconds_month": 0.0, "first_at": None, "last_at": None}
+    # أسرع ربع ساعة لكل مستخدم: جزء 10,000 في أقل من 15 دقيقة = سكربت
+    from collections import deque as _dq
+    windows: dict = {}
+    for r in sorted(rows, key=lambda x: x.get("created_at") or now()):
+        created = r.get("created_at")
+        if not created:
+            continue
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        dq, total, best = windows.setdefault(r["username"], (_dq(), 0, None))
+        started_w = created - timedelta(
+            milliseconds=r.get("duration_ms") or 0)
+        dq.append((started_w, int(r.get("delta") or 0)))
+        total += int(r.get("delta") or 0)
+        while dq and (created - dq[0][0]).total_seconds() >= 900:
+            total -= dq.popleft()[1]
+        if best is None or total > best[0]:
+            best = (total, dq[0][0], created)
+        windows[r["username"]] = (dq, total, best)
+    docs = {u["_id"]: u for u in await db.users.find(
+        {"_id": {"$in": list(by_user)}}, {"avatar_jpeg": 0}).to_list(1000)}
+    # مركز تحليل المستخدم: جلسات متواصلة ومؤشرات غش/صب قرآن
+    # بحذر عشان ما نظلمش حد: مؤشرات للمراجعة، والحسم لقاعدة الجزء بس.
+    per_user_rows: dict = {}
+    for r in rows:
+        per_user_rows.setdefault(r["username"], []).append(r)
+    def analyze_user(username):
+        urows = sorted(
+            [r for r in per_user_rows.get(username, [])
+             if r.get("created_at")],
+            key=lambda r: r["created_at"])
+        sessions = []
+        cur = None
+        for r in urows:
+            created = r["created_at"]
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=timezone.utc)
+            dur_s = max(0.0, (r.get("duration_ms") or 0) / 1000.0)
+            started = created - timedelta(seconds=dur_s)
+            # فجوة أكتر من 3 دقائق بين آية وآية = جلسة جديدة
+            if cur is None or (started - cur["ended_at"]).total_seconds() > 180:
+                cur = {"started_at": started, "ended_at": created,
+                       "gems": 0, "ayahs": 0, "reading_seconds": 0.0}
+                sessions.append(cur)
+            cur["ended_at"] = max(cur["ended_at"], created)
+            cur["gems"] += int(r.get("delta") or 0)
+            cur["ayahs"] += 1
+            cur["reading_seconds"] += dur_s
+        for sess in sessions:
+            sess["span_seconds"] = round(
+                (sess["ended_at"] - sess["started_at"]).total_seconds())
+            sess["reading_seconds"] = round(sess["reading_seconds"])
+        # آية طويلة (100 حرف فأكثر) تخلص في 5 ثواني أو أقل، متكررة
+        fast_long = [r for r in urows
+                     if int(r.get("delta") or 0) >= 100
+                     and 0 < (r.get("duration_ms") or 0)
+                     < int(r.get("delta") or 0) * 70]
+        # معدل ثابت مريب: مدة كل آية متناسبة تمامًا مع حروفها
+        rates = [((r.get("duration_ms") or 0) / 1000.0) / int(r["delta"])
+                 for r in urows if int(r.get("delta") or 0) >= 50
+                 and (r.get("duration_ms") or 0) > 0]
+        uniform = False
+        if len(rates) >= 20:
+            mean = sum(rates) / len(rates)
+            var = sum((x - mean) ** 2 for x in rates) / len(rates)
+            uniform = mean > 0 and (var ** 0.5) / mean < 0.08
+        accs = [float(r["accuracy"]) for r in urows
+                if r.get("accuracy") is not None]
+        flags = []
+        if len(fast_long) >= 3:
+            flags.append(
+                f"{len(fast_long)} آيات طويلة (100 حرف فأكثر) خلصت كل "
+                f"واحدة بمعدل أسرع من 70ms للحرف — ده أسرع من قراءة "
+                f"بشرية طبيعية ويستاهل مراجعة")
+        if uniform:
+            flags.append(
+                f"معدل قراءة ثابت جدًا في {len(rates)} آية "
+                f"(حوالي {mean*1000:.0f}ms للحرف بتفاوت أقل من 8%) "
+                f"من غير تفاوت بشري طبيعي — مؤشر صب/تشغيل صوت أو "
+                f"سكربت، راجع قبل أي قرار")
+        return {
+            "sessions": [{
+                "started_at": x["started_at"].isoformat(),
+                "ended_at": x["ended_at"].isoformat(),
+                "span_seconds": x["span_seconds"],
+                "reading_seconds": x["reading_seconds"],
+                "gems": x["gems"], "ayahs": x["ayahs"],
+            } for x in sessions[-5:]][::-1],
+            "sessions_count_month": len(sessions),
+            "longest_session_seconds": max(
+                [x["span_seconds"] for x in sessions], default=0),
+            "fast_long_ayahs": len(fast_long),
+            "uniform_rate": uniform,
+            "avg_accuracy": round(sum(accs) / len(accs), 3) if accs else None,
+            "flags": flags,
+        }
+    items = []
+    for u in by_user.values():
+        doc = docs.get(u["username"], {})
+        minutes = max(u["seconds_week"] / 60.0, 0.01)
+        rate = u["gems_week"] / minutes
         projected = KHATMA_LETTERS / rate if rate else 0
-        suspicious = (r.get("gems") or 0) >= 3000 and projected < 15
+        last_seen = doc.get("last_seen")
+        if last_seen and last_seen.tzinfo is None:
+            last_seen = last_seen.replace(tzinfo=timezone.utc)
+        last_activity = max([x for x in (u["last_at"], last_seen) if x],
+                            default=None)
         items.append({
-            "username": r["_id"], "gems_week": r.get("gems") or 0,
-            "ayahs_week": r.get("ayahs") or 0,
-            "reading_minutes": round(minutes, 1),
+            **{k: (round(v) if k.startswith("seconds_") else v)
+               for k, v in u.items() if k not in ("first_at", "last_at")},
+            "email": doc.get("email") or u["username"],
+            "display_name": display_name_of(doc) if doc else u["username"],
+            "user_id": int(doc.get("user_id") or 0),
+            "avatar_url": avatar_url(u["username"],
+                                     doc.get("avatar_updated_at"),
+                                     doc.get("google_picture", "")) if doc else None,
+            "reading_seconds": round(u["seconds_week"]),
             "letters_per_minute": round(rate),
-            "projected_khatma_minutes": round(projected, 1),
-            "suspicious": suspicious,
-            "last_at": r["last_at"].isoformat() if r.get("last_at") else None,
+            "projected_khatma_seconds": round(projected * 60),
+            "script_gems_15min": (windows.get(u["username"], (None, 0, None))[2][0]
+                                  if windows.get(u["username"], (None, 0, None))[2] else 0),
+            "script_window_start": (windows[u["username"]][2][1].isoformat()
+                                    if windows.get(u["username"], (None, 0, None))[2] else None),
+            "script_window_end": (windows[u["username"]][2][2].isoformat()
+                                  if windows.get(u["username"], (None, 0, None))[2] else None),
+            "script_suspect": bool(windows.get(u["username"], (None, 0, None))[2]
+                                   and windows[u["username"]][2][0] >= 10000),
+            "suspicious": bool((windows.get(u["username"], (None, 0, None))[2]
+                                and windows[u["username"]][2][0] >= 10000)
+                               or (u["gems_week"] >= 3000 and projected < 15)),
+            "first_at": u["first_at"].isoformat() if u["first_at"] else None,
+            "last_at": u["last_at"].isoformat() if u["last_at"] else None,
+            "last_activity": last_activity.isoformat() if last_activity else None,
+            **analyze_user(u["username"]),
         })
-    return {"items": items,
-            "warnings": [i for i in items if i["suspicious"]]}
+    for i in items:
+        i["suspicious"] = bool(i["suspicious"] or i.get("flags"))
+    items.sort(key=lambda x: (x["script_suspect"], x["suspicious"],
+                              x["gems_week"]), reverse=True)
+    warnings = [i for i in items if i["suspicious"]]
+    items = items[:100]
+    return {"items": items, "warnings": warnings[:100]}
+
 
 @app.get("/api/admin/withdrawals")
 async def admin_withdrawals(status: str = Query("all"), user: dict = Depends(admin_user)):
@@ -1792,39 +2652,34 @@ async def decide_withdrawal(withdrawal_id: str, approve: bool, admin: dict):
         if egp is None:
             egp = egp_of(updated["amount_gems"], settings)
         egp_str = ("%f" % float(egp)).rstrip("0").rstrip(".")
-        await db.broadcasts.insert_one({
-            "title": transform_text("فلوسك وصلت يا بطل", settings),
-            "body": transform_text(
-                f"اتحولك {egp_str} جنيه على فودافون كاش "
-                f"({updated['amount_gems']:,} جوهرة). ربنا يتقبل قراءتك.", settings),
-            "image_url": "", "link_url": "",
-            "target_username": updated["username"],
-            "kind": "withdrawal_approved",
-            "created_at": now(), "expires_at": now() + timedelta(hours=24),
-        })
+        await _notify(updated["username"],
+                      transform_text("فلوسك وصلت يا بطل", settings),
+                      transform_text(
+                          f"اتحولك {egp_str} جنيه على فودافون كاش "
+                          f"({updated['amount_gems']:,} جوهرة). ربنا يتقبل قراءتك.",
+                          settings),
+                      "withdrawal_approved")
     if not approve:
         # إشعار موجه يعرف المستخدم إن الطلب اتلغى وجواهره رجعت، 24 ساعة
         egp_r = updated.get("amount_egp")
         if egp_r is None:
             egp_r = egp_of(updated["amount_gems"], settings)
         egp_r_str = ("%f" % float(egp_r)).rstrip("0").rstrip(".")
-        await db.broadcasts.insert_one({
-            "title": transform_text("طلب السحب اتلغى", settings),
-            "body": transform_text(
-                f"طلب سحب {egp_r_str} جنيه ({updated['amount_gems']:,} جوهرة) "
-                "اتلغى من الإدارة، وجواهرك رجعت لحسابك زي ما هي.", settings),
-            "image_url": "", "link_url": "",
-            "target_username": updated["username"],
-            "kind": "withdrawal_rejected",
-            "created_at": now(), "expires_at": now() + timedelta(hours=24),
-        })
-        # إعادة الجواهر للمستخدم عند الرفض/الإلغاء
+        # إعادة الجواهر الأول، وبعدها الإشعار: فشل الإشعار ما
+        # يضيّعش فلوس حد ولا يقفل إعادة المحاولة (أحمد 1.0.49)
         await db.users.update_one({"_id": updated["username"]},
                                   {"$inc": {"gems": updated["amount_gems"]}})
         await db.ledger.insert_one({
             "username": updated["username"], "delta": updated["amount_gems"],
             "type": "withdraw_refund", "withdrawal_id": withdrawal_id,
             "by": admin["_id"], "created_at": now()})
+        await _notify(updated["username"],
+                      transform_text("طلب السحب اتلغى", settings),
+                      transform_text(
+                          f"طلب سحب {egp_r_str} جنيه "
+                          f"({updated['amount_gems']:,} جوهرة) اتلغى من "
+                          "الإدارة، وجواهرك رجعت لحسابك زي ما هي.", settings),
+                      "withdrawal_rejected")
     return {"withdrawal": withdrawal_view(updated, settings, admin=True)}
 
 
@@ -1848,6 +2703,10 @@ async def admin_delete_all_withdrawals(user: dict = Depends(admin_user)):
                     "reason": "admin_delete_all",
                     "by": user["_id"], "created_at": now()})
                 refunded += 1
+                await _notify(w["username"], "طلب السحب اتلغى وجواهرك رجعت",
+                              f"طلب سحب {amount:,} جوهرة اتلغى من الإدارة "
+                              "وجواهرك رجعت لحسابك زي ما هي.",
+                              "withdrawal_rejected")
     result = await db.withdrawals.delete_many({})
     return {"ok": True, "deleted": result.deleted_count,
             "refunded_pending": refunded}
@@ -1865,7 +2724,10 @@ async def admin_reject(withdrawal_id: str, user: dict = Depends(admin_user)):
 
 @app.get("/api/admin/broadcasts")
 async def admin_broadcasts(user: dict = Depends(admin_user)):
-    rows = await db.broadcasts.find({}).sort("created_at", -1).limit(50).to_list(50)
+    rows = await db.broadcasts.find(
+        {"$or": [{"kind": {"$exists": False}}, {"kind": None},
+                 {"kind": ""}, {"kind": "private_message"}]}
+    ).sort("created_at", -1).limit(50).to_list(50)
     return {"items": [broadcast_view(b) for b in rows]}
 
 
@@ -1883,10 +2745,13 @@ async def admin_create_broadcast(body: BroadcastIn, user: dict = Depends(admin_u
     if body.duration not in durations:
         raise HTTPException(422, "المدة لازم ساعة أو يوم أو شهر أو دائمًا")
     delta = durations[body.duration]
-    target = body.target_username.strip().lower()
+    target = await _resolve_user_id(body.target_username)
+    if target and not user.get("is_admin") and "message" not in (user.get("permissions") or []):
+        raise HTTPException(403, "صلاحية الرسالة الخاصة مش معاك، كلّم الأدمن")
     if target and not await db.users.find_one({"_id": target}, {"_id": 1}):
         raise HTTPException(404, "المستخدم ده مش موجود")
     doc = {"title": body.title.strip(), "body": body.body.strip(),
+           "kind": "private_message" if target else "",
            "target_username": target or None,
            "image_url": body.image_url.strip(), "link_url": body.link_url.strip(),
            "created_at": now(), "expires_at": (now() + delta) if delta else None,
@@ -1902,12 +2767,16 @@ async def admin_delete_broadcasts(body: BroadcastDeleteIn,
                                   user: dict = Depends(admin_user)):
     """حذف رسائل الإذاعة: الكل، أو اللي فات عليها أكتر من يوم،
     أو أكتر من شهر (30 يوم)."""
-    if body.scope == "all":
-        query = {}
-    elif body.scope == "older_day":
-        query = {"created_at": {"$lt": now() - timedelta(days=1)}}
-    else:
-        query = {"created_at": {"$lt": now() - timedelta(days=30)}}
+    # حذف الإذاعة ما يمسش إشعارات موجهة غير مقروءة (رصيد/سحب/تسجيل)
+    query = {"$and": [
+        {"$or": [{"kind": {"$exists": False}}, {"kind": None}, {"kind": ""}]},
+        {"$or": [{"target_username": None},
+                 {"target_username": {"$exists": False}},
+                 {"target_username": ""}]}]}
+    if body.scope == "older_day":
+        query["created_at"] = {"$lt": now() - timedelta(days=1)}
+    elif body.scope != "all":
+        query["created_at"] = {"$lt": now() - timedelta(days=30)}
     result = await db.broadcasts.delete_many(query)
     return {"ok": True, "deleted": result.deleted_count, "scope": body.scope}
 
@@ -1918,7 +2787,9 @@ async def admin_delete_broadcast(broadcast_id: str, user: dict = Depends(admin_u
         oid = ObjectId(broadcast_id)
     except Exception:
         raise HTTPException(422, "رقم الإذاعة غلط")
-    result = await db.broadcasts.delete_one({"_id": oid})
+    result = await db.broadcasts.delete_one(
+        {"_id": oid, "$or": [{"kind": {"$exists": False}}, {"kind": None},
+                             {"kind": ""}, {"kind": "private_message"}]})
     if result.deleted_count == 0:
         raise HTTPException(404, "الإذاعة دي مش موجودة")
     return {"ok": True}
@@ -2058,10 +2929,33 @@ async def admin_put_settings(body: dict, user: dict = Depends(admin_user)):
         "level_gems": (1, 100_000_000, True),
         "max_accounts_per_device": (1, 100, True),
         "daily_withdraw_egp_limit": (0, 1_000_000, True),  # صفر = بلا حد
+        "scheduled_reminder_start_hour": (0, 23, True),
+        "scheduled_reminder_end_hour": (0, 23, True),
     }
     clean = {}
     for key, value in incoming.items():
         if key not in DEFAULT_SETTINGS:
+            continue
+        if key == "scheduled_tasks":
+            if not isinstance(value, list) or len(value) > 50:
+                raise HTTPException(
+                    422, "المهام المجدولة لازم تكون قائمة بحد أقصى 50 مهمة")
+            tasks = sanitize_scheduled_tasks(value)
+            for task in tasks:
+                if task["enabled"] and not task["title"]:
+                    raise HTTPException(
+                        422, "اكتب عنوان لكل مهمة مجدولة شغالة الأول")
+            clean[key] = tasks
+            # مراية للمهمة الأولى في الحقول القديمة عشان أي قارئ
+            # قديم يشوف نفس الحالة، والقائمة هي المرجع الأساسي
+            first = tasks[0] if tasks else None
+            clean["scheduled_reminder_enabled"] = bool(
+                first and first["enabled"])
+            if first:
+                clean["scheduled_reminder_title"] = first["title"]
+                clean["scheduled_reminder_body"] = first["body"]
+                clean["scheduled_reminder_start_hour"] = first["start_hour"]
+                clean["scheduled_reminder_end_hour"] = first["end_hour"]
             continue
         default = DEFAULT_SETTINGS[key]
         if isinstance(default, bool):
@@ -2078,7 +2972,20 @@ async def admin_put_settings(body: dict, user: dict = Depends(admin_user)):
         else:
             if not isinstance(value, str):
                 raise HTTPException(422, f"إعداد {key} لازم يكون نص")
-            clean[key] = value[:300]
+            if key == "support_whatsapp":
+                arabic = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+                digits = "".join(c for c in value.translate(arabic) if c.isdigit())
+                if digits.startswith("0020"):
+                    digits = digits[4:]
+                elif digits.startswith("20") and len(digits) >= 12:
+                    digits = digits[2:]
+                if digits.startswith("0"):
+                    digits = digits[1:]
+                if not (len(digits) == 10 and digits[0] == "1" and digits[1] in "0125"):
+                    raise HTTPException(422, "رقم واتساب الدعم لازم يكون رقم موبايل مصري صحيح")
+                clean[key] = "0" + digits
+            else:
+                clean[key] = value[:300]
     if clean:
         await db.settings.update_one({"_id": "app"}, {"$set": clean}, upsert=True)
         invalidate_settings_cache()
@@ -2128,30 +3035,180 @@ html,body{{margin:0;padding:0;width:100%;height:100%;background:#000}}
     })
 
 
-# ---------------- الموقع ----------------
+# ---------------- الموقع مقفول إجباريًا: التطبيق بس ----------------
+async def download_count() -> int:
+    try:
+        doc = await db.settings.find_one({"_id": "downloads_counter"})
+        return int((doc or {}).get("count", 0))
+    except Exception:
+        return 0
+
+
+_QR_CACHE: dict[str, str] = {}
+
+
+def download_qr_svg() -> str:
+    """بار كود QR لصفحة التحميل يتولد محليًا في الخادم بمكتبة segno
+    من غير أي خدمة خارجية، ويتخزن في الذاكرة. الرابط ثابت والصفحة
+    نفسها بتعرض أحدث إصدار، فالبار كود محدّث تلقائيًا مع كل نسخة."""
+    key = f"{PUBLIC_DOWNLOAD_URL}|{VERSION}"
+    if key in _QR_CACHE:
+        return _QR_CACHE[key]
+    try:
+        import segno
+        buf = io.BytesIO()
+        segno.make(PUBLIC_DOWNLOAD_URL, error="m").save(
+            buf, kind="svg", scale=6, border=2,
+            dark="#04120e", light="#ffffff", xmldecl=False, svgns=True)
+        svg = buf.getvalue().decode("utf-8")
+    except Exception:
+        svg = ""
+    _QR_CACHE.clear()
+    _QR_CACHE[key] = svg
+    return svg
+
+
+async def closed_response():
+    count = await download_count()
+    try:
+        settings = await get_settings()
+    except Exception:
+        settings = {}
+    gems_per_egp = int(settings.get("gems_per_egp", 5000) or 5000)
+    min_gems = int(settings.get("min_withdraw_gems", 25000) or 25000)
+    min_egp = min_gems / gems_per_egp if gems_per_egp else 5
+    min_egp_txt = f"{min_egp:,.0f}" if min_egp == int(min_egp) else f"{min_egp:,.2f}"
+    qr_svg = download_qr_svg()
+    # سكربتا Monetag الحرفيان في head صفحة التحميل عشان فحص التركيب
+    # يلاقي المنطقتين على الصفحة الرئيسية. In-Page Push + Vignette بس؛
+    # مفيش Popunder ولا SmartLink ولا توجيه تلقائي.
+    try:
+        ads_on = bool((await get_settings()).get("ads_enabled", True))
+    except Exception:
+        ads_on = True
+    monetag_scripts = (MONETAG_BANNER_SCRIPT + MONETAG_VIDEO_SCRIPT) if ads_on else ""
+    page = f"""<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>إقرأ — تحميل التطبيق</title>{monetag_scripts}
+<style>
+*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;background:linear-gradient(125deg,#04120e,#073b2e,#0a2a3a,#2a1a05,#04120e);background-size:300% 300%;animation:bgmove 18s ease infinite;color:#fff;font-family:system-ui,sans-serif;padding:28px 20px}}
+.card{{max-width:520px;margin:auto;position:relative;z-index:1}}
+@keyframes bgmove{{0%{{background-position:0% 50%}}50%{{background-position:100% 50%}}100%{{background-position:0% 50%}}}}
+@keyframes floaty{{0%{{transform:translateY(0) rotate(0deg);opacity:.25}}50%{{opacity:.9}}100%{{transform:translateY(-110vh) rotate(320deg);opacity:0}}}}
+.spark{{position:fixed;bottom:-20px;border-radius:50%;background:radial-gradient(circle,#ffe9a8,#c9a22700 70%);animation:floaty linear infinite;pointer-events:none}}img{{width:112px;height:112px;object-fit:cover;border-radius:24px;box-shadow:0 14px 40px #0009}}
+.head{{display:flex;gap:18px;align-items:center}}h1{{font-size:34px;margin:0 0 6px}}
+.sub{{color:#9fd8c9;font-size:17px}}.meta{{display:flex;gap:12px;margin:24px 0}}
+.meta div{{flex:1;background:#13241e;border:1px solid #1f3a30;border-radius:16px;padding:14px;text-align:center}}
+.meta span{{display:block;color:#9fd8c9;font-size:13px;margin-bottom:6px}}.meta b{{display:block;font-size:22px;line-height:1.3}}
+p{{font-size:18px;line-height:1.9;color:#dff5ee}}
+a{{display:block;background:#00a86b;color:#fff;text-decoration:none;font-weight:800;font-size:21px;padding:17px;border-radius:16px;text-align:center;margin:24px 0}}
+.small{{color:#8fb8ab;font-size:14px;text-align:center}}
+.facts{{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:22px 0}}
+.fact{{background:linear-gradient(150deg,#123128,#0b2019);border:1px solid #2a5a48;border-radius:18px;padding:16px 14px;text-align:center;box-shadow:0 10px 28px #0006}}
+.fact .ic{{font-size:26px;line-height:1}}
+.fact .lbl{{display:block;color:#9fd8c9;font-size:13px;margin:8px 0 2px}}
+.fact b{{display:block;font-size:20px;margin:2px 0 4px;color:#ffd76a;line-height:1.4}}
+.fact span{{color:#c9ecdf;font-size:14px;line-height:1.7}}
+.qr{{background:#0b2019;border:1px solid #2a5a48;border-radius:22px;padding:20px;text-align:center;margin:22px 0;box-shadow:0 10px 28px #0006}}
+.qr .box{{background:#fff;border-radius:16px;padding:12px;width:196px;height:196px;margin:0 auto 12px;display:flex;align-items:center;justify-content:center}}
+.qr svg{{width:172px;height:172px}}
+.qr b{{display:block;font-size:19px;color:#ffd76a;margin-bottom:14px}}
+.qr span{{color:#c9ecdf;font-size:14px;line-height:1.8}}
+@media(max-width:380px){{.facts{{grid-template-columns:1fr}}}}
+</style></head><body>
+<script>for(let i=0;i<26;i++){{let s=document.createElement('div');s.className='spark';let z=4+Math.random()*14;s.style.width=z+'px';s.style.height=z+'px';s.style.left=Math.random()*100+'vw';s.style.animationDuration=(7+Math.random()*10)+'s';s.style.animationDelay=(-Math.random()*12)+'s';document.body.appendChild(s)}}</script>
+<main class="card">
+<div class="head"><img src="/closed-image.webp" alt="إقرأ">
+<div><h1>إقرأ</h1><div class="sub">القرآن الكريم • اقرأ واكسب جواهر</div></div></div>
+<div class="meta"><div><span>عدد التحميلات</span><b>{count:,}</b></div>
+<div><span>الإصدار</span><b>{VERSION}</b></div>
+<div><span>نظام التشغيل</span><b>أندرويد</b></div></div>
+<a href="/download">تحميل التطبيق</a>
+<p>اقرأ القرآن كلمة كلمة بصوتك، وكل حرف صحيح بجوهرة، وكمل ختمتك بالترتيب من الفاتحة للناس. الجواهر تشجيع على القراءة وتقدر تسحبها فودافون كاش.</p>
+<div class="facts">
+<div class="fact"><div class="ic">💎</div><span class="lbl">سعر الجواهر</span><b>{gems_per_egp:,} جوهرة = 1 جنيه</b><span>كل حرف صحيح تقراه بجوهرة، والجواهر هي الفلوس</span></div>
+<div class="fact"><div class="ic">🏆</div><span class="lbl">الحد الأدنى للسحب</span><b>{min_gems:,} جوهرة = {min_egp_txt} جنيه</b><span>أول ما توصل للحد ده تقدر تسحب</span></div>
+<div class="fact"><div class="ic">💰</div><span class="lbl">مبلغ السحب</span><b>اسحب براحتك</b><span>أي مبلغ جمعته فوق الحد الأدنى تقدر تسحبه عادي</span></div>
+<div class="fact"><div class="ic">📱</div><span class="lbl">وسيلة السحب</span><b>فودافون كاش</b><span>الفلوس بتوصل فوريًا إلى حد أقصى 72 ساعة</span></div>
+</div>
+<div class="qr"><b>بار كود التحميل</b>
+<div class="box">{qr_svg}</div>
+<span>صوّره بالتليفون وهيوصلك لصفحة التحميل على طول عشان تحمّل أحدث إصدار {VERSION} من التطبيق</span></div>
+</main></body></html>"""
+    return Response(page, media_type="text/html", headers={
+        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/download")
+async def download_app():
+    # عدّاد دائم في قاعدة البيانات: يزيد واحد مع كل ضغطة وما يتصفرش أبدًا
+    try:
+        await db.settings.update_one(
+            {"_id": "downloads_counter"}, {"$inc": {"count": 1}}, upsert=True)
+    except Exception:
+        pass
+    from fastapi.responses import RedirectResponse
+    return RedirectResponse(
+        f"https://huggingface.co/datasets/ahmedhassn5513/Iqra-releases/resolve/main/iqra-v{VERSION}-arm64.apk?download=true",
+        status_code=302)
+
+
+@app.get("/privacy")
+async def privacy_page():
+    # سياسة خصوصية رسمية لنشر OAuth عند جوجل وللمستخدمين.
+    page = """<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>سياسة خصوصية إقرأ</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#04120e;color:#eafff7;font-family:system-ui,sans-serif;padding:28px 18px;line-height:1.9}
+main{max-width:760px;margin:auto;background:#0a2119;border:1px solid #1f4a3a;border-radius:22px;padding:26px}
+h1{margin:0 0 8px;font-size:32px}h2{margin:26px 0 6px;color:#8fe3c5;font-size:21px}
+p,li{font-size:17px;color:#dff5ee}.date{color:#9fd8c9}a{color:#ffd76a}
+</style></head><body><main>
+<h1>سياسة خصوصية تطبيق إقرأ</h1>
+<p class="date">آخر تحديث: 23 ديسمبر 2026</p>
+<p>إقرأ تطبيق قرآن بيشجعك تقرأ كلمة كلمة وتكسب جواهر تشجيعية. الصفحة دي بتشرح ببساطة إحنا بنجمع إيه وليه وازاي تقدر تحذف حسابك.</p>
+
+<h2>بيانات حساب جوجل</h2>
+<p>لما تدخل بجوجل، بنستلم البيانات الأساسية بس: الاسم، والبريد الإلكتروني، وصورة الحساب لو موجودة، ومعرّف حساب جوجل. بنستخدمها عشان نعمل حسابك ونعرفك كل مرة تدخل ونحفظ تقدمك وجواهرك. مش بنطلب كلمة سر جوجل ومش بنشوفها، ومش بندخل على بريدك أو ملفاتك.</p>
+
+<h2>بيانات الاستخدام والجواهر</h2>
+<p>بنحفظ موضع القراءة، والجواهر اللي كسبتها، والليفل، والإعدادات اللي اخترتها، وصورة البروفايل لو رفعتها، ومعرّف جهازك عشان الحساب يفضل مرتبط بجهاز واحد ونمنع الغش وتكرار الحسابات. صوت قراءتك بيتحلل على موبايلك نفسه بمحرك التلاوة عشان نعرف الكلمة اللي قلتها، ومش بنبعت تسجيل صوتك للخادم ولا بنخزنه.</p>
+
+<h2>السحب</h2>
+<p>لو طلبت سحب، بنحفظ رقم فودافون كاش اللي كتبته وعدد الجواهر والمبلغ وحالة الطلب، عشان ننفذ التحويل ونراجع الطلبات ونمنع التلاعب. إثباتات السحب العامة ممكن يظهر فيها الاسم والمبلغ من غير رقم المحفظة كامل.</p>
+
+<h2>الإعلانات</h2>
+<p>التطبيق فيه إعلانات من Monetag بره جلسة القراءة. شركة الإعلانات ممكن تجمع بيانات تقنية لازمة لعرض الإعلان وقياسه ومنع الاحتيال، زي عنوان IP ونوع الجهاز والمتصفح ومعرّفات إعلانية. إحنا مش بنبعت لها بريدك ولا جواهرك ولا رقم محفظتك.</p>
+
+<h2>بيع البيانات والمشاركة</h2>
+<p><strong>مش بنبيع بياناتك لأي حد.</strong> مش بنشارك بياناتك إلا بالقدر اللازم لتشغيل الخدمة، زي استضافة الخادم وقاعدة البيانات، والتحقق من دخول جوجل، وعرض الإعلانات، وتنفيذ السحب، أو لو القانون طلب ده.</p>
+
+<h2>حذف الحساب</h2>
+<p>لو عايز تحذف حسابك وبياناتك، ابعت طلب من نفس بريد جوجل اللي دخلت بيه إلى <a href="mailto:admin@example.com">admin@example.com</a> واكتب في العنوان: حذف حساب إقرأ. بعد ما نتأكد إن الحساب بتاعك، هنحذف حسابك وتقدمك وجواهرك وبيانات البروفايل. ممكن نحتفظ بسجل محدود لطلبات سحب اتنفذت فعلًا لو ده لازم للمحاسبة أو منع الاحتيال أو القانون.</p>
+
+<h2>الأمان والتغييرات</h2>
+<p>الاتصال بالخادم مشفر، وبنستخدم طبقات حماية لمنع تعديل الطلبات والغش. لو غيّرنا السياسة دي هنحدّث الصفحة دي وتاريخها.</p>
+<p><a href="/">رجوع لصفحة تحميل إقرأ</a></p>
+</main></body></html>"""
+    return Response(page, media_type="text/html", headers={
+        "Cache-Control": "public, max-age=3600",
+        "X-Content-Type-Options": "nosniff"})
+
+
 @app.get("/sources")
 async def sources_page():
     # نسبة التراخيص في صفحة ويب خارجية فقط، لا تظهر داخل التطبيق
     return FileResponse(BASE / "static" / "sources.html")
 
 
-@app.get("/")
-async def index():
-    return FileResponse(BASE / "static" / "index.html",
-                        headers={"Cache-Control": "no-cache"})
-
-
-class CachedStaticFiles(StaticFiles):
-    """ملفات ثابتة مرقّمة بالإصدار (?v=) تُخزَّن سنة كاملة في المتصفح،
-    وغير المرقّمة ساعة واحدة — الفتحة التانية لحظية من الكاش."""
-    async def get_response(self, path, scope):
-        response = await super().get_response(path, scope)
-        query = scope.get("query_string", b"").decode()
-        if "v=" in query:
-            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-        else:
-            response.headers["Cache-Control"] = "public, max-age=3600"
-        return response
+@app.get("/closed-image.webp")
+async def closed_image():
+    return FileResponse(BASE / "static" / "login-hero.webp",
+                        media_type="image/webp",
+                        headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.get("/sw.js")
@@ -2164,12 +3221,32 @@ async def monetag_verification():
 
 @app.get("/iqra-sw.js")
 async def service_worker():
-    return FileResponse(BASE / "static" / "iqra-sw.js",
-                        media_type="application/javascript",
-                        headers={"Cache-Control": "no-cache"})
+    # إلغاء عامل خدمة الموقع القديم ومسح كاشه عند أي زيارة
+    js = ("self.addEventListener('install',e=>self.skipWaiting());"
+          "self.addEventListener('activate',e=>e.waitUntil((async()=>{"
+          "for(const k of await caches.keys())await caches.delete(k);"
+          "await self.registration.unregister();})()));")
+    return Response(js, media_type="application/javascript",
+                    headers={"Cache-Control": "no-store"})
 
 
-app.mount("/static", CachedStaticFiles(directory=BASE / "static"), name="static")
+@app.get("/")
+async def index():
+    return await closed_response()
+
+
+@app.get("/docs")
+@app.get("/redoc")
+@app.get("/openapi.json")
+async def _docs_closed():
+    return JSONResponse(status_code=404, content={"detail": "مش موجود"})
+
+
+@app.get("/{path:path}")
+async def closed_site(path: str):
+    # أي مسار موقع تاني، ومنه /static/*، صفحة الإغلاق بس.
+    # API والإعلانات والصحة والمصادر وملف التحقق مساراتها فوق وبتتاخد قبل دي.
+    return await closed_response()
 
 
 @app.exception_handler(HTTPException)

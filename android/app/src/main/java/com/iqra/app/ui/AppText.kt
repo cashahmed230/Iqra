@@ -5,6 +5,7 @@ import androidx.compose.material3.Text as MaterialText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -38,6 +39,31 @@ object AppTexts {
   )
 
   @Volatile private var entries: List<Entry> = emptyList()
+  var language by mutableStateOf("ar")
+  private val english = mapOf(
+    "إقرأ" to "Iqra", "حسابي" to "My Account", "الترتيب" to "Leaderboard",
+    "الإعدادات" to "Settings", "الأدمن" to "Admin", "شكل الصفحة" to "Page style",
+    "خط المصحف" to "Mushaf font", "صوت القارئ" to "Reciter voice",
+    "الوضع الداكن" to "Dark mode", "داكن للمصحف فقط" to "Dark mushaf only",
+    "تذكير" to "Reminder", "تسجيل الخروج" to "Sign out",
+    "سجل دخولك بجوجل" to "Sign in with Google",
+    "الدخول بجوجل" to "Continue with Google",
+    "دوس على جوجل واختار حساب Gmail بتاعك على طول" to "Tap Google and choose your Gmail account",
+    "القرآن الكريم • اقرأ واكسب جواهر" to "The Holy Quran • Read and earn gems",
+    "الفلوس في إقرأ تشجيع على قراءة القرآن فقط" to "Money in Iqra is only encouragement to read the Quran",
+    "لازم نت عشان البرنامج يشتغل" to "Internet is required for the app to work",
+    "حاول تاني" to "Try again", "لحظة واحدة…" to "One moment…",
+    "تم تحديث التطبيق، حدّث التطبيق" to "The app was updated, please update",
+    "حمّل النسخة الجديدة" to "Download the new version",
+    "جواهرك وبياناتك محفوظة زي ما هي، حدّث وكمل من مكانك" to "Your gems and data are safe, update and continue",
+    "اختار الشكل اللي يريح عينك، وهيتحفظ على حسابك" to "Choose a style that suits your eyes, saved to your account",
+    "اختار الخط لوحده، من غير ما شكل الصفحة وألوانها تتغير" to "Choose the font alone, without changing page style or colors",
+    "اللغة" to "Language", "العربية" to "Arabic", "English" to "English",
+    "كل اللي جمعته" to "Total earned", "الختمة رقم" to "Khatma number",
+    "إزاي بتتحسب؟" to "How is it calculated?", "جوهرة" to "gems",
+    "التالي" to "Next", "تخطي" to "Skip", "ابدأ" to "Start",
+    "إذاعة وإشعارات إقرأ" to "Iqra broadcasts and notifications",
+  )
   var version by mutableIntStateOf(0)
     private set
 
@@ -67,6 +93,12 @@ object AppTexts {
   }
 
   fun transform(raw: String): String {
+    if (language == "en") {
+      english[raw]?.let { return it }
+      var out = raw
+      for ((ar, en) in english) if (ar.length >= 3 && out.contains(ar)) out = out.replace(ar, en)
+      if (out != raw) return out
+    }
     if (raw.isBlank() || entries.isEmpty()) return raw
     for (entry in entries) {
       if (raw == entry.default) return entry.value

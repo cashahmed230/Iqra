@@ -843,12 +843,12 @@ fun ReadingScreen(state: AppState) {
                     ) {
                         Text(
                             Quran.surah(window.first().surah).name,
-                            fontFamily = quranFontFor(state.shape), fontSize = 15.sp, color = if (state.mushafDark) Color(0xFFF3D27A) else Burgundy,
+                            fontFamily = quranFontById(state.font), fontSize = 15.sp, color = if (state.mushafDark) Color(0xFFF3D27A) else Burgundy,
                         )
                         Text("۞", color = Gold, fontSize = 14.sp)
                         Text(
                             pageInfo?.let { "الجزء ${fmt(it.second)}" } ?: "",
-                            fontFamily = quranFontFor(state.shape), fontSize = 15.sp, color = if (state.mushafDark) Color(0xFFF3D27A) else Burgundy,
+                            fontFamily = quranFontById(state.font), fontSize = 15.sp, color = if (state.mushafDark) Color(0xFFF3D27A) else Burgundy,
                         )
                     }
                     Spacer(Modifier.height(2.dp))
@@ -872,6 +872,7 @@ fun ReadingScreen(state: AppState) {
                             playingReciter = playingReciter,
                             mushafDark = state.mushafDark,
                             shape = state.shape,
+                            font = state.font,
                             extrasReady = state.extrasReady,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                             onFontFailed = { fontFailed = true },

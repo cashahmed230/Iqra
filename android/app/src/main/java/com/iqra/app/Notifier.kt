@@ -29,8 +29,8 @@ object Notifier {
     }
   }
 
-  fun show(context: Context, title: String, body: String, id: Int) {
-   runCatching {
+  fun show(context: Context, title: String, body: String, id: Int): Boolean {
+   return runCatching {
     ensureChannel(context)
     val intent = Intent(context, MainActivity::class.java).apply {
       flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -51,7 +51,9 @@ object Notifier {
       .setVibrate(null)
       .setContentIntent(pending)
       .build()
+    if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
     NotificationManagerCompat.from(context).notify(id, notification)
-   }
+    true
+   }.getOrDefault(false)
   }
 }
