@@ -32,8 +32,8 @@ def parse(raw):
         else: merged.append(w)
     return merged
 
-t=json.load(open('/home/hatch/workspace/iqra/android/app/src/main/assets/tajweed.json'))
-q=json.load(open('/home/hatch/workspace/iqra/android/app/src/main/assets/quran.json'))
+t=json.load(open('/home/you/workspace/iqra/android/app/src/main/assets/tajweed.json'))
+q=json.load(open('/home/you/workspace/iqra/android/app/src/main/assets/quran.json'))
 total=0; leaks=0; mismatch=[]
 for si,s in enumerate(t):
  for ai,raw in enumerate(s):

@@ -1,4 +1,4 @@
-"""نشر اقراء على Hugging Face Space ahmedhassn5513/Iqra.
+"""نشر اقراء على Hugging Face Space your-username/your-space.
 
 التوكن من متغير البيئة HF_TOKEN فقط، لا يُكتب في ملف ولا يُطبع.
 التشغيل: HF_TOKEN=... python3 tools/deploy_hf.py
@@ -11,7 +11,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-REPO = "ahmedhassn5513/Iqra"
+REPO = "your-username/your-space"
 APK = ROOT / "iqra-v1.0.23-arm64.apk"
 
 
@@ -40,7 +40,7 @@ def main():
         time.sleep(10)
         try:
             with urllib.request.urlopen(
-                    "https://ahmedhassn5513-iqra.hf.space/health", timeout=15) as r:
+                    "https://your-server.example.com/health", timeout=15) as r:
                 body = r.read().decode()
             print("health:", body)
             if '"1.0.23"' in body:

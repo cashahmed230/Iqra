@@ -2,10 +2,10 @@
 التشغيل: PYTHONPATH=/tmp/iqra-deps python3 tools/test_reciters_limits.py"""
 import os, sys, copy
 os.environ.setdefault("JWT_SECRET","test-secret")
-sys.path.insert(0,"/home/hatch/workspace/iqra/backend")
-sys.path.insert(0,"/home/hatch/workspace/iqra/tools")
+sys.path.insert(0,"/home/you/workspace/iqra/backend")
+sys.path.insert(0,"/home/you/workspace/iqra/tools")
 # reuse fake DB classes by exec-ing test file header only
-src=open("/home/hatch/workspace/iqra/tools/test_server_sync.py").read()
+src=open("/home/you/workspace/iqra/tools/test_server_sync.py").read()
 head=src.split("iqra.db = FakeDB()")[0]
 exec(head)
 iqra.db=FakeDB()
