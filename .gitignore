@@ -1,0 +1,17 @@
+# أسرار ومفاتيح — ما تترفعش أبدًا
+.env
+*.jks
+*.keystore
+keystore.properties
+local.properties
+# بناء وكاش
+.gradle/
+.kotlin/
+**/build/
+__pycache__/
+*.pyc
+# حزم جاهزة
+*.apk
+*.aab
+*.idsig
+.DS_Store

@@ -20,8 +20,8 @@ android {
         applicationId = "com.iqra.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 49
-        versionName = "1.0.49"
+        versionCode = 60
+        versionName = "1.0.60"
         ndk { abiFilters += "arm64-v8a" }
     }
 

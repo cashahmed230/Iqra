@@ -56,4 +56,13 @@ object Notifier {
     true
    }.getOrDefault(false)
   }
+
+  /** مسح إشعارات رسائل بعينها من الستارة (أحمد 1.0.53: فتح الجرس
+   *  كأنه قرأ كل حاجة) — مش cancelAll عشان التذكير والمهام يفضلوا */
+  fun cancel(context: Context, broadcastIds: Collection<String>) {
+    runCatching {
+      val nm = NotificationManagerCompat.from(context)
+      broadcastIds.forEach { if (it.isNotBlank()) nm.cancel(it.hashCode()) }
+    }
+  }
 }

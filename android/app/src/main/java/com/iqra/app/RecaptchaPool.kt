@@ -45,7 +45,7 @@ object RecaptchaPool {
   private fun loadPage() {
     val wv = webView ?: return
     if (sitekey.isBlank()) return
-    wv.loadUrl("https://ahmedhassn5513-iqra.hf.space/recaptcha")
+    wv.loadUrl("https://your-server.example.com/recaptcha")
   }
 
   fun invalidate() {

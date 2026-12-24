@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -63,6 +64,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -1424,9 +1426,31 @@ fun LeaderboardScreen(state: AppState) {
 fun BroadcastsScreen(state: AppState) {
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
-  LaunchedEffect(Unit) { state.refreshBroadcasts(notify = true) }
+  var confirmDeleteId by remember { mutableStateOf<String?>(null) }
+  var confirmDeleteAll by remember { mutableStateOf(false) }
+  // أول ما يفتح الجرس الأرقام تتلغي على طول كأنه قرأ كل حاجة
+  // (أحمد 1.0.53)، مش لازم يضغط على الرسالة نفسها
+  LaunchedEffect(Unit) {
+    state.markAllBroadcastsRead()
+    state.refreshBroadcasts(notify = false)
+  }
+  // وطول ما الجرس مفتوح أي إشعار يوصل يبقى مقروء على طول
+  LaunchedEffect(state.broadcasts.map { it.strOf("id", "_id") }) {
+    if (state.unreadBroadcasts > 0) state.markAllBroadcastsRead()
+  }
   Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
-    SectionTitle("الإذاعة والإشعارات ")
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+      Box(Modifier.weight(1f)) { SectionTitle("الإذاعة والإشعارات ") }
+      if (state.broadcasts.isNotEmpty()) {
+        TextButton(onClick = { confirmDeleteAll = true }) {
+          Icon(Icons.Rounded.Delete, contentDescription = null,
+            tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(4.dp))
+          Text("حذف الكل", color = MaterialTheme.colorScheme.error,
+            fontWeight = FontWeight.Bold)
+        }
+      }
+    }
     if (state.broadcasts.isEmpty()) {
       EmptyNote("مفيش رسائل من الإدارة لسه. أول ما توصل رسالة هتلاقيها هنا ويجيلك إشعار بيها.")
     } else {
@@ -1462,6 +1486,13 @@ fun BroadcastsScreen(state: AppState) {
                   fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 if (!read) Box(Modifier.size(10.dp).clip(CircleShape)
                   .background(MaterialTheme.colorScheme.error))
+                IconButton(onClick = { confirmDeleteId = id },
+                  modifier = Modifier.size(36.dp)) {
+                  Icon(Icons.Rounded.Delete,
+                    contentDescription = "امسح الإشعار ده من عندك",
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(20.dp))
+                }
               }
               val body = b.strOf("body", "message", "text")
               if (body.isNotBlank()) {
@@ -1492,6 +1523,41 @@ fun BroadcastsScreen(state: AppState) {
         }
       }
     }
+  }
+  // تأكيد نعم/لا قبل الحذف، والحذف من عنده هو بس (أحمد 1.0.53)
+  confirmDeleteId?.let { delId ->
+    AlertDialog(
+      onDismissRequest = { confirmDeleteId = null },
+      title = { Text("تمسح الإشعار ده؟") },
+      text = { Text("هيتمسح من عندك انت بس، مش عند الناس كلها.") },
+      confirmButton = {
+        TextButton(onClick = {
+          state.deleteBroadcastMine(delId)
+          confirmDeleteId = null
+        }) { Text("نعم، امسح", color = MaterialTheme.colorScheme.error,
+          fontWeight = FontWeight.Bold) }
+      },
+      dismissButton = {
+        TextButton(onClick = { confirmDeleteId = null }) { Text("لا") }
+      },
+    )
+  }
+  if (confirmDeleteAll) {
+    AlertDialog(
+      onDismissRequest = { confirmDeleteAll = false },
+      title = { Text("تمسح كل الإشعارات؟") },
+      text = { Text("هتتمسح من عندك انت بس، مش عند الناس كلها.") },
+      confirmButton = {
+        TextButton(onClick = {
+          state.deleteAllBroadcastsMine()
+          confirmDeleteAll = false
+        }) { Text("نعم، امسح الكل", color = MaterialTheme.colorScheme.error,
+          fontWeight = FontWeight.Bold) }
+      },
+      dismissButton = {
+        TextButton(onClick = { confirmDeleteAll = false }) { Text("لا") }
+      },
+    )
   }
 }
 
@@ -1818,60 +1884,3 @@ fun SettingsScreen(state: AppState) {
 }
 
 
-@Composable
-fun ChangePasswordCard(state: AppState) {
-  val scope = rememberCoroutineScope()
-  var current by remember { mutableStateOf("") }
-  var newPass by remember { mutableStateOf("") }
-  var busy by remember { mutableStateOf(false) }
-  var passMsg by remember { mutableStateOf("") }
-  Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
-    Column(Modifier.padding(16.dp)) {
-      Text("غيّر كلمة السر ", fontWeight = FontWeight.Bold)
-      Spacer(Modifier.height(10.dp))
-      OutlinedTextField(
-        value = current, onValueChange = { current = it },
-        label = { Text("كلمة السر الحالية") }, singleLine = true,
-        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
-      )
-      Spacer(Modifier.height(8.dp))
-      OutlinedTextField(
-        value = newPass, onValueChange = { newPass = it },
-        label = { Text("كلمة السر الجديدة (6 حروف على الأقل)") }, singleLine = true,
-        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp),
-      )
-      if (passMsg.isNotBlank()) {
-        Spacer(Modifier.height(8.dp))
-        Text(passMsg, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
-      }
-      Spacer(Modifier.height(10.dp))
-      Button(
-        onClick = {
-          if (newPass.length < 6) {
-            passMsg = "كلمة السر الجديدة لازم تكون 6 حروف على الأقل"
-            return@Button
-          }
-          busy = true
-          scope.launch {
-            try {
-              Api.changePassword(current, newPass)
-              passMsg = ""
-              current = ""; newPass = ""
-            } catch (e: Exception) {
-              passMsg = e.message ?: "معرفناش نغير كلمة السر"
-            } finally { busy = false }
-          }
-        },
-        enabled = !busy && current.isNotEmpty() && newPass.isNotEmpty(),
-        modifier = Modifier.fillMaxWidth().height(50.dp),
-        shape = RoundedCornerShape(12.dp),
-      ) {
-        Text(if (busy) "بيتغيّر…" else "غيّر كلمة السر", fontWeight = FontWeight.Bold)
-      }
-    }
-  }
-}

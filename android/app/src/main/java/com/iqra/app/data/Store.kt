@@ -12,6 +12,14 @@ class Store(context: Context) {
   private val prefs: SharedPreferences =
     context.getSharedPreferences("iqra_store", Context.MODE_PRIVATE)
 
+  init {
+    // قلب الشاشة بالعرض اتشال نهائيًا (أحمد 1.0.59): نمسح اختياره
+    // القديم بس، من غير لمس الحساب أو الكاش أو نموذج التلاوة
+    if (prefs.contains("reading_landscape")) {
+      prefs.edit().remove("reading_landscape").commit()
+    }
+  }
+
   /**
    * تحديث فوق النسخة القديمة (شكوى أحمد 1.0.21: ما بيلاقيش حاجة
    * اتغيرت ولازم يمسح التطبيق): عند تغيّر versionCode نمسح كاش
@@ -128,6 +136,12 @@ class Store(context: Context) {
   var mushafDark: Boolean
     get() = safeBoolean("mushaf_dark", false)
     set(v) { prefs.edit().putBoolean("mushaf_dark", v).commit() }
+
+  // زوم المصحف بالمئة (أحمد 1.0.53): الافتراضي 100 زي ما هو بالظبط،
+  // ويتحفظ ثابتًا على طول فما يقعدش يقرب ويبعد كل دخول
+  var mushafZoom: Int
+    get() = safeInt("mushaf_zoom", 100).coerceIn(100, 250)
+    set(v) { prefs.edit().putInt("mushaf_zoom", v.coerceIn(100, 250)).commit() }
 
   // تذكير الورد الاختياري: مفعّل افتراضيًا كل ساعة (أحمد 1.0.22)
   var reminderEnabled: Boolean
@@ -253,6 +267,18 @@ class Store(context: Context) {
     if (id.isBlank()) return
     val s = readBroadcastIds(); s.add(id)
     prefs.edit().putStringSet(acctKey("read_broadcasts"), s).commit()
+  }
+
+  // حذف الإشعار من عند المستخدم بس (أحمد 1.0.53): محليًا فورًا
+  // عشان ما يرجعش يظهر لو الاستطلاع سبق رد الخادم، والخادم بيخفيه
+  // عنده هو بس كمان فما يرجعش بعد خروج ودخول
+  fun deletedBroadcastIds(): MutableSet<String> =
+    safeStringSet(acctKey("deleted_broadcasts"))
+
+  fun markBroadcastDeleted(id: String) {
+    if (id.isBlank()) return
+    val s = deletedBroadcastIds(); s.add(id)
+    prefs.edit().putStringSet(acctKey("deleted_broadcasts"), s).commit()
   }
 
   /** أول تجهيز صامت للإذاعات العامة القديمة، مرة لكل حساب */

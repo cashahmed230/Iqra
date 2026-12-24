@@ -8,6 +8,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.WebResourceError
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,7 +31,7 @@ import kotlinx.coroutines.delay
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun FixedAdBanner(visible: Boolean) {
+fun FixedAdBanner(visible: Boolean, refreshKey: String = "") {
   val context = LocalContext.current
   val webView = remember {
     WebView(context).apply {
@@ -42,7 +43,7 @@ fun FixedAdBanner(visible: Boolean) {
         javaScriptEnabled = true
         domStorageEnabled = true
         databaseEnabled = false
-        cacheMode = WebSettings.LOAD_DEFAULT
+        cacheMode = WebSettings.LOAD_NO_CACHE // سكربت إعلان طازج كل تحميل، بلا كاش قديم
         loadsImagesAutomatically = true
         mediaPlaybackRequiresUserGesture = true
         javaScriptCanOpenWindowsAutomatically = false
@@ -65,10 +66,22 @@ fun FixedAdBanner(visible: Boolean) {
         ): Boolean = false
       }
       webViewClient = object : WebViewClient() {
+        override fun onReceivedError(
+          view: WebView?, request: WebResourceRequest?, error: WebResourceError?,
+        ) {
+          // فشل تحميل صفحة الإعلان نفسها: إعادة محاولة واحدة مؤجلة
+          // بدل خانة فاضية للأبد (سبب فراغ البنر: تحميل واحد أعمى)
+          if (request?.isForMainFrame == true) {
+            view?.postDelayed({ if (view.url != null) view.reload() }, 15_000)
+          }
+        }
         override fun shouldOverrideUrlLoading(
           view: WebView?, request: WebResourceRequest?,
         ): Boolean {
           val uri = request?.url ?: return true
+          // إطارات الإعلان الفرعية تعدي (حظرها كان بيخنق ملء البنر)؛
+          // الحظر على الإطار الرئيسي بس فلا توجيه تلقائي ولا Popunder
+          if (!request.isForMainFrame) return false
           val scheme = uri.scheme?.lowercase()
           if (scheme != "https" && scheme != "http") return true
           val isAdPage = uri.host == Uri.parse(Api.BASE).host &&
@@ -87,15 +100,33 @@ fun FixedAdBanner(visible: Boolean) {
     }
   }
 
-  LaunchedEffect(visible) {
-    if (visible) {
-      webView.onResume()
-      if (webView.url == null) {
-        delay(350)
-        if (webView.url == null) webView.loadUrl("${Api.BASE}/ad/banner")
-      }
-    } else {
+  // البنر كان بيتحمّل مرة واحدة بس: لو اللحظة دي مفيش ملء أو كاب
+  // تردد، الخانة تفضل فاضية طول الجلسة (ظهر أول مرة وبعدين وقف).
+  // دلوقتي: تحميل أول، وتحديث مهذب عند التنقل بين الخانات (بفاصل
+  // 45 ثانية على الأقل) وكل دقيقتين وهو ظاهر، وبره جلسة القراءة بس.
+  // الملء والتردد قرار Monetag نفسه؛ إحنا بنشيل عوائقنا بس.
+  val lastLoad = remember { longArrayOf(0L) }
+  LaunchedEffect(visible, refreshKey) {
+    if (!visible) {
       webView.onPause()
+      return@LaunchedEffect
+    }
+    webView.onResume()
+    val now = System.currentTimeMillis()
+    if (webView.url == null) {
+      delay(350)
+      if (webView.url == null) {
+        lastLoad[0] = System.currentTimeMillis()
+        webView.loadUrl("${Api.BASE}/ad/banner")
+      }
+    } else if (now - lastLoad[0] > 45_000) {
+      lastLoad[0] = now
+      webView.reload()
+    }
+    while (true) {
+      delay(120_000)
+      lastLoad[0] = System.currentTimeMillis()
+      webView.reload()
     }
   }
   DisposableEffect(webView) {
@@ -106,7 +137,7 @@ fun FixedAdBanner(visible: Boolean) {
     }
   }
 
-  Box(Modifier.fillMaxWidth().height(if (visible) 90.dp else 0.dp)) {
-    AndroidView(factory = { webView }, modifier = Modifier.fillMaxWidth().height(90.dp))
+  Box(Modifier.fillMaxWidth().height(if (visible) 110.dp else 0.dp)) {
+    AndroidView(factory = { webView }, modifier = Modifier.fillMaxWidth().height(110.dp))
   }
 }

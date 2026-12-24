@@ -16,13 +16,18 @@ import dev.tilawa.TilawaOptions
 import dev.tilawa.TilawaSession
 import com.iqra.app.data.SafeBoot
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.File
 
 /**
  * تحقق صوتي بمحرك Tilawa الرسمي (نفس أدوات مشكاة) على الجهاز.
@@ -36,23 +41,66 @@ import kotlinx.coroutines.sync.withLock
  * والموضع يفضلون كما هم، والاستئناف فوري بعد انتهاء الصوت أو إيقافه
  * يدويًا دون إعادة جلسة ودون أي ضغط إضافي.
  */
-class TilawaController(private val context: Context) {
-  private var tilawa: Tilawa? = null
-  private var session: TilawaSession? = null
+class TilawaController private constructor(private val context: Context) {
+  @Volatile private var tilawa: Tilawa? = null
+  @Volatile private var session: TilawaSession? = null
   private var collectJob: Job? = null
-  private var generation: Int = 0
+  @Volatile private var generation: Int = 0
   private val readyMutex = Mutex()
+  private val sessionMutex = Mutex()
+
+  // تجهيز واحد مشترك على مستوى العملية كلها (أحمد 1.0.57): الخروج
+  // والدخول بيعمل Activity وAppState جداد لكن العملية لسه عايشة،
+  // فالمحرك المجهز ما يتعملش من الأول ولا يتنزّل النموذج تاني،
+  // وضغطة المايك تنضم لنفس التجهيز الجاري بدل ما تبدأ واحد جديد
+  // ينافسه على نفس الكاش فيعلّق.
+  private val prepareScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+  @Volatile private var prepareJob: Deferred<Unit>? = null
+  @Volatile private var prepareProgress: Int = 0
+  private val downloadByKey = java.util.concurrent.ConcurrentHashMap<String, LongArray>()
+  val preparePercent: Int get() = prepareProgress
+  @Volatile private var modelCachedKnown: Boolean = false
 
   // حالة الميكروفون الخاص: خيط قارئ واحد طوال الجلسة
   @Volatile private var recorder: AudioRecord? = null
   @Volatile private var readerThread: Thread? = null
   @Volatile private var recording: Boolean = false
   // كتم أثناء صوت القارئ + ذيل بعد انتهائه حتى لا يلتقط صدى السماعة
+  private val audioEffects = mutableListOf<android.media.audiofx.AudioEffect>()
   @Volatile private var muted: Boolean = false
   @Volatile private var muteUntilMs: Long = 0L
 
   val isReady: Boolean get() = tilawa != null
   val isListening: Boolean get() = recording && !muted
+
+  /**
+   * النموذج الكامل نزل واكتمل قبل كده على الجهاز؟ علامة بتتكتب
+   * بعد أول تجهيز ناجح، أو ملف نموذج كامل في كاش Tilawa نفسه
+   * (noBackupFilesDir/tilawa) بلا ملف .part ناقص. بيها صفحة
+   * الإقلاع ما تعيدش عرض التحميل كل دخول والمحرك يجهز في
+   * الخلفية من الكاش بلا نت.
+   */
+  val modelCached: Boolean
+    get() {
+      if (modelCachedKnown || tilawa != null) return true
+      // كشف مضبوط بأحجام ملفات المكتبة نفسها (1.0.58): النموذج
+      // الكامل + المرجع + المحقق بأحجامها بالبايت. علامة الجاهزية
+      // لوحدها ما تقولش محفوظ لو الملفات اتمسحت، وملف .part
+      // عالق لأي ملف تاني ما يبوّظش كاش سليم ولا يعيد التحميل.
+      val cached = runCatching {
+        val dir = File(context.noBackupFilesDir, "tilawa")
+        if (!dir.isDirectory) return@runCatching false
+        val sizes = dir.walkTopDown()
+          .filter { it.isFile && !it.name.endsWith(".part") }
+          .map { it.length() }.toSet()
+        EXPECTED_CACHE_BYTES.all { it in sizes }
+      }.getOrDefault(false)
+      if (cached) modelCachedKnown = true
+      return cached
+    }
+
+  private fun readyMarker(): File =
+    File(context.noBackupFilesDir, "tilawa_full_ready.marker")
 
   /** أول مرة بينزّل النموذج الخفيف والمرجع (حوالي 33 ميجا) وبعدين من الكاش.
    *  محمي بقفل: استدعاءان متزامنان (تجهيز خلفي + بدء جلسة) لا ينشئان محركين. */
@@ -64,51 +112,93 @@ class TilawaController(private val context: Context) {
       onProgress(100)
       return
     }
-    // التهيئة Native/تنزيل النموذج على خيط خلفي دائمًا: في 1.0.17
-    // بقت عند ضغطة الميكروفون لكنها كانت بتتنفذ على خيط الواجهة
-    // فتجمد الشاشة ولا حاجة تتحرك. هنا الواجهة حية والتقدم ظاهر.
+    // تجهيز مشترك واحد للعملية كلها: إقلاع الخلفية وضغطة المايك
+    // وأي Activity جديدة بعد خروج ودخول بينضموا لنفس الشغلانة،
+    // وإلغاء أي مستنّي فيهم ما يلغيّش التجهيز نفسه ولا يبدأ غيره.
+    val job = synchronized(this) {
+      prepareJob?.takeIf { !it.isCompleted } ?: prepareScope.async {
+        prepareOnce()
+      }.also { prepareJob = it }
+    }
+    try {
+      while (!job.isCompleted) {
+        onProgress(prepareProgress)
+        delay(100L)
+      }
+      job.await()
+    } catch (e: Exception) {
+      // فشل حقيقي: نفضّي الشغلانة عشان ضغطة جاية تعيد المحاولة،
+      // لكن إلغاء المستنّي (إيقاف الجلسة) ما يمسش تجهيز شغال.
+      if (e !is kotlinx.coroutines.CancellationException) {
+        synchronized(this) { if (prepareJob === job) prepareJob = null }
+      }
+      throw e
+    }
+    onProgress(100)
+  }
+
+  private suspend fun prepareOnce() {
+    if (tilawa != null) {
+      prepareProgress = 100
+      return
+    }
+    // التهيئة Native/تنزيل النموذج على خيط خلفي دائمًا، والواجهة
+    // حية والتقدم ظاهر. علامة SafeBoot قبل دخول Native كما هي.
+    downloadByKey.clear()
+    prepareProgress = 0
     withContext(Dispatchers.Default) {
       readyMutex.withLock {
         if (tilawa != null) return@withLock
-        // علامة قبل دخول Native: لو ماتت العملية جواه، الإقلاع الجاي
-        // يعرف ولا يعيد المحاولة تلقائيًا. CPU فقط: NNAPI على سامسونج
-        // اقتصادي مصدر كراش Native ودرايفرات، وlite أصلًا أسرع من
-        // الزمن الحقيقي بكتير على خيط واحد.
-        SafeBoot.beginNative(context, "tilawa")
+        // علامة SafeBoot لتحميل Native بعد اكتمال النموذج بس،
+        // مش لتنزيل أول مرة الطويل فالخروج في النص ما يتعاملش
+        // كانهيار Native ويعطّل التجهيز اللي بعده
+        val markNative = modelCached
+        if (markNative) SafeBoot.beginNative(context, "tilawa")
         try {
-          // رجوع للخفيف اللي كان شغال (أحمد 1.0.28): الكامل ~68MB
-          // ما كملش تجهيزه على موبايله فالميكروفون مات خالص، وlite
-          // أصلًا أدق على صوت الموبايل في اختبارات Tilawa نفسها
-          // (82.9% مقابل 81.4%) ومحمل عنده من قبل فيشتغل فورًا.
-          // محاولتان: فشل تنزيل/فتح عابر ما يقتلش الميكروفون.
-          var lastError: Exception? = null
-          for (attempt in 1..2) {
-            try {
-              tilawa = Tilawa.create(
-                context.applicationContext,
-                TilawaOptions(
-                  tier = "full",
-                  providers = listOf("cpu"),
-                  telemetry = false,
-                  onProgress = { p ->
-                    val pct = if (p.total > 0) {
-                      (p.loaded * 100 / p.total).toInt().coerceIn(0, 100)
-                    } else 0
-                    onProgress(pct)
-                  },
-                ),
-              )
-              lastError = null
-              break
-            } catch (e: Exception) {
-              tilawa = null
-              lastError = e
-              if (attempt == 1) Thread.sleep(600)
+          // النموذج الكبير وحده بطلب أحمد الصريح (1.0.33) يفضل زي
+          // ما هو. المحفوظ على الجهاز بيفتح من الكاش بلا تنزيل،
+          // والتنزيل أول مرة بس لحد ما العلامة تتكتب بعد النجاح.
+          try {
+            tilawa = Tilawa.create(
+              context.applicationContext,
+              TilawaOptions(
+                tier = "full",
+                providers = listOf("cpu"),
+                telemetry = false,
+                onProgress = { p ->
+                  // تقدم موزون بالبايتات عبر الملفات التلاتة، وبيتصفّر
+                  // مع كل محاولة فما يقفش ثابت عند نسبة قديمة (1.0.58)
+                  if (p.total > 0) {
+                    downloadByKey[p.key] = longArrayOf(p.loaded, p.total)
+                    val loaded = downloadByKey.values.sumOf { it[0] }
+                    val total = downloadByKey.values.sumOf { it[1] }
+                    if (total > 0) {
+                      prepareProgress =
+                        (loaded * 100 / total).toInt().coerceIn(0, 100)
+                    }
+                  }
+                },
+              ),
+            )
+            prepareProgress = 100
+            modelCachedKnown = true
+            runCatching {
+              readyMarker().parentFile?.mkdirs()
+              readyMarker().writeText("full")
             }
+          } catch (e: Exception) {
+            tilawa = null
+            prepareProgress = 0
+            // علامة جاهزية بلا كاش فعلي ما تقولش جاهز تاني:
+            // الدخول الجاي يعرض التنزيل الحقيقي لحد ما يثبت
+            // فشل شبكة/تحميل ما يمسحش علامة كاش سليم فعلًا؛
+            // العلامة تتمسح بس لو الملفات نفسها مش مكتملة
+            modelCachedKnown = false
+            if (!modelCached) runCatching { readyMarker().delete() }
+            throw e
           }
-          lastError?.let { throw it }
         } finally {
-          SafeBoot.endNative(context, "tilawa")
+          if (markNative) SafeBoot.endNative(context, "tilawa")
         }
       }
     }
@@ -123,8 +213,8 @@ class TilawaController(private val context: Context) {
     onPosition: (event: TilawaEvent.Position) -> Unit,
     onChecker: (event: TilawaEvent.Checker) -> Unit,
     onError: (String) -> Unit,
-  ): Boolean {
-    val engine = tilawa ?: run { onError(""); return false }
+  ): Boolean = sessionMutex.withLock {
+    val engine = tilawa ?: run { onError(""); return@withLock false }
     stopSession()
     val gen = generation
     val s = withContext(Dispatchers.Default) { engine.startMemorization(
@@ -143,7 +233,7 @@ class TilawaController(private val context: Context) {
     ) }
     if (gen != generation) {
       runCatching { s.dispose() }
-      return false
+      return@withLock false
     }
     session = s
     muted = false
@@ -162,7 +252,9 @@ class TilawaController(private val context: Context) {
         if (gen == generation) onError("حصلت مشكلة في محرك التلاوة، جرّب تاني")
       }
     }
-    return startRecorder(s, gen, onError)
+    val started = startRecorder(s, gen, onError)
+    if (!started) stopSession()
+    started
   }
 
   @SuppressLint("MissingPermission") // الإذن يُطلب ويُتحقق منه في الشاشة قبل البدء
@@ -190,14 +282,22 @@ class TilawaController(private val context: Context) {
     // مؤثرات الجهاز لو متاحة: كسب تلقائي وكتم ضوضاء وصدى، فوق
     // معالجتنا الخاصة MicGain للصوت الواطي (أحمد 1.0.29)
     runCatching {
-      if (AutomaticGainControl.isAvailable()) {
-        AutomaticGainControl.create(rec.audioSessionId)?.enabled = true
-      }
-      if (NoiseSuppressor.isAvailable()) {
-        NoiseSuppressor.create(rec.audioSessionId)?.enabled = true
-      }
-      if (AcousticEchoCanceler.isAvailable()) {
-        AcousticEchoCanceler.create(rec.audioSessionId)?.enabled = true
+      synchronized(audioEffects) {
+        if (AutomaticGainControl.isAvailable()) {
+          AutomaticGainControl.create(rec.audioSessionId)?.also {
+            it.enabled = true; audioEffects.add(it)
+          }
+        }
+        if (NoiseSuppressor.isAvailable()) {
+          NoiseSuppressor.create(rec.audioSessionId)?.also {
+            it.enabled = true; audioEffects.add(it)
+          }
+        }
+        if (AcousticEchoCanceler.isAvailable()) {
+          AcousticEchoCanceler.create(rec.audioSessionId)?.also {
+            it.enabled = true; audioEffects.add(it)
+          }
+        }
       }
     }
     recording = true
@@ -218,6 +318,9 @@ class TilawaController(private val context: Context) {
         val read = runCatching { rec.read(shorts, 0, shorts.size) }.getOrDefault(-1)
         if (read <= 0) {
           if (!recording) break
+          // خطأ قراءة عابر ما يبقاش حلقة مشغولة تاكل المعالج
+          // وتعلّق الجلسة؛ نهدى لحظة ونكمل على نفس المسجل
+          runCatching { Thread.sleep(10L) }
           continue
         }
         // أثناء صوت القارئ وذيله: الإطارات تُرمى ولا تصل للمحرك أبدًا،
@@ -242,9 +345,15 @@ class TilawaController(private val context: Context) {
     readerThread = null
     runCatching { rec?.stop() }
     runCatching { rec?.release() }
-    // خيط القارئ يموت فورًا فلا يفضل الميكروفون شغال لوحده (1.0.28)
+    synchronized(audioEffects) {
+      audioEffects.forEach { runCatching { it.release() } }
+      audioEffects.clear()
+    }
+    // خيط القارئ يموت فورًا فلا يفضل الميكروفون شغال لوحده (1.0.28)،
+    // ونستنى انضمامه بمهلة قصيرة فما يتسربش خيط لكل جلسة (1.0.58)
     if (thread != null && thread !== Thread.currentThread()) {
       thread.interrupt()
+      runCatching { thread.join(300L) }
     }
   }
 
@@ -289,11 +398,33 @@ class TilawaController(private val context: Context) {
     stopSession()
     runCatching { tilawa?.dispose() }
     tilawa = null
+    prepareProgress = 0
+    synchronized(this) { prepareJob = null }
+    synchronized(Companion) { if (sharedInstance === this) sharedInstance = null }
   }
 
   companion object {
     private const val SAMPLE_RATE = 16_000
     private const val FRAME_SAMPLES = 800 // 50ms في الإطار
     private const val RESUME_TAIL_MS = 400L
+    // أحجام ملفات Tilawa 2.5.1 الكاملة بالبايت من سجل المكتبة نفسه:
+    // النموذج الكامل، مرجع ref-v3، والمحقق
+    private val EXPECTED_CACHE_BYTES =
+      listOf(68_114_094L, 8_517_268L, 2_293_351L)
+
+    @Volatile private var sharedInstance: TilawaController? = null
+
+    /**
+     * متحكم واحد لعمر العملية كلها (أحمد 1.0.57): قبل كده كل
+     * Activity جديدة بعد خروج ودخول كانت تعمل AppState ومتحكم
+     * جديدين فيجهز المحرك من الأول رغم إن القديم لسه عايش في نفس
+     * العملية ومش متخلص منه، فيتنافسوا ويبان المايك معلّق وبيحمل
+     * كل مرة. دلوقتي نفس المحرك المجهز يفضل زي ما هو.
+     */
+    fun shared(context: Context): TilawaController =
+      sharedInstance ?: synchronized(this) {
+        sharedInstance ?: TilawaController(context.applicationContext)
+          .also { sharedInstance = it }
+      }
   }
 }

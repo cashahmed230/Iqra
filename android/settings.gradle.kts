@@ -1,9 +1,10 @@
 pluginManagement {
     repositories {
-        // في بيئة البناء هنا Java لا يتوافق مع بروكسي الخروج،
-        // فبنستخدم مستودع Maven محلي (ملفات) عند ضبط IQRA_LOCAL_MAVEN=1
-        if (System.getenv("IQRA_LOCAL_MAVEN") == "1") {
-            maven { url = uri("file:///home/hatch/workspace/tools/local-maven") }
+        // اختياري: مستودع Maven محلي لو الشبكة مقفولة
+        // IQRA_LOCAL_MAVEN_PATH=/path/to/local-maven
+        val localMaven = System.getenv("IQRA_LOCAL_MAVEN_PATH")
+        if (!localMaven.isNullOrBlank()) {
+            maven { url = uri("file://$localMaven") }
         } else {
             google()
             mavenCentral()
@@ -14,8 +15,9 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        if (System.getenv("IQRA_LOCAL_MAVEN") == "1") {
-            maven { url = uri("file:///home/hatch/workspace/tools/local-maven") }
+        val localMaven = System.getenv("IQRA_LOCAL_MAVEN_PATH")
+        if (!localMaven.isNullOrBlank()) {
+            maven { url = uri("file://$localMaven") }
         } else {
             google()
             mavenCentral()

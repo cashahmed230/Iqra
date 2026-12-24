@@ -52,7 +52,8 @@ object DeviceKey {
 
   /** هيدرز التوقيع لهذا الريكوست، أو فاضية لو لسه ما اتسجلش */
   fun signHeaders(method: String, path: String, body: String?,
-                  nonce: String = UUID.randomUUID().toString()):
+                  nonce: String = UUID.randomUUID().toString(),
+                  appVersion: String = "", certSha256: String = ""):
       Map<String, String> {
     if (!registered) return emptyMap()
     return runCatching {
@@ -60,7 +61,9 @@ object DeviceKey {
       val bodyHash = MessageDigest.getInstance("SHA-256")
         .digest((body ?: "").toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
-      val canonical = "$method\n$path\n$ts\n$nonce\n$bodyHash"
+      // رقم الإصدار وبصمة الشهادة جوه التوقيع (أحمد 1.0.56):
+      // تغيير الهيدر لوحده يكسر التوقيع فما حدش يزوّر الإصدار
+      val canonical = "$method\n$path\n$ts\n$nonce\n$bodyHash\n$appVersion\n$certSha256"
       val sig = Signature.getInstance("SHA256withECDSA").apply {
         initSign(keyPair().private)
         update(canonical.toByteArray(Charsets.UTF_8))

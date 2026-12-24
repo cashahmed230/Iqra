@@ -47,6 +47,8 @@ object SafeBoot {
     }
   }
 
+  fun clearTilawaRecheck() { tilawaNeedsRecheck = false }
+
   fun beginNative(context: Context, name: String) {
     runCatching { marker(context.applicationContext, name).writeText("1") }
   }

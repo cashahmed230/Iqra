@@ -1,8 +1,8 @@
 """إقرأ v1.0 — الباك إند والموقع.
 
 FastAPI + MongoDB (motor). العقد كما في SPEC.md حرفيًا، مع إضافات لا تكسره
-(نص الآية في reading/next للموقع، ونقطة تغيير كلمة السر).
-الأسرار من متغيرات البيئة فقط: MONGODB_URI, JWT_SECRET, ADMIN_USERNAME, ADMIN_PASSWORD.
+(نص الآية في reading/next).
+الأسرار من متغيرات البيئة فقط: MONGODB_URI, JWT_SECRET. الدخول بجوجل بس.
 """
 import asyncio
 import base64
@@ -25,21 +25,19 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
-from fastapi.staticfiles import StaticFiles
 from motor.motor_asyncio import AsyncIOMotorClient
+from pymongo import DeleteOne, UpdateOne
 from pymongo.errors import DuplicateKeyError
 from pydantic import BaseModel, Field
 
 BASE = Path(__file__).resolve().parent
 CAIRO = ZoneInfo("Africa/Cairo")
-VERSION = "1.0.49"
+VERSION = "1.0.60"
 PUBLIC_DOWNLOAD_URL = os.environ.get(
-    "PUBLIC_DOWNLOAD_URL", "https://ahmedhassn5513-iqra.hf.space/").strip()
+    "PUBLIC_DOWNLOAD_URL", "https://your-server.example.com/").strip()
 
 MONGODB_URI = os.environ.get("MONGODB_URI", "")
 JWT_SECRET = os.environ.get("JWT_SECRET", "")
-ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "ahmedhassn5566").strip().lower()
-ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 # كابتشا Cloudflare Turnstile مخفية (أحمد 1.0.25): المفاتيح من
 # أسرار الخادم فقط؛ بلا مفاتيح النظام نايم ولا يدعي حماية.
 TURNSTILE_SITEKEY = os.environ.get("TURNSTILE_SITE_KEY") or os.environ.get("TURNSTILE_SITEKEY", "").strip()
@@ -181,6 +179,22 @@ def text_overrides(settings: dict) -> dict:
     return out
 
 
+def pruned_text_overrides(raw) -> dict:
+    """تعديلات كلمات الأدمن الثابتة في Mongo (أحمد 1.0.56):
+    اللي في الكتالوج الحالي ومختلف عن الافتراضي بس يفضل،
+    والقديم والزائد (مفتاح اتشال من البرنامج أو رجع افتراضي)
+    يتحذف من قاعدة البيانات نفسها فما يتراكمش ولا يرجع."""
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for key, value in raw.items():
+        entry = TEXT_CATALOG.get(str(key))
+        if entry and isinstance(value, str) and value.strip() \
+                and value != entry["default"]:
+            out[str(key)] = value
+    return out
+
+
 def transform_text(raw, settings: dict):
     """تطبيق تعديلات كلمات الأدمن على نص مولّد من الخادم نفسه."""
     if not isinstance(raw, str) or not raw:
@@ -318,7 +332,9 @@ class EncryptedEnvelopeMiddleware:
         if scope.get("query_string"):
             path += "?" + scope["query_string"].decode("latin-1")
         aad = (f"{scope.get('method', '')}\n{path}\n"
-               f"{headers.get('x-device-nonce', '')}").encode()
+               f"{headers.get('x-device-nonce', '')}\n"
+               f"{headers.get('x-app-version', '').strip()}\n"
+               f"{headers.get('x-app-cert-sha256', '').strip().lower()}").encode()
         # قراءة الجسم المشفر وفكه قبل الراوتر
         body = b""
         while True:
@@ -416,7 +432,7 @@ _SIGN_EXEMPT = {"/api/health", "/api/config", "/health",
                 "/api/auth/google",
                 "/api/me/device-key"}
 
-_device_key_cache: dict = {}   # username -> (pub, expires_at)
+_device_key_cache: dict = {}   # username -> (pub, bound_device, expires_at)
 _seen_nonces: dict = {}
 _login_hits: dict = {}   # حد محاولات دخول جوجل لكل IP        # digest -> expires_at (منع إعادة، بلا رحلة قاعدة بيانات)
 
@@ -438,8 +454,8 @@ async def app_integrity_guard(request: Request, call_next):
         def parts(x):
             try: return tuple(int(i) for i in x.split("."))
             except Exception: return (0,)
-        original = "0000000000000000000000000000000000000000000000000000000000000000"
-        if cert != original:
+        original = os.environ.get("APP_CERT_SHA256", "").strip().lower()
+        if original and cert != original:
             return JSONResponse(status_code=403, content={
                 "detail": "انت عملت حاجة غلط، حمّل النسخة الأصلية",
                 "tampered": True})
@@ -476,13 +492,29 @@ async def device_signature_guard(request: Request, call_next):
     username = parse_token(auth[7:].strip()) if auth.lower().startswith("bearer ") else None
     if not username or db is None:
         return await call_next(request)  # المصادقة نفسها هترفض
+    # ربط الجهاز يتحقق قبل التوقيع (أحمد 1.0.52): الجهاز القديم
+    # كان بياخد 403 توقيع لأن مفتاح الجديد كتب فوق مفتاحه، فالتطبيق
+    # ما بيطردهوش لشاشة الدخول ويفضل معلّق شكليًا. دلوقتي 401
+    # صريحة في الاستطلاع فبيعمل تسجيل خروج ويرجع للدخول.
+    try:
+        _tok = auth[7:].strip()
+        tok_dev = json.loads(base64.urlsafe_b64decode(
+            _tok.split(".")[1] + "=" * (-len(_tok.split(".")[1]) % 4))).get("dev") or ""
+    except Exception:
+        tok_dev = ""
     cached = _device_key_cache.get(username)
-    if cached and cached[1] > time.time():
-        pub = cached[0]
+    if cached and len(cached) == 3 and cached[2] > time.time():
+        pub, bound = cached[0], cached[1]
     else:
-        user = await db.users.find_one({"_id": username}, {"device_public_key": 1})
+        user = await db.users.find_one(
+            {"_id": username}, {"device_public_key": 1, "bound_device": 1})
         pub = (user or {}).get("device_public_key")
-        _device_key_cache[username] = (pub, time.time() + 300)
+        bound = (user or {}).get("bound_device") or ""
+        _device_key_cache[username] = (pub, bound, time.time() + 300)
+    if not bound or tok_dev != bound:
+        return JSONResponse(status_code=401, content={
+            "detail": "الحساب اتفتح على جهاز تاني، سجّل دخولك من جديد",
+            "device_mismatch": True})
     if not pub:
         return JSONResponse(status_code=403, content={
             "detail": "طلبك ما اتأكدش، سجّل دخولك تاني", "device_key_required": True})
@@ -506,9 +538,14 @@ async def device_signature_guard(request: Request, call_next):
             from cryptography.hazmat.primitives import hashes, serialization
             from cryptography.exceptions import InvalidSignature
             key = serialization.load_der_public_key(base64.b64decode(pub))
+            # رقم الإصدار وبصمة الشهادة جوه توقيع الجهاز (أحمد
+            # 1.0.56): تغيير هيدر الإصدار لوحده يكسر التوقيع
             canonical = "\n".join([
                 request.method, full_path, ts, nonce,
-                hashlib.sha256(body).hexdigest()]).encode()
+                hashlib.sha256(body).hexdigest(),
+                request.headers.get("x-app-version", "").strip(),
+                request.headers.get("x-app-cert-sha256", "").strip().lower(),
+            ]).encode()
             try:
                 key.verify(base64.b64decode(signature), canonical,
                            ec.ECDSA(hashes.SHA256()))
@@ -658,7 +695,54 @@ async def recaptcha_guard(request: Request, call_next):
     return await call_next(request)
 
 
-app.add_middleware(CORSMiddleware, allow_origins=["https://ahmedhassn5513-iqra.hf.space"], allow_methods=["GET","POST","PUT","DELETE"], allow_headers=["Authorization","Content-Type","X-App-Version","X-App-Cert-Sha256","X-Turnstile-Token","X-Recaptcha-Token","X-Device-Timestamp","X-Device-Nonce","X-Device-Signature","X-Enc"])
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    # هيدرز أمان (مراجعة صاحب أحمد 1.0.54): HSTS ومنع التأطير
+    # والتخمين، وCSP على قد ما ينفع من غير كسر Monetag وصفحة
+    # التحميل: صفحات الإعلان سكربتاتها من شبكة الإعلانات نفسها
+    # فقيودها أخف، والـAPI JSON فقيوده أشد
+    response = await call_next(request)
+    path = request.url.path
+    response.headers.setdefault(
+        "Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault(
+        "Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if path in ("/sw.js", "/iqra-sw.js"):
+        csp = None  # ملف تحقق Monetag: CSP عليه يقيّد استيراداته
+    elif path.startswith("/api/"):
+        csp = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+    elif path.startswith("/ad/"):
+        csp = "frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
+    elif path in ("/captcha", "/recaptcha"):
+        # صفحات كابتشا نايمة: فرعها يسمح بنطاقات Cloudflare وGoogle
+        # عشان أي إعادة تشغيل ما تتكسرش بالـCSP العام
+        csp = ("default-src 'self'; "
+               "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://www.google.com https://www.gstatic.com; "
+               "style-src 'unsafe-inline'; img-src 'self' data: https:; "
+               "connect-src 'self' https:; frame-src https:; "
+               "object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
+    else:
+        # صفحة التحميل فيها سكربت Monetag بيحمّل من شبكته المتغيرة،
+        # فالـCSP هنا حماية خفيفة (تأطير/object/base/مختلط) من غير
+        # ما يموت ملء الإعلانات
+        csp = ("default-src 'self'; "
+               "script-src 'self' 'unsafe-inline' https:; "
+               "style-src 'unsafe-inline' https:; img-src 'self' data: https:; "
+               "font-src 'self' data: https:; media-src https: blob:; "
+               "connect-src 'self' https: wss:; frame-src https:; "
+               "worker-src 'self' blob: https:; "
+               "object-src 'none'; base-uri 'self'; form-action 'self'; "
+               "frame-ancestors 'none'")
+    if csp:
+        response.headers.setdefault("Content-Security-Policy", csp)
+    return response
+
+
+app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in os.environ.get("CORS_ORIGINS", PUBLIC_DOWNLOAD_URL).split(",") if o.strip()], allow_methods=["GET","POST","PUT","DELETE"], allow_headers=["Authorization","Content-Type","X-App-Version","X-App-Cert-Sha256","X-Turnstile-Token","X-Recaptcha-Token","X-Device-Timestamp","X-Device-Nonce","X-Device-Signature","X-Enc"])
 
 
 def now() -> datetime:
@@ -670,22 +754,7 @@ def cairo_day_start(dt: datetime | None = None) -> datetime:
     return local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
 
 
-# ---------------- كلمات السر وJWT ----------------
-def hash_password(password: str) -> str:
-    salt = secrets.token_bytes(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, 260_000)
-    return f"pbkdf2${base64.b64encode(salt).decode()}${base64.b64encode(dk).decode()}"
-
-
-def verify_password(password: str, stored: str) -> bool:
-    try:
-        _, salt_b64, dk_b64 = stored.split("$")
-        dk = hashlib.pbkdf2_hmac("sha256", password.encode(), base64.b64decode(salt_b64), 260_000)
-        return hmac.compare_digest(dk, base64.b64decode(dk_b64))
-    except Exception:
-        return False
-
-
+# ---------------- JWT (الدخول بجوجل بس، أحمد 1.0.53) ----------------
 def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
@@ -714,12 +783,6 @@ def parse_token(token: str) -> str | None:
 
 
 # ---------------- نماذج الطلبات ----------------
-class AuthIn(BaseModel):
-    username: str
-    password: str
-    device_id: str = ""
-
-
 class AvatarIn(BaseModel):
     image_base64: str = Field(min_length=100, max_length=2_900_000)
 
@@ -730,6 +793,7 @@ class SettingsIn(BaseModel):
     reciter: str | None = None
     mushaf_dark: bool | None = None
     font: str | None = None
+    mushaf_zoom: int | None = None
 
 
 class CompleteIn(BaseModel):
@@ -754,11 +818,6 @@ class SyncPositionIn(BaseModel):
 class WithdrawIn(BaseModel):
     phone: str
     amount_gems: int
-
-
-class ChangePasswordIn(BaseModel):
-    current_password: str
-    new_password: str
 
 
 class BanIn(BaseModel):
@@ -978,7 +1037,7 @@ async def current_user(request: Request) -> dict:
     except Exception:
         tok_dev = ""
     bound = user.get("bound_device") or ""
-    if bound and tok_dev != bound:
+    if not bound or tok_dev != bound:
         raise HTTPException(401, "الحساب اتفتح على جهاز تاني، سجّل دخولك من جديد")
     return user
 
@@ -1025,6 +1084,163 @@ USERNAME_RE = re.compile(r"^[A-Za-z0-9_.\-]{3,30}$")
 PHONE_RE = re.compile(r"^010\d{8}$")
 
 
+
+# ---------------- تنظيف البيانات المؤقتة (أحمد 1.0.51) ----------------
+# المؤقت بس بيتمسح تلقائيًا عشان قاعدة البيانات تفضل نضيفة وخفيفة:
+# نونس الريكوستات بعد ساعة (نافذة التوقيع 5 دقائق أصلًا)، لوج
+# المستخدم بعد شهر، بصمات/جلسات الكابتشا عند انتهائها، والإذاعة/
+# الإشعار وعلامة قراءته عند انتهاء مدته (الإشعارات 30 يومًا).
+# الأساسي لا يُمس نهائيًا هنا: users (الرصيد الإجمالي والبيانات)،
+# ledger (سجل الجواهر والترتيب والتحليل)، withdrawals (السحب
+# وإثباتاته)، settings وcounters.
+_cleanup_task = None
+
+
+async def _ensure_ttl_index(coll, field: str, seconds: int, name: str):
+    """يضمن فهرس TTL فعليًا حتى لو كان فيه فهرس قديم بنفس الاسم
+    ومدة مختلفة؛ create_index وحده كان يفشل بصمت في الحالة دي."""
+    try:
+        await coll.create_index([(field, 1)],
+                                expireAfterSeconds=seconds, name=name)
+        return
+    except Exception:
+        pass
+    try:
+        info = await coll.index_information()
+        existing = info.get(name)
+        if existing and existing.get("expireAfterSeconds") == seconds:
+            return
+        if existing:
+            try:
+                await db.command(
+                    "collMod", coll.name,
+                    index={"name": name, "expireAfterSeconds": seconds})
+                return
+            except Exception:
+                await coll.drop_index(name)
+        await coll.create_index([(field, 1)],
+                                expireAfterSeconds=seconds, name=name)
+    except Exception as e:
+        print(f"ttl index {name} failed: {type(e).__name__}", flush=True)
+
+
+async def _cleanup_temporary_data() -> dict:
+    """حذف المؤقت المنتهي فقط، على دفعات خفيفة لعلامات القراءة
+    القديمة. لا يقرب من users/ledger/withdrawals/settings/counters."""
+    if db is None:
+        return {}
+    current = now()
+    specs = [
+        ("request_nonces", db.request_nonces,
+         {"used_at": {"$lt": current - timedelta(hours=1)}}),
+        ("user_log", db.user_log,
+         {"created_at": {"$lt": current - timedelta(days=30)}}),
+        ("turnstile_used", db.turnstile_used,
+         {"used_at": {"$lt": current - timedelta(days=1)}}),
+        ("turnstile_sessions", db.turnstile_sessions,
+         {"expires_at": {"$lt": current}}),
+        ("recaptcha_sessions", db.recaptcha_sessions,
+         {"expires_at": {"$lt": current}}),
+        # إشعار مستخدم جديد للأدمن يتحذف بعد 24 ساعة (أحمد 1.0.53)
+        # حتى القديم اللي اتعمل بمدة 30 يوم قبل التعديل
+        ("new_user_notifications", db.broadcasts,
+         {"kind": "new_user",
+          "created_at": {"$lt": current - timedelta(days=1)}}),
+        # expires_at=None (إذاعة دائمة) لا يطابق $lt فيفضل زي ما هو
+        ("broadcasts", db.broadcasts, {"expires_at": {"$lt": current}}),
+        ("broadcast_reads", db.broadcast_reads,
+         {"expires_at": {"$lt": current}}),
+    ]
+    counts = {}
+    # كلمات الأدمن: التعديلات ثابتة في Mongo وتفضل بعد التحديث
+    # وإعادة التشغيل، والقديم والزائد بس يتحذف (أحمد 1.0.56)
+    try:
+        doc = await db.settings.find_one(
+            {"_id": "app"}, {"text_overrides": 1})
+        raw_words = (doc or {}).get("text_overrides")
+        if isinstance(raw_words, dict) and len(TEXT_CATALOG) > 100:
+            pruned = pruned_text_overrides(raw_words)
+            counts["text_overrides_pruned"] = len(raw_words) - len(pruned)
+            if pruned != raw_words:
+                await db.settings.update_one(
+                    {"_id": "app"},
+                    {"$set": {"text_overrides": pruned}}, upsert=True)
+                invalidate_settings_cache()
+        else:
+            counts["text_overrides_pruned"] = 0
+    except Exception as e:
+        counts["text_overrides_pruned"] = 0
+        print(f"cleanup text_overrides failed: {type(e).__name__}",
+              flush=True)
+    # بقايا يوزر/باسورد قديمة تتشال من قاعدة البيانات نفسها
+    # (أحمد 1.0.53): الدخول بجوجل بس ومفيش كلمة سر أصلًا
+    try:
+        counts["password_hash_removed"] = (await db.users.update_many(
+            {"password_hash": {"$exists": True}},
+            {"$unset": {"password_hash": ""}})).modified_count
+    except Exception as e:
+        counts["password_hash_removed"] = 0
+        print(f"cleanup password_hash failed: {type(e).__name__}",
+              flush=True)
+    for label, coll, query in specs:
+        try:
+            counts[label] = (await coll.delete_many(query)).deleted_count
+        except Exception as e:
+            counts[label] = 0
+            print(f"cleanup {label} failed: {type(e).__name__}", flush=True)
+    # علامات قراءة قديمة بلا expires_at: نربطها بمدة إذاعتها،
+    # واليتيمة (إذاعتها اتحذفت) تتمسح، والدائمة تفضل عشان ما
+    # ترجعش «غير مقروءة». دفعات محدودة فلا تقل على الخادم.
+    orphaned = linked = 0
+    try:
+        for _ in range(20):
+            legacy = await db.broadcast_reads.find(
+                {"expires_at": {"$exists": False}}).limit(1000).to_list(1000)
+            if not legacy:
+                break
+            ids = []
+            for row in legacy:
+                try:
+                    ids.append(ObjectId(row.get("broadcast_id", "")))
+                except Exception:
+                    pass
+            found = {}
+            if ids:
+                async for b in db.broadcasts.find(
+                        {"_id": {"$in": ids}}, {"expires_at": 1}):
+                    found[str(b["_id"])] = b.get("expires_at")
+            ops = []
+            for row in legacy:
+                bid = str(row.get("broadcast_id", ""))
+                if bid not in found:
+                    ops.append(DeleteOne({"_id": row["_id"]}))
+                    orphaned += 1
+                else:
+                    ops.append(UpdateOne(
+                        {"_id": row["_id"]},
+                        {"$set": {"expires_at": found[bid]}}))
+                    linked += 1
+            if ops:
+                await db.broadcast_reads.bulk_write(ops, ordered=False)
+            if len(legacy) < 1000:
+                break
+    except Exception as e:
+        print(f"cleanup broadcast_reads legacy failed: {type(e).__name__}",
+              flush=True)
+    counts["broadcast_reads_orphaned"] = orphaned
+    counts["broadcast_reads_linked"] = linked
+    return counts
+
+
+async def _temporary_cleanup_loop():
+    while True:
+        try:
+            await _cleanup_temporary_data()
+        except Exception as e:
+            print(f"temporary cleanup failed: {type(e).__name__}", flush=True)
+        await asyncio.sleep(24 * 3600)
+
+
 @app.on_event("startup")
 async def startup():
     if db is None:
@@ -1057,25 +1273,31 @@ async def startup():
          {"name": "status_decided_amount"}),
         (db.withdrawals, [("created_at", -1)], {}),
         (db.broadcasts, [("created_at", -1)], {}),
-        # بصمات توكنات Turnstile المستعملة تتمسح بعد يوم (التوكن 5 دقائق)
-        # لوج المستخدم أحدث شهر بس ويتحذف تلقائيًا (أحمد 1.0.25)
-        (db.user_log, [("created_at", 1)],
-         {"expireAfterSeconds": 2592000, "name": "user_log_ttl"}),
         (db.user_log, [("username", 1), ("created_at", -1)], {}),
-        (db.request_nonces, [("used_at", 1)],
-         {"expireAfterSeconds": 3600, "name": "nonce_ttl"}),
-        (db.turnstile_used, [("used_at", 1)],
-         {"expireAfterSeconds": 86400, "name": "turnstile_ttl"}),
-        (db.turnstile_sessions, [("expires_at", 1)],
-         {"expireAfterSeconds": 0, "name": "turnstile_session_ttl"}),
-        (db.recaptcha_sessions, [("expires_at", 1)],
-         {"expireAfterSeconds": 0, "name": "recaptcha_session_ttl"}),
     ]
     for coll, keys, opts in index_specs:
         try:
             await coll.create_index(keys, **opts)
         except Exception:
             pass
+    # حذف تلقائي للمؤقت فقط (أحمد 1.0.51): نونس ساعة، لوج شهر،
+    # كابتشا عند الانتهاء، إذاعة/إشعار وعلامة قراءته عند الانتهاء.
+    for coll, field, seconds, name in [
+            (db.request_nonces, "used_at", 3600, "nonce_ttl"),
+            (db.user_log, "created_at", 2592000, "user_log_ttl"),
+            (db.turnstile_used, "used_at", 86400, "turnstile_ttl"),
+            (db.turnstile_sessions, "expires_at", 0,
+             "turnstile_session_ttl"),
+            (db.recaptcha_sessions, "expires_at", 0,
+             "recaptcha_session_ttl"),
+            (db.broadcasts, "expires_at", 0, "broadcast_expiry_ttl"),
+            (db.broadcast_reads, "expires_at", 0,
+             "broadcast_read_expiry_ttl")]:
+        await _ensure_ttl_index(coll, field, seconds, name)
+    # تنظيف فوري في الخلفية ثم يوميًا، بلا تأخير إقلاع الخادم
+    global _cleanup_task
+    if _cleanup_task is None or _cleanup_task.done():
+        _cleanup_task = asyncio.create_task(_temporary_cleanup_loop())
     # بداية من الصفر بجوجل (أحمد 1.0.36): حذف مرة واحدة موثق لكل
     # الحسابات وبياناتها والأدمن القديم، مع حفظ إعدادات البرنامج
     # والكلمات والإعلانات (مجموعة settings وإذاعات عامة بلا مستخدم).
@@ -1177,11 +1399,14 @@ class GoogleAuthIn(BaseModel):
     device_id: str = Field(default="", max_length=128)
 
 
-ADMIN_EMAIL = "admin@example.com"
+# بريد الأدمن من متغير البيئة أولًا (مراجعة 1.0.54)؛ القيمة الاحتياطية
+# موجودة عشان الدخول ما يتكسرش لو المتغير مش مضبوط على الاستضافة،
+# ومعرفة البريد لوحدها ما تدّيش صلاحية: الدخول بتوكن جوجل موثّق
+ADMIN_EMAIL = (os.environ.get("ADMIN_EMAIL") or "admin@example.com").strip().lower()
 # معرف OAuth عام (مش سر)؛ متغير البيئة يقدر يبدّله عند الحاجة.
 GOOGLE_WEB_CLIENT_ID = os.environ.get(
     "GOOGLE_WEB_CLIENT_ID",
-    "",
+    "YOUR_WEB_CLIENT_ID.apps.googleusercontent.com",
 ).strip()
 
 
@@ -1215,7 +1440,12 @@ async def google_login(body: GoogleAuthIn, request: Request):
         raise HTTPException(401, "حساب جوجل ناقص بيانات")
     username = email
     device_id = (body.device_id or "").strip()[:128]
-    if device_id and email != ADMIN_EMAIL:
+    # ربط الجهاز إجباري (أحمد 1.0.52): دخول من غير device_id كان
+    # بيخلي bound_device فاضي والفحص يتلغي، فحساب واحد يشتغل على
+    # جهازين من عميل معدل. التطبيق الأصلي بيبعته دايمًا.
+    if not device_id:
+        raise HTTPException(403, "سجّل دخولك من التطبيق")
+    if email != ADMIN_EMAIL:
         max_acc = int((await get_settings()).get("max_accounts_per_device", 1) or 1)
         others = await db.users.count_documents(
             {"bound_device": device_id, "_id": {"$ne": username}})
@@ -1253,7 +1483,7 @@ async def google_login(body: GoogleAuthIn, request: Request):
             await _notify_admins(
                 "مستخدم جديد سجل في إقرأ",
                 f"{user['display_name']} ({email}) — الـID بتاعه {new_user_id}.",
-                "new_user", about=username, perm="users")
+                "new_user", days=1, about=username, perm="users")
     else:
         ensure_not_banned(user)
         update = {"last_seen": now(), "is_admin": is_admin, "google_sub": sub,
@@ -1265,6 +1495,7 @@ async def google_login(body: GoogleAuthIn, request: Request):
             update["bound_device"] = device_id
         await db.users.update_one({"_id": username}, {"$set": update})
         user = {**user, **update}
+    _device_key_cache.pop(username, None)
     settings = await get_settings()
     return {"token": make_token(username, device_id),
             "user": public_user(user, settings)}
@@ -1326,6 +1557,9 @@ class DeviceKeyIn(BaseModel):
 @app.post("/api/me/device-key")
 async def register_device_key(body: DeviceKeyIn,
                               user: dict = Depends(current_user)):
+    # المفتاح مربوط بجهاز الحساب الحالي بس (أحمد 1.0.52)
+    if (body.device_id or "").strip() != (user.get("bound_device") or ""):
+        raise HTTPException(403, "طلبك ما اتأكدش، سجّل دخولك تاني")
     try:
         from cryptography.hazmat.primitives import serialization
         serialization.load_der_public_key(base64.b64decode(body.public_key))
@@ -1334,7 +1568,7 @@ async def register_device_key(body: DeviceKeyIn,
     await db.users.update_one(
         {"_id": user["_id"]},
         {"$set": {"device_public_key": body.public_key}})
-    _device_key_cache[user["_id"]] = (body.public_key, time.time() + 300)
+    _device_key_cache[user["_id"]] = (body.public_key, user.get("bound_device") or "", time.time() + 300)
     await log_event(user["_id"], "device_key_registered")
     return {"ok": True}
 
@@ -1360,6 +1594,10 @@ async def update_my_settings(body: SettingsIn, user: dict = Depends(current_user
         current["reciter"] = match["id"]
     if body.mushaf_dark is not None:
         current["mushaf_dark"] = bool(body.mushaf_dark)
+    if body.mushaf_zoom is not None:
+        # زوم المصحف بالمئة (أحمد 1.0.53): يقيّد ولا يرفض، عشان رفضه
+        # ما يبوّظش حفظ باقي الإعدادات اللي في نفس الطلب
+        current["mushaf_zoom"] = max(100, min(250, int(body.mushaf_zoom)))
     if body.font is not None:
         if body.font not in ("naskh_medium","naskh_bold","naskh_regular","uthmanic","amiri","scheherazade","lateef","harmattan","ruqaa"):
             raise HTTPException(422, "الخط ده مش موجود")
@@ -1423,18 +1661,6 @@ async def get_avatar(username: str):
         content=bytes(user["avatar_jpeg"]), media_type="image/jpeg",
         headers={"Cache-Control": "public, max-age=31536000, immutable",
                  "X-Content-Type-Options": "nosniff"})
-
-
-@app.post("/api/me/change-password")
-async def change_password(body: ChangePasswordIn, user: dict = Depends(current_user)):
-    ensure_not_banned(user)
-    if not verify_password(body.current_password, user.get("password_hash", "")):
-        raise HTTPException(401, "كلمة السر الحالية غلط")
-    if len(body.new_password) < 6:
-        raise HTTPException(422, "كلمة السر الجديدة لازم تكون 6 حروف على الأقل")
-    await db.users.update_one({"_id": user["_id"]},
-                              {"$set": {"password_hash": hash_password(body.new_password)}})
-    return {"ok": True, "message": "اتغيرت كلمة السر، احفظها في مكان أمين"}
 
 
 @app.get("/api/config")
@@ -1653,11 +1879,16 @@ async def reading_complete(body: CompleteIn, user: dict = Depends(current_user))
     if accuracy < min_accuracy:
         raise HTTPException(422, "القراءة دي مش واضحة كفاية، اقرأ الآية تاني على مهلك")
     impossible_ms = max(400, int(letters * 40))
+    # مدة من إصدار النونس بحد 20ms/حرف (أحمد 1.0.56): مضاعفتها
+    # لـ40 كانت بترفض دفعات آيات اتقرت فعلًا قبل وصول إتمام اللي
+    # قبلها، فالجواهر والموضع يبانوا معلّقين. مدة الجسم نفسها
+    # لسه بحد الاستحالة الكامل تحت.
+    issued_ms = max(400, int(letters * 20))
     issued = (user.get("nonce") or {}).get("issued_at")
     if gap == 0 and issued is not None:
         try:
             elapsed_ms = (now() - issued).total_seconds() * 1000
-            if elapsed_ms < impossible_ms * 0.5:
+            if elapsed_ms < issued_ms:
                 raise HTTPException(422, "المدة دي أسرع من قراءة حقيقية، اقرأ الآية على مهلك")
         except HTTPException: raise
         except Exception: pass
@@ -1862,7 +2093,9 @@ async def my_withdrawals(user: dict = Depends(current_user)):
 
 
 @app.get("/api/withdrawals/public")
-async def public_withdrawals():
+async def public_withdrawals(user: dict = Depends(current_user)):
+    # إثباتات السحب للمستخدمين المسجلين بس (مراجعة 1.0.54)،
+    # ومن غير بريد/يوزر صاحب السحب: الاسم والمبلغ ووقته بس
     settings = await get_settings()
     rows = await db.withdrawals.find({"status": "approved"}).sort("decided_at", -1).limit(50).to_list(50)
     users = {u["_id"]: u for u in await db.users.find(
@@ -1871,6 +2104,7 @@ async def public_withdrawals():
     items = []
     for w in rows:
         item = withdrawal_view(w, settings)
+        item.pop("username", None)
         item["display_name"] = display_name_of(users.get(w["username"], {"username": w["username"]}))
         items.append(item)
     return {"items": items}
@@ -1997,21 +2231,60 @@ def broadcast_view(b: dict, read: bool = False) -> dict:
     }
 
 
-async def _broadcast_items(user: dict, settings: dict) -> dict:
-    # الإشعارات الموجهة (رصيد/سحب/تسجيل) توصل دائمًا حتى لو الإذاعة
-    # العامة مقفولة من التحكمات أو المستخدم محظور (أحمد 1.0.49:
-    # إضافة الرصيد ما وصلتش). العامة بس هي اللي يحكمها المفتاح.
+async def _visible_broadcast_rows(user: dict, settings: dict,
+                                  limit: int = 100,
+                                  exclude_ids: list | None = None) -> list:
     general = ([{"target_username": None},
                 {"target_username": {"$exists": False}},
                 {"target_username": ""}]
                if settings.get("broadcasts_enabled", True)
                and not user.get("banned") else [])
-    rows = await db.broadcasts.find(
-        {"$and": [
-            {"$or": [{"expires_at": None}, {"expires_at": {"$gt": now()}}]},
-            {"$or": general + [{"target_username": user["_id"]}]},
-        ]}
-    ).sort("created_at", -1).limit(50).to_list(50)
+    query = {"$and": [
+        {"$or": [{"expires_at": None}, {"expires_at": {"$gt": now()}}]},
+        {"$or": general + [{"target_username": user["_id"]}]},
+    ]}
+    if exclude_ids:
+        query["$and"].append({"_id": {"$nin": exclude_ids}})
+    return await db.broadcasts.find(query).sort(
+        "created_at", -1).limit(limit).to_list(limit)
+
+
+async def _mark_broadcasts_for_user(user: dict, rows: list,
+                                    hidden: bool = False):
+    """علامة قراءة/حذف عند المستخدم ده بس (أحمد 1.0.53):
+    الرسالة نفسها تفضل عند الناس كلها، وهو بس اللي ما يشوفهاش."""
+    if not rows:
+        return
+    ops = []
+    for b in rows:
+        fields = {"expires_at": b.get("expires_at"), "read_at": now()}
+        if hidden:
+            fields["hidden"] = True
+        ops.append(UpdateOne(
+            {"username": user["_id"], "broadcast_id": str(b["_id"])},
+            {"$set": fields,
+             "$setOnInsert": {"username": user["_id"],
+                              "broadcast_id": str(b["_id"])}},
+            upsert=True))
+    await db.broadcast_reads.bulk_write(ops, ordered=False)
+
+
+async def _broadcast_items(user: dict, settings: dict) -> dict:
+    # الإشعارات الموجهة (رصيد/سحب/تسجيل) توصل دائمًا حتى لو الإذاعة
+    # العامة مقفولة من التحكمات أو المستخدم محظور (أحمد 1.0.49:
+    # إضافة الرصيد ما وصلتش). العامة بس هي اللي يحكمها المفتاح.
+    # المحذوف عند المستخدم يتشال من الاستعلام نفسه قبل الحد،
+    # فاللي بعده يظهر مكانه بدل قائمة ناقصة
+    hidden_rows = await db.broadcast_reads.find(
+        {"username": user["_id"], "hidden": True}).limit(1000).to_list(1000)
+    hidden_oids = []
+    for r in hidden_rows:
+        try:
+            hidden_oids.append(ObjectId(r.get("broadcast_id", "")))
+        except Exception:
+            pass
+    rows = await _visible_broadcast_rows(
+        user, settings, limit=50, exclude_ids=hidden_oids)
     read_ids = set()
     if rows:
         reads = await db.broadcast_reads.find(
@@ -2069,9 +2342,48 @@ async def broadcast_read(broadcast_id: str, user: dict = Depends(current_user)):
         raise HTTPException(404, "الإذاعة دي مش موجودة أو خلصت")
     await db.broadcast_reads.update_one(
         {"username": user["_id"], "broadcast_id": broadcast_id},
-        {"$setOnInsert": {"username": user["_id"], "broadcast_id": broadcast_id, "read_at": now()}},
+        {"$set": {"expires_at": existing.get("expires_at")},
+         "$setOnInsert": {"username": user["_id"],
+                          "broadcast_id": broadcast_id, "read_at": now()}},
         upsert=True)
     return {"ok": True}
+
+
+@app.post("/api/broadcasts/read-all")
+async def broadcasts_read_all(user: dict = Depends(current_user)):
+    """فتح الجرس = قرأ كل حاجة (أحمد 1.0.53): الأرقام تتلغي على
+    طول من غير ما يضغط على كل رسالة نفسها."""
+    rows = await _visible_broadcast_rows(user, await get_settings(),
+                                         limit=1000)
+    await _mark_broadcasts_for_user(user, rows)
+    return {"ok": True, "read": len(rows)}
+
+
+@app.delete("/api/broadcasts/{broadcast_id}/mine")
+async def broadcast_delete_mine(broadcast_id: str,
+                                user: dict = Depends(current_user)):
+    """حذف الرسالة من عند المستخدم ده بس، مش عند الناس كلها."""
+    try:
+        oid = ObjectId(broadcast_id)
+    except Exception:
+        raise HTTPException(404, "الإشعار ده مش موجود")
+    existing = await db.broadcasts.find_one(
+        {"_id": oid,
+         "$or": [{"expires_at": None}, {"expires_at": {"$gt": now()}}]})
+    target = (existing or {}).get("target_username") or ""
+    if not existing or target not in ("", user["_id"]):
+        raise HTTPException(404, "الإشعار ده مش موجود أو خلص")
+    await _mark_broadcasts_for_user(user, [existing], hidden=True)
+    return {"ok": True}
+
+
+@app.post("/api/broadcasts/delete-mine-all")
+async def broadcasts_delete_mine_all(user: dict = Depends(current_user)):
+    """حذف كل الإشعارات من عند المستخدم ده بس براحته."""
+    rows = await _visible_broadcast_rows(user, await get_settings(),
+                                         limit=1000)
+    await _mark_broadcasts_for_user(user, rows, hidden=True)
+    return {"ok": True, "deleted": len(rows)}
 
 
 # ---------------- الأدمن ----------------
@@ -2189,7 +2501,7 @@ async def admin_users(q: str = Query(""), banned: bool = Query(False), user: dic
         if term.isdigit():
             ors.append({"user_id": int(term)})
         query["$or"] = ors
-    rows = await db.users.find(query, {"avatar_jpeg": 0, "password_hash": 0,
+    rows = await db.users.find(query, {"avatar_jpeg": 0,
                                        "device_public_key": 0}).sort("created_at", -1).limit(50).to_list(50)
     return {"items": [public_user(u, settings) for u in rows]}
 
@@ -2200,7 +2512,7 @@ async def admin_user_detail(username: str, user: dict = Depends(admin_user)):
     lookup = ({"user_id": int(username)} if username.strip().isdigit()
               else {"_id": username.lower()})
     target = await db.users.find_one(lookup,
-                                     {"avatar_jpeg": 0, "password_hash": 0,
+                                     {"avatar_jpeg": 0,
                                       "device_public_key": 0})
     if not target:
         raise HTTPException(404, "المستخدم ده مش موجود")
@@ -2838,15 +3150,16 @@ async def admin_put_text(body: TextIn, user: dict = Depends(admin_user)):
         if value.count("{…}") != placeholders and not numbered:
             raise HTTPException(
                 422, "خلي {…} مكان كل رقم أو اسم زي النص الافتراضي بالظبط")
-    settings = await get_settings()
-    raw = settings.get("text_overrides")
-    overrides = dict(raw) if isinstance(raw, dict) else {}
+    # حفظ ذري لكل مفتاح لوحده (أحمد 1.0.56): قراءة القاموس كله
+    # وكتابته كانت بتضيّع تعديلًا متزامنًا أو من كاش قديم
     if value == entry["default"]:
-        overrides.pop(body.key, None)
+        await db.settings.update_one(
+            {"_id": "app"},
+            {"$unset": {f"text_overrides.{body.key}": ""}}, upsert=True)
     else:
-        overrides[body.key] = value
-    await db.settings.update_one(
-        {"_id": "app"}, {"$set": {"text_overrides": overrides}}, upsert=True)
+        await db.settings.update_one(
+            {"_id": "app"},
+            {"$set": {f"text_overrides.{body.key}": value}}, upsert=True)
     invalidate_settings_cache()
     return {"ok": True, "key": body.key, "value": value,
             "edited": value != entry["default"]}
@@ -2857,12 +3170,9 @@ async def admin_reset_text(key: str, user: dict = Depends(admin_user)):
     entry = TEXT_CATALOG.get(key)
     if not entry:
         raise HTTPException(404, "النص ده مش موجود في كلمات البرنامج")
-    settings = await get_settings()
-    raw = settings.get("text_overrides")
-    overrides = dict(raw) if isinstance(raw, dict) else {}
-    overrides.pop(key, None)
     await db.settings.update_one(
-        {"_id": "app"}, {"$set": {"text_overrides": overrides}}, upsert=True)
+        {"_id": "app"},
+        {"$unset": {f"text_overrides.{key}": ""}}, upsert=True)
     invalidate_settings_cache()
     return {"ok": True, "key": key, "value": entry["default"], "edited": False}
 
@@ -2993,20 +3303,27 @@ async def admin_put_settings(body: dict, user: dict = Depends(admin_user)):
 
 
 # ---------------- بنر Monetag الثابت في التطبيق ----------------
-# منطقة In-Page Push (Banner) الوحيدة: 12548928.
+# منطقة In-Page Push (Banner) من متغير البيئة MONETAG_BANNER_ZONE.
 # كود JS الحرفي من Monetag يتحط هنا بس عند وصوله؛ لا اختراع أكواد.
-MONETAG_BANNER_SCRIPT = "<script>(function(s){s.dataset.zone='12548928',s.src='https://nap5k.com/tag.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>"
+MONETAG_BANNER_ZONE = os.environ.get("MONETAG_BANNER_ZONE", "").strip()
+MONETAG_BANNER_SCRIPT = (
+    f"<script>(function(s){{s.dataset.zone='{MONETAG_BANNER_ZONE}',s.src='https://nap5k.com/tag.min.js'}})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>"
+    if MONETAG_BANNER_ZONE else "")
 
 
 @app.get("/ad/banner")
 async def ad_banner():
-    settings = await get_settings()
+    # عطل قاعدة لحظي ما يفرّغش خانة الإعلان للأبد: الافتراضي شغال
+    try:
+        settings = await get_settings()
+    except Exception:
+        settings = {}
     script = MONETAG_BANNER_SCRIPT if settings.get("ads_enabled", True) else ""
     html = f"""<!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>إعلان</title>{script}<style>
-html,body{{margin:0;padding:0;width:100%;min-height:90px;background:transparent}}
+html,body{{margin:0;padding:0;width:100%;height:100%;min-height:110px;background:transparent;overflow:hidden}}
 </style></head><body></body></html>"""
     return Response(html, media_type="text/html", headers={
         "Cache-Control": "no-store",
@@ -3015,12 +3332,19 @@ html,body{{margin:0;padding:0;width:100%;min-height:90px;background:transparent}
     })
 
 
-MONETAG_VIDEO_SCRIPT = "<script>(function(s){s.dataset.zone='12549487',s.src='https://n6wxm.com/vignette.min.js'})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>"
+MONETAG_VIDEO_ZONE = os.environ.get("MONETAG_VIDEO_ZONE", "").strip()
+MONETAG_VIDEO_SCRIPT = (
+    f"<script>(function(s){{s.dataset.zone='{MONETAG_VIDEO_ZONE}',s.src='https://n6wxm.com/vignette.min.js'}})([document.documentElement, document.body].filter(Boolean).pop().appendChild(document.createElement('script')))</script>"
+    if MONETAG_VIDEO_ZONE else "")
 
 
 @app.get("/ad/video")
 async def ad_video():
-    settings = await get_settings()
+    # عطل قاعدة لحظي ما يفرّغش خانة الإعلان للأبد: الافتراضي شغال
+    try:
+        settings = await get_settings()
+    except Exception:
+        settings = {}
     script = MONETAG_VIDEO_SCRIPT if settings.get("ads_enabled", True) else ""
     html = f"""<!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
@@ -3068,7 +3392,7 @@ def download_qr_svg() -> str:
     return svg
 
 
-async def closed_response():
+async def closed_response(status_code: int = 200):
     count = await download_count()
     try:
         settings = await get_settings()
@@ -3079,6 +3403,20 @@ async def closed_response():
     min_egp = min_gems / gems_per_egp if gems_per_egp else 5
     min_egp_txt = f"{min_egp:,.0f}" if min_egp == int(min_egp) else f"{min_egp:,.2f}"
     qr_svg = download_qr_svg()
+    # أيقونة واتساب الدعم على الشمال في صفحة التحميل (أحمد 1.0.55):
+    # نفس رقم الدعم من تحكمات الأدمن، يتحول لصيغة دولية لرابط wa.me
+    _wa = "".join(c for c in str(settings.get("support_whatsapp", ""))
+                  .translate(str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹",
+                                           "01234567890123456789"))
+                  if c.isdigit())
+    if _wa.startswith("0020"):
+        _wa = _wa[4:]
+    elif _wa.startswith("20") and len(_wa) >= 12:
+        _wa = _wa[2:]
+    if _wa.startswith("0"):
+        _wa = _wa[1:]
+    wa_intl = "20" + (_wa if len(_wa) == 10 and _wa[0] == "1"
+                      and _wa[1] in "0125" else "1030523807")
     # سكربتا Monetag الحرفيان في head صفحة التحميل عشان فحص التركيب
     # يلاقي المنطقتين على الصفحة الرئيسية. In-Page Push + Vignette بس؛
     # مفيش Popunder ولا SmartLink ولا توجيه تلقائي.
@@ -3086,13 +3424,16 @@ async def closed_response():
         ads_on = bool((await get_settings()).get("ads_enabled", True))
     except Exception:
         ads_on = True
-    monetag_scripts = (MONETAG_BANNER_SCRIPT + MONETAG_VIDEO_SCRIPT) if ads_on else ""
+    # 1.0.50: الفيجنیت اتشال من صفحة التحميل لأنه Overlay بيغطي الصفحة
+    # وياخد ضغطة زر التحميل (أحمد: النسخة مش بتتحمل من الموقع).
+    # In-Page Push بس هنا، والفيجنیت شغال جوه التطبيق من /ad/video.
+    monetag_scripts = MONETAG_BANNER_SCRIPT if ads_on else ""
     page = f"""<!doctype html>
 <html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>إقرأ — تحميل التطبيق</title>{monetag_scripts}
 <style>
-*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;background:linear-gradient(125deg,#04120e,#073b2e,#0a2a3a,#2a1a05,#04120e);background-size:300% 300%;animation:bgmove 18s ease infinite;color:#fff;font-family:system-ui,sans-serif;padding:28px 20px}}
+*{{box-sizing:border-box}}body{{margin:0;min-height:100vh;background:linear-gradient(125deg,#04120e,#073b2e,#0a2a3a,#2a1a05,#04120e);background-size:300% 300%;animation:bgmove 18s ease infinite;color:#fff;font-family:system-ui,sans-serif;padding:28px 20px 110px}}
 .card{{max-width:520px;margin:auto;position:relative;z-index:1}}
 @keyframes bgmove{{0%{{background-position:0% 50%}}50%{{background-position:100% 50%}}100%{{background-position:0% 50%}}}}
 @keyframes floaty{{0%{{transform:translateY(0) rotate(0deg);opacity:.25}}50%{{opacity:.9}}100%{{transform:translateY(-110vh) rotate(320deg);opacity:0}}}}
@@ -3115,6 +3456,7 @@ a{{display:block;background:#00a86b;color:#fff;text-decoration:none;font-weight:
 .qr svg{{width:172px;height:172px}}
 .qr b{{display:block;font-size:19px;color:#ffd76a;margin-bottom:14px}}
 .qr span{{color:#c9ecdf;font-size:14px;line-height:1.8}}
+.wa{{position:fixed;left:18px;bottom:calc(18px + env(safe-area-inset-bottom));width:58px;height:58px;border-radius:50%;background:#25d366;display:flex;align-items:center;justify-content:center;z-index:50;margin:0;padding:0;box-shadow:0 10px 28px #000a;border:2px solid #ffffff55;transition:transform .15s}}.wa:active{{transform:scale(.93)}}.wa svg{{width:32px;height:32px;fill:#fff}}
 @media(max-width:380px){{.facts{{grid-template-columns:1fr}}}}
 </style></head><body>
 <script>for(let i=0;i<26;i++){{let s=document.createElement('div');s.className='spark';let z=4+Math.random()*14;s.style.width=z+'px';s.style.height=z+'px';s.style.left=Math.random()*100+'vw';s.style.animationDuration=(7+Math.random()*10)+'s';s.style.animationDelay=(-Math.random()*12)+'s';document.body.appendChild(s)}}</script>
@@ -3124,7 +3466,7 @@ a{{display:block;background:#00a86b;color:#fff;text-decoration:none;font-weight:
 <div class="meta"><div><span>عدد التحميلات</span><b>{count:,}</b></div>
 <div><span>الإصدار</span><b>{VERSION}</b></div>
 <div><span>نظام التشغيل</span><b>أندرويد</b></div></div>
-<a href="/download">تحميل التطبيق</a>
+<a href="/download" download>تحميل التطبيق</a>
 <p>اقرأ القرآن كلمة كلمة بصوتك، وكل حرف صحيح بجوهرة، وكمل ختمتك بالترتيب من الفاتحة للناس. الجواهر تشجيع على القراءة وتقدر تسحبها فودافون كاش.</p>
 <div class="facts">
 <div class="fact"><div class="ic">💎</div><span class="lbl">سعر الجواهر</span><b>{gems_per_egp:,} جوهرة = 1 جنيه</b><span>كل حرف صحيح تقراه بجوهرة، والجواهر هي الفلوس</span></div>
@@ -3135,23 +3477,42 @@ a{{display:block;background:#00a86b;color:#fff;text-decoration:none;font-weight:
 <div class="qr"><b>بار كود التحميل</b>
 <div class="box">{qr_svg}</div>
 <span>صوّره بالتليفون وهيوصلك لصفحة التحميل على طول عشان تحمّل أحدث إصدار {VERSION} من التطبيق</span></div>
-</main></body></html>"""
-    return Response(page, media_type="text/html", headers={
-        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+</main><a class="wa" href="https://wa.me/{wa_intl}" target="_blank" rel="noopener" aria-label="التواصل مع الدعم الفني واتساب" title="التواصل مع الدعم الفني"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.472,14.382c-0.297,-0.149 -1.758,-0.867 -2.03,-0.967c-0.273,-0.099 -0.471,-0.148 -0.67,0.15c-0.197,0.297 -0.767,0.966 -0.94,1.164c-0.173,0.199 -0.347,0.223 -0.644,0.075c-0.297,-0.15 -1.255,-0.463 -2.39,-1.475c-0.883,-0.788 -1.48,-1.761 -1.653,-2.059c-0.173,-0.297 -0.018,-0.458 0.13,-0.606c0.134,-0.133 0.298,-0.347 0.446,-0.52c0.149,-0.174 0.198,-0.298 0.298,-0.497c0.099,-0.198 0.05,-0.371 -0.025,-0.52c-0.075,-0.149 -0.669,-1.612 -0.916,-2.207c-0.242,-0.579 -0.487,-0.5 -0.669,-0.51c-0.173,-0.008 -0.371,-0.01 -0.57,-0.01c-0.198,0 -0.52,0.074 -0.792,0.372c-0.272,0.297 -1.04,1.016 -1.04,2.479c0,1.462 1.065,2.875 1.213,3.074c0.149,0.198 2.096,3.2 5.077,4.487c0.709,0.306 1.262,0.489 1.694,0.625c0.712,0.227 1.36,0.195 1.871,0.118c0.571,-0.085 1.758,-0.719 2.006,-1.413c0.248,-0.694 0.248,-1.289 0.173,-1.413c-0.074,-0.124 -0.272,-0.198 -0.57,-0.347m-5.421,7.403h-0.004a9.87,9.87 0,0 1,-5.031 -1.378l-0.361,-0.214l-3.741,0.982l0.998,-3.648l-0.235,-0.374a9.86,9.86 0,0 1,-1.51 -5.26c0.001,-5.45 4.436,-9.884 9.888,-9.884c2.64,0 5.122,1.03 6.988,2.898a9.825,9.825 0,0 1,2.893 6.994c-0.003,5.45 -4.437,9.884 -9.885,9.884m8.413,-18.297A11.815,11.815 0,0 0,12.05 0C5.495,0 0.16,5.335 0.157,11.892c0,2.096 0.547,4.142 1.588,5.945L0.057,24l6.305,-1.654a11.882,11.882 0,0 0,5.683 1.448h0.005c6.554,0 11.89,-5.335 11.893,-11.893a11.821,11.821 0,0 0,-3.48 -8.413Z"/></svg></a></body></html>"""
+    return Response(page, media_type="text/html", status_code=status_code,
+                    headers={"Cache-Control": "no-store",
+                             "X-Content-Type-Options": "nosniff"})
+
+
+_download_hits: dict = {}  # ip -> [timestamps] ضد تضخيم العدّاد بسكربت
 
 
 @app.get("/download")
-async def download_app():
-    # عدّاد دائم في قاعدة البيانات: يزيد واحد مع كل ضغطة وما يتصفرش أبدًا
-    try:
-        await db.settings.update_one(
-            {"_id": "downloads_counter"}, {"$inc": {"count": 1}}, upsert=True)
-    except Exception:
-        pass
+async def download_app(request: Request):
+    # عدّاد دائم في قاعدة البيانات: يزيد واحد مع كل ضغطة وما يتصفرش
+    # أبدًا، بس نفس الـIP ما يزوّدش أكتر من 20 مرة في الساعة
+    # (مراجعة 1.0.54) فسكربت ما يضخمش الرقم، والتحميل نفسه شغال دائمًا
+    ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() \
+        or (request.client.host if request.client else "")
+    now_ts = time.time()
+    hits = [t for t in _download_hits.get(ip, []) if now_ts - t < 3600]
+    if len(hits) < 20:
+        hits.append(now_ts)
+        try:
+            await db.settings.update_one(
+                {"_id": "downloads_counter"}, {"$inc": {"count": 1}}, upsert=True)
+        except Exception:
+            pass
+    _download_hits[ip] = hits
+    if len(_download_hits) > 10000:
+        for k in [k for k, v in _download_hits.items()
+                  if not v or now_ts - v[-1] >= 3600]:
+            del _download_hits[k]
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(
-        f"https://huggingface.co/datasets/ahmedhassn5513/Iqra-releases/resolve/main/iqra-v{VERSION}-arm64.apk?download=true",
-        status_code=302)
+    apk_url = os.environ.get("APK_DOWNLOAD_URL", "").strip()
+    if not apk_url:
+        raise HTTPException(404, "رابط تحميل التطبيق لسه ما اتظبطش (APK_DOWNLOAD_URL)")
+    return RedirectResponse(apk_url, status_code=302,
+                            headers={"Cache-Control": "no-store"})
 
 
 @app.get("/privacy")
@@ -3244,9 +3605,12 @@ async def _docs_closed():
 
 @app.get("/{path:path}")
 async def closed_site(path: str):
-    # أي مسار موقع تاني، ومنه /static/*، صفحة الإغلاق بس.
-    # API والإعلانات والصحة والمصادر وملف التحقق مساراتها فوق وبتتاخد قبل دي.
-    return await closed_response()
+    # مسار مش موجود = 404 حقيقي (مراجعة 1.0.54) مش 200: الـAPI
+    # والإعلان JSON، وباقي المسارات صفحة التحميل بحالة 404 عشان
+    # الإنسان يوصل والسكربت يعرف إن المسار مش موجود
+    if path.startswith(("api/", "ad/")):
+        return JSONResponse(status_code=404, content={"detail": "مش موجود"})
+    return await closed_response(status_code=404)
 
 
 @app.exception_handler(HTTPException)

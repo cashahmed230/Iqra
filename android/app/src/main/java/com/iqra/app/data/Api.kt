@@ -16,10 +16,10 @@ class ApiException(message: String, val code: Int = 0,
   val captchaRequired: Boolean = false) : Exception(message)
 
 object Api {
-  const val BASE = "https://ahmedhassn5513-iqra.hf.space"
+  const val BASE = "https://your-server.example.com"
   @Volatile var token: String? = null
   // نسخة التطبيق الحقيقية من النظام، تتظبط عند الإقلاع (مش ثابتة في الكود)
-  @Volatile var appVersion: String = "1.0.49"
+  @Volatile var appVersion: String = "1.0.56"
   @Volatile var onUpdateRequired: (() -> Unit)? = null
 
   // طبقة تشفير AES-256-GCM فوق HTTPS (أحمد 1.0.48): جسم كل
@@ -66,7 +66,7 @@ object Api {
     if (!serverMsg.isNullOrBlank() && serverMsg.length < 160) return serverMsg
     return when (code) {
       400 -> "في حاجة مش مظبوطة في البيانات، راجعها وحاول تاني"
-      401 -> "اسم المستخدم أو كلمة السر مش صح، أو الجلسة خلصت. سجل دخول تاني"
+      401 -> "الجلسة خلصت، سجل دخولك بجوجل تاني"
       403 -> "مش مسموح لك تعمل كده دلوقتي"
       404 -> "الحاجة دي مش موجودة على السيرفر"
       409 -> "الاسم ده مستخدم قبل كده، جرّب اسم تاني"
@@ -114,7 +114,7 @@ object Api {
     val encrypt = auth && token != null &&
       path !in setOf("/api/config", "/api/auth/google", "/api/health")
     val nonce = java.util.UUID.randomUUID().toString()
-    val aad = "$method\n$path\n$nonce"
+    val aad = "$method\n$path\n$nonce\n$appVersion\n${Integrity.certSha256()}"
     val envelope = if (encrypt && body != null) {
       encryptEnvelope(body.toString(), aad)
     } else null
@@ -124,7 +124,7 @@ object Api {
       recaptcha?.let { setRequestProperty("X-Recaptcha-Token", it) }
       if (useEnc) setRequestProperty("X-Enc", "aesgcm1")
       setRequestProperty("X-Device-Nonce", nonce)
-      DeviceKey.signHeaders(method, path, wireBody, nonce)
+      DeviceKey.signHeaders(method, path, wireBody, nonce, appVersion, Integrity.certSha256())
         .forEach { (k, v) -> setRequestProperty(k, v) }
       requestMethod = method
       connectTimeout = 10_000
@@ -198,13 +198,9 @@ object Api {
     request("PUT", "/api/me/name", JSONObject().put("name", name))
   suspend fun config() = request("GET", "/api/config", auth = false)
 
-  suspend fun changePassword(current: String, new: String) =
-    request("POST", "/api/me/change-password", JSONObject()
-      .put("current_password", current).put("new_password", new))
-
-  suspend fun saveSettings(theme: String, shape: String, reciter: String, mushafDark: Boolean, font: String) =
+  suspend fun saveSettings(theme: String, shape: String, reciter: String, mushafDark: Boolean, font: String, mushafZoom: Int = 100) =
     request("PUT", "/api/me/settings", JSONObject()
-      .put("theme", theme).put("shape", shape).put("reciter", reciter).put("mushaf_dark", mushafDark).put("font", font))
+      .put("theme", theme).put("shape", shape).put("reciter", reciter).put("mushaf_dark", mushafDark).put("font", font).put("mushaf_zoom", mushafZoom.coerceIn(100, 250)))
 
   /** رفع صورة البروفايل مع نسبة تقدم حقيقية من بايتات الإرسال */
   suspend fun uploadAvatar(
@@ -213,7 +209,7 @@ object Api {
   ): JSONObject = withContext(Dispatchers.IO) {
     val plainText = JSONObject().put("image_base64", imageBase64).toString()
     val nonce = java.util.UUID.randomUUID().toString()
-    val aad = "POST\n/api/me/avatar\n$nonce"
+    val aad = "POST\n/api/me/avatar\n$nonce\n$appVersion\n${Integrity.certSha256()}"
     val payloadText = encryptEnvelope(plainText, aad) ?: plainText
     val payload = payloadText.toByteArray(Charsets.UTF_8)
     val recaptcha: String? = RecaptchaPool.hourlyToken()
@@ -228,7 +224,7 @@ object Api {
       recaptcha?.let { setRequestProperty("X-Recaptcha-Token", it) }
       if (payloadText != plainText) setRequestProperty("X-Enc", "aesgcm1")
       setRequestProperty("X-Device-Nonce", nonce)
-      DeviceKey.signHeaders("POST", "/api/me/avatar", payloadText, nonce)
+      DeviceKey.signHeaders("POST", "/api/me/avatar", payloadText, nonce, appVersion, Integrity.certSha256())
         .forEach { (k, v) -> setRequestProperty(k, v) }
       token?.let { setRequestProperty("Authorization", "Bearer $it") }
       setRequestProperty("X-App-Version", appVersion)
@@ -288,6 +284,14 @@ object Api {
   suspend fun poll() = request("GET", "/api/poll")
   suspend fun markBroadcastRead(id: String) =
     request("POST", "/api/broadcasts/${enc(id)}/read", JSONObject())
+  /** فتح الجرس = قرأ كل حاجة (أحمد 1.0.53) */
+  suspend fun markAllBroadcastsRead() =
+    request("POST", "/api/broadcasts/read-all", JSONObject())
+  /** حذف من عندي بس، مش عند الناس كلها (أحمد 1.0.53) */
+  suspend fun deleteBroadcastMine(id: String) =
+    request("DELETE", "/api/broadcasts/${enc(id)}/mine")
+  suspend fun deleteAllBroadcastsMine() =
+    request("POST", "/api/broadcasts/delete-mine-all", JSONObject())
 
   // ---- Admin ----
   suspend fun adminSetModerator(username: String, isMod: Boolean, perms: List<String>) =

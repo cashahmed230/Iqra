@@ -2,6 +2,7 @@ package com.iqra.app
 
 import android.Manifest
 import android.content.Intent
+import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -95,11 +96,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -167,6 +168,7 @@ class MainActivity : ComponentActivity() {
     state = AppState(this)
     if (intent?.getBooleanExtra("open_broadcasts", false) == true) {
       state.screen = Screen.BROADCASTS
+      state.markAllBroadcastsRead()
     }
     setContent {
       CompositionLocalProvider(LocalLayoutDirection provides if (state.language == "en") LayoutDirection.Ltr else LayoutDirection.Rtl) {
@@ -181,6 +183,7 @@ class MainActivity : ComponentActivity() {
     super.onNewIntent(intent)
     if (intent.getBooleanExtra("open_broadcasts", false)) {
       state.screen = Screen.BROADCASTS
+      state.markAllBroadcastsRead()
     }
   }
 
@@ -191,6 +194,7 @@ class MainActivity : ComponentActivity() {
       runCatching { state.tilawa.stopSession() }
       runCatching { state.reciterPlayer.stop() }
       state.readingActive = false
+      state.readingStopSignal++
       // لو خرج في نص جولة الشرح تتلغي وما ترجعش تزوله عند الدخول تاني
       if (state.tourStep >= 0) state.cancelTour()
     }
@@ -201,6 +205,9 @@ class MainActivity : ComponentActivity() {
     if (::state.isInitialized) {
       runCatching { state.reciterPlayer.stop() }
       runCatching { state.tilawa.stopSession() }
+      // نوقف استطلاع وكولباك نسخة AppState دي فما تفضلش عايشة
+      // بعد الخروج تزاحم النسخة الجاية (1.0.58)
+      runCatching { state.close() }
     }
     super.onDestroy()
   }
@@ -534,7 +541,7 @@ fun UpdateRequiredScreen() {
     Spacer(Modifier.height(28.dp))
     Button(onClick = {
       context.startActivity(Intent(Intent.ACTION_VIEW,
-        Uri.parse("https://ahmedhassn5513-iqra.hf.space/")))
+        Uri.parse("https://your-server.example.com/")))
     }, modifier = Modifier.fillMaxWidth().height(58.dp),
       shape = RoundedCornerShape(16.dp)) {
       Text("حمّل النسخة الجديدة", fontWeight = FontWeight.Bold, fontSize = 18.sp)
@@ -561,6 +568,7 @@ fun AuthScreen(state: AppState) {
   var authError by remember { mutableStateOf("") }
   // تجهيز منتقي حسابات جوجل بدري في الخلفية عشان الضغطة تفتح طلقة
   LaunchedEffect(Unit) { GoogleSignIn.prepare(context) }
+  Box(Modifier.fillMaxSize()) {
   Column(
     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
@@ -630,6 +638,35 @@ fun AuthScreen(state: AppState) {
     Text("الفلوس في إقرأ تشجيع على قراءة القرآن فقط",
       fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
       textAlign = TextAlign.Center)
+    Spacer(Modifier.height(88.dp))
+  }
+  // أيقونة واتساب الدعم على الشمال عند تسجيل الدخول (أحمد 1.0.55):
+  // شمال فعلي مهما كانت لغة الواجهة، ونفس رقم الدعم من تحكمات الأدمن
+  CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+    Box(
+      Modifier.fillMaxSize().padding(start = 20.dp, bottom = 24.dp),
+      contentAlignment = Alignment.BottomStart,
+    ) {
+      Box(
+        Modifier.size(56.dp).clip(CircleShape)
+          .background(Color(0xFF25D366))
+          .border(2.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+          .clickable(enabled = !busy, role = Role.Button) {
+            runCatching {
+              context.startActivity(Intent(Intent.ACTION_VIEW,
+                Uri.parse("https://wa.me/" + state.supportWhatsappIntl)))
+            }
+          },
+        contentAlignment = Alignment.Center,
+      ) {
+        Image(
+          painter = painterResource(R.drawable.whatsapp_white),
+          contentDescription = "التواصل مع الدعم الفني واتساب",
+          modifier = Modifier.size(32.dp),
+        )
+      }
+    }
+  }
   }
 }
 
@@ -747,6 +784,17 @@ fun MainScaffold(state: AppState) {
   LaunchedEffect(state.readingActive) {
     if (state.readingActive) showVideoAd = false
   }
+  // البنر والتنقل يختفوا وقت جلسة القراءة ويرجعوا فورًا بعدها
+  val showBottomBar = !state.readingActive
+  // بالعرض في القراءة (أحمد 1.0.60): شريط علوي مضغوط بنفس
+  // الجواهر والليفل والجرس، والبنر يختفي بالعرض في القراءة
+  // بس عشان سطور المصحف تاخد الارتفاع القصير والأيقونات تحت
+  // ما تضايقش القراءة؛ التنقل السفلي يفضل
+  val landscapeReading =
+    LocalConfiguration.current.orientation ==
+      Configuration.ORIENTATION_LANDSCAPE &&
+      LocalConfiguration.current.screenHeightDp < 560 &&
+      state.screen == Screen.READING
   // المستخدم الجديد يدخل على الخانات نفسها بجولة شرح (أحمد 1.0.45)
   LaunchedEffect(Unit) {
     if (!state.onboardingSeen && state.tourStep < 0) state.startTour()
@@ -760,7 +808,10 @@ fun MainScaffold(state: AppState) {
     topBar = {
       Column {
       Row(
-        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().padding(
+          horizontal = 14.dp,
+          vertical = if (landscapeReading) 2.dp else 10.dp,
+        ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
@@ -774,7 +825,7 @@ fun MainScaffold(state: AppState) {
             state.screen = Screen.ACCOUNT
           },
         )
-        Text(
+        if (!landscapeReading) Text(
           "إقرأ",
           fontSize = 22.sp, fontWeight = FontWeight.ExtraBold,
           color = MaterialTheme.colorScheme.primary,
@@ -782,14 +833,26 @@ fun MainScaffold(state: AppState) {
         Row(verticalAlignment = Alignment.CenterVertically) {
           // الجرس يختفي أثناء جلسة القراءة حتى لا يقاطع القارئ
           if (state.readingActive) Spacer(Modifier.width(48.dp))
-          else IconButton(onClick = { state.screen = Screen.BROADCASTS }, modifier = Modifier.size(56.dp)) {
-            BadgedBox(badge = {
-              if (state.unreadBroadcasts > 0) {
-                Badge { Text(state.unreadBroadcasts.toString()) }
-              }
-            }) {
+          else Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+            IconButton(onClick = { state.screen = Screen.BROADCASTS },
+              modifier = Modifier.size(56.dp)) {
+              // الجرس أصفر دهبي (أحمد 1.0.53)
               Icon(Icons.Rounded.Notifications, contentDescription = "الإذاعة",
-                tint = MaterialTheme.colorScheme.primary)
+                tint = Color(0xFFE3A008), modifier = Modifier.size(30.dp))
+            }
+            // شارة العدد حمرا والرقم جواها تحت الجرس (أحمد 1.0.53)
+            if (state.unreadBroadcasts > 0) {
+              Box(
+                Modifier.align(Alignment.BottomCenter)
+                  .clip(CircleShape)
+                  .background(Color(0xFFE53935))
+                  .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                  .padding(horizontal = 6.dp, vertical = 1.dp),
+                contentAlignment = Alignment.Center,
+              ) {
+                Text(state.unreadBroadcasts.toString(), color = Color.White,
+                  fontSize = 11.sp, fontWeight = FontWeight.Bold)
+              }
             }
           }
           Spacer(Modifier.width(4.dp))
@@ -799,10 +862,10 @@ fun MainScaffold(state: AppState) {
       }
     },
     bottomBar = {
-      if (!state.readingActive) Column {
+      if (showBottomBar && !state.readingActive) Column {
         // البنر في كل الخانات ومنها إقرأ، وبيختفي مع التنقل
         // أول ما جلسة الميكروفون تبدأ (readingActive)
-        FixedAdBanner(visible = state.featureEnabled("ads_enabled"))
+        if (!landscapeReading) FixedAdBanner(visible = state.featureEnabled("ads_enabled"), refreshKey = state.screen.name)
         NavigationBar(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)) {
           NavigationBarItem(
             selected = state.screen == Screen.READING,

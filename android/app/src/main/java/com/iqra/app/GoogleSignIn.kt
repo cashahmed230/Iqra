@@ -15,7 +15,7 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
  */
 object GoogleSignIn {
   // Web client ID من Google Cloud Console (OAuth) — معرف عام مش سر
-  const val WEB_CLIENT_ID = ""
+  const val WEB_CLIENT_ID = "YOUR_WEB_CLIENT_ID.apps.googleusercontent.com"
 
   private var prepared: PrepareGetCredentialResponse? = null
 

@@ -276,10 +276,11 @@ object Reminder {
           }
       }
       val seen = store.seenBroadcastIds()
+      val deleted = store.deletedBroadcastIds()
       val primed = store.broadcastsPrimed
       items.filter {
         val id = it.optString("id")
-        id.isNotBlank() && id !in seen
+        id.isNotBlank() && id !in seen && id !in deleted
       }.forEach { b ->
         val targeted = b.optString("kind").isNotBlank() ||
           b.optString("target_username").isNotBlank()

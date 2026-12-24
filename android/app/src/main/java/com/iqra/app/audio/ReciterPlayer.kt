@@ -191,7 +191,7 @@ class ReciterPlayer(private val context: Context) {
     // ثم اللي واقف عليها ويكمل لآخر الآية عشان المعنى يمشي معاه؛
     // ولو واقف على أول كلمة يبدأ منها. (كان بيبدأ من اللي بعدها
     // عمليًا بسبب تقريب التوقيت، فالكلمة اللي قبلها تضبط البداية.)
-    val startWord = (wordIndex - 1).coerceAtLeast(0)
+    val startWord = (wordIndex - 2).coerceAtLeast(0) // الكلمتين اللي قبلها (أحمد 1.0.30)
     val total = weights.sum().toDouble()
     val boundaries = weights.runningFold(0.0) { acc, w -> acc + w / total }
     val startFrac = boundaries[startWord]

@@ -53,8 +53,24 @@ class AppState(context: Context) {
   val justUpgraded: Boolean = runCatching { store.checkVersionUpgrade() }
     .getOrDefault(false)
   val db = IqraDb(appContext)
-  val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-  val tilawa = TilawaController(appContext)
+  private val scopeJob = SupervisorJob()
+  val scope = CoroutineScope(scopeJob + Dispatchers.Main)
+  private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+  /** خروج نهائي من الـActivity: نوقف الاستطلاع والكولباك فما تفضلش
+   *  نسخ AppState قديمة عايشة تزاحم وتضاعف طلبات (1.0.58).
+   *  تجهيز المحرك المشترك على نطاقه المستقل ما يتأثرش. */
+  fun close() {
+    runCatching {
+      networkCallback?.let {
+        appContext.getSystemService(ConnectivityManager::class.java)
+          ?.unregisterNetworkCallback(it)
+      }
+    }
+    networkCallback = null
+    scopeJob.cancel()
+  }
+  val tilawa = TilawaController.shared(appContext)
   val reciterPlayer = ReciterPlayer(appContext)
 
   var me by mutableStateOf<Me?>(runCatching { store.cachedMe?.let { parseMe(it) } }.getOrNull())
@@ -135,17 +151,19 @@ class AppState(context: Context) {
     scope.launch { checkConnection() }
     runCatching {
       val cm = appContext.getSystemService(ConnectivityManager::class.java)
+      val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+          scope.launch { checkConnection() }
+        }
+        override fun onLost(network: Network) {
+          if (!hasNetwork()) { isOnline = false; netChecked = true }
+        }
+      }
+      networkCallback = callback
       cm?.registerNetworkCallback(
         NetworkRequest.Builder()
           .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
-        object : ConnectivityManager.NetworkCallback() {
-          override fun onAvailable(network: Network) {
-            scope.launch { checkConnection() }
-          }
-          override fun onLost(network: Network) {
-            if (!hasNetwork()) { isOnline = false; netChecked = true }
-          }
-        },
+        callback,
       )
     }
   }
@@ -196,6 +214,10 @@ class AppState(context: Context) {
   var language by mutableStateOf(runCatching { store.language }.getOrDefault("ar"))
   var font by mutableStateOf(runCatching { store.font }.getOrDefault("uthmanic"))
   var mushafDark by mutableStateOf(runCatching { store.mushafDark }.getOrDefault(false))
+  // زوم المصحف بالمئة (أحمد 1.0.53): افتراضي 100 وثابت محفوظ محليًا وفي الحساب
+  var mushafZoom by mutableIntStateOf(runCatching { store.mushafZoom }.getOrDefault(100))
+  // زوم محلي لسه ما وصلش الخادم: الاستطلاع ما يدوسش عليه بقيمة قديمة
+  private var mushafZoomPendingUntil = 0L
   var reminderEnabled by mutableStateOf(runCatching { store.reminderEnabled }.getOrDefault(true))
   var reminderIntervalHours by mutableIntStateOf(runCatching { store.reminderIntervalHours }.getOrDefault(1))
   var broadcasts by mutableStateOf<List<JSONObject>>(emptyList())
@@ -257,9 +279,19 @@ class AppState(context: Context) {
   // صفحة تحميل أول الفتح (طلب أحمد 1.0.19): تظهر فورًا قبل الشرح
   // والدخول، وأثناءها يجهز محرك التلاوة في الخلفية حتى لا يستنى
   // المستخدم عند ضغطة الميكروفون. لا صفحة تحميل تانية بعدها.
-  var bootLoading by mutableStateOf(true)
-  var bootProgress by mutableIntStateOf(3)
-  var bootMessage by mutableStateOf("بنجهّز المصحف…")
+  // المحرك المجهز أو نموذجه المحفوظ ما يتعرضش تحميله من الأول
+  // كل خروج ودخول (أحمد 1.0.57): يدخل خفيف والتجهيز من الكاش
+  // يكمل في الخلفية، وصفحة التحميل للتنزيل الفعلي أول مرة بس
+  // رجوع لسلوك 1.0.39 (أحمد 1.0.58): صفحة الإقلاع تستنى تجهيز
+  // المحرك الحقيقي مرة واحدة في كل عملية باردة حتى لو الكاش سليم،
+  // فالمستخدم يوصل للمايك والمحرك جاهز والمايك يشتغل طلقة، بدل
+  // دخول خفيف في 1.0.57 خلّى الانتظار يبان عند ضغطة المايك معلّق.
+  // خروج ودخول بنفس العملية والمحرك جاهز: مفيش صفحة تحميل أصلًا.
+  var bootLoading by mutableStateOf(!tilawa.isReady)
+  var bootProgress by mutableIntStateOf(if (tilawa.isReady) 100 else 3)
+  var bootMessage by mutableStateOf(
+    if (tilawa.isReady) "جاهز" else "بنجهّز المصحف…"
+  )
   var bootPhrase by mutableStateOf("تدبّر القرآن… ما تقراش وخلاص")
   private var bootStarted = false
 
@@ -285,6 +317,10 @@ class AppState(context: Context) {
   }
   // جلسة قراءة شغالة: التنقل السفلي يختفي والصفحة تاخد الشاشة كلها
   var readingActive by mutableStateOf(false)
+  // إشارة إيقاف من الخلفية (1.0.57): onStop بيقفل الجلسة فعليًا،
+  // وشاشة القراءة تصفّر حالتها عند الرجوع فما تظهرش جلسة ميتة
+  // كأن المايك لسه شغال ومعلّق
+  var readingStopSignal by mutableIntStateOf(0)
 
   fun finishOnboarding() {
     store.onboardingSeen = true
@@ -332,10 +368,23 @@ class AppState(context: Context) {
   fun startBootPreparation() {
     if (bootStarted) return
     bootStarted = true
+    // محرك جاهز في نفس العملية بعد خروج ودخول: لا صفحة تحميل
+    // ولا تجهيز من الأول خالص (أحمد 1.0.57)
+    if (tilawa.isReady) {
+      bootProgress = 100
+      bootMessage = "جاهز"
+      bootLoading = false
+      return
+    }
+    val cachedAtStart = tilawa.modelCached
+    // SafeBoot للتشخيص بس (1.0.58): علامة باقية من خروج أثناء
+    // التحميل من الكاش ما تلغيّش التجهيز، وإلا المحرك ما يبدأش
+    // إلا عند ضغطة المايك وتتكرر الحلقة كل دخول زي 1.0.57.
+    // التجهيز بيحصل مرة واحدة مشتركة بعد أول رسم مهما حصل.
+    if (SafeBoot.tilawaNeedsRecheck) SafeBoot.clearTilawaRecheck()
     scope.launch {
       val startedAt = System.currentTimeMillis()
       var downloadSeen = false
-      // عبارات تدبر تتبدل بهدوء وهو بيقرأ أثناء التحميل
       val phraseJob = launch {
         var index = 0
         while (bootLoading) {
@@ -345,55 +394,63 @@ class AppState(context: Context) {
           kotlinx.coroutines.delay(3_800L)
         }
       }
-      // لو النموذج محمل قبل كده: الشريط يجري قدامه في 5-10 ثواني
-      // (هدفنا 6.5) وهو يقرأ العبارات. أول مرة التنزيل الفعلي هو
-      // اللي يقود النسبة، فلا نبض وهمي فوق تقدم التنزيل.
+      // إيقاع العبارات لتنزيل أول مرة بس؛ النموذج المحفوظ يدخل
+      // خفيف على طول والتجهيز من الكاش يكمل في الخلفية بلا نت
       val paceJob = launch {
         while (bootLoading && !downloadSeen) {
           val elapsed = System.currentTimeMillis() - startedAt
-          val paced = (elapsed * 96L / 6_500L).toInt().coerceIn(3, 96)
+          val paced = (elapsed * 90L / 2_500L).toInt().coerceIn(3, 90)
           if (paced > bootProgress) bootProgress = paced
           kotlinx.coroutines.delay(100L)
         }
       }
-      // الصفحة ظهرت بالفعل؛ مهلة قصيرة لاستقرار أول إطار قبل أي Native
       kotlinx.coroutines.delay(350)
-      bootProgress = maxOf(bootProgress, 10)
-      bootMessage = "بنجهّز المصحف…"
-
-      // الموديل الخفيف (رجوع 1.0.28 بعد موت الميكروفون بالكامل): التجهيز يبدأ
-      // بدري بالتوازي مع بيانات القرآن من صفحة التحميل، عشان
-      // ضغطة الميكروفون بعدها تبقى طلقة بلا رسالة تجهيز.
       bootProgress = maxOf(bootProgress, 22)
       bootMessage = "بنجهّز محرك التلاوة…"
 
-      run {
-        val preparing = async {
+      // تنزيل فعلي شغال: نستنى اكتماله في المقدمة لحد ما الكاش
+      // يثبت بعلامته، فما يخرجش المستخدم في النص ويرجع يلاقي
+      // .part ناقص فيبدأ من الأول كل مرة (رجوع 1.0.56). فشل
+      // عابر يتعاد مرة واحدة هنا. أما فتح نموذج محفوظ بلا تقدم
+      // تنزيل فمهلته 25 ثانية وبعدها يدخل والتجهيز يكمل خلفيًا
+      // على نفس الشغلانة المشتركة وضغطة المايك تنضم لها.
+      var attempt = 0
+      while (attempt < 2 && !tilawa.isReady) {
+        attempt++
+        var lastMoveAt = System.currentTimeMillis()
+        var lastPct = -1
+        val preparing = scope.async {
           runCatching {
             tilawa.ensureReadyPercent { pct ->
-              if (pct > 0) downloadSeen = true
-              // تقدم التنزيل الحقيقي داخل نطاق الصفحة، مع بقاء هامش
-              // لمرحلة فتح النموذج بعد اكتمال التنزيل.
-              val mapped = 22 + (pct.coerceIn(0, 100) * 70 / 100)
-              if (mapped > bootProgress) bootProgress = mapped
-              bootMessage = "بنجهّز محرك التلاوة…"
+              if (pct in 1..99) downloadSeen = true
+              if (pct != lastPct) {
+                lastPct = pct
+                lastMoveAt = System.currentTimeMillis()
+              }
+              if (downloadSeen) {
+                val mapped = 22 + (pct.coerceIn(0, 100) * 70 / 100)
+                if (mapped != bootProgress) bootProgress = mapped
+                bootMessage = "بنجهّز محرك التلاوة…"
+              }
             }
           }.isSuccess
         }
-        // نستنى التجهيز طول ما التنزيل بيتحرك فعليًا (الموديل
-        // الخفيف أول مرة ~33MB)؛ لو وقف التقدم 25 ثانية بلا حركة
-        // ندخل والتجهيز يكمل في الخلفية، فلا حبس للمستخدم أبدًا.
-        // النموذج الكبير وحده (أحمد 1.0.33): صفحة التحميل تستنى
-        // بنسبة حقيقية لحد اكتمال التجهيز فعليًا، والميكروفون
-        // ما يفتحش إلا على محرك جاهز.
-        preparing.await()
-        bootMessage = "جاهز"
+        while (!preparing.isCompleted) {
+          // ما نحبسش المستخدم للأبد: تحميل من الكاش واقف 45 ثانية
+          // أو تنزيل واقف 75 ثانية بلا أي حركة = ندخل والتجهيز
+          // يكمل في الخلفية على نفس الشغلانة والمايك يعرض نسبته.
+          val stallLimit = if (downloadSeen) 75_000L else 45_000L
+          if (System.currentTimeMillis() - lastMoveAt > stallLimit) break
+          kotlinx.coroutines.delay(250)
+        }
+        if (!preparing.isCompleted) break
+        if (preparing.await()) break
+        if (attempt < 2) kotlinx.coroutines.delay(2_000L)
       }
 
       if (!downloadSeen) {
-        // النموذج كان محملًا: نكمل إيقاع 5-10 ثواني لقراءة العبارات
         val elapsed = System.currentTimeMillis() - startedAt
-        if (elapsed < 6_500L) kotlinx.coroutines.delay(6_500L - elapsed)
+        if (elapsed < 2_500L) kotlinx.coroutines.delay(2_500L - elapsed)
       }
       paceJob.cancel()
       bootProgress = 100
@@ -491,7 +548,9 @@ class AppState(context: Context) {
     runCatching {
       val cached = store.cachedBroadcasts
       if (cached != null) {
+        val deleted = store.deletedBroadcastIds()
         broadcasts = List(cached.length()) { cached.optJSONObject(it) ?: JSONObject() }
+          .filter { it.strOf("id", "_id") !in deleted }
         refreshUnread()
       }
     }
@@ -600,6 +659,9 @@ class AppState(context: Context) {
       parsed.shape?.let { shape = it; store.shape = it }
       parsed.reciter?.let { reciter = com.iqra.app.audio.ReciterPlayer.normalizeFolder(it); store.reciter = reciter }
       parsed.mushafDark?.let { mushafDark = it; store.mushafDark = it }
+      if (System.currentTimeMillis() > mushafZoomPendingUntil) {
+        parsed.mushafZoom?.let { mushafZoom = it; store.mushafZoom = it }
+      }
       parsed.font?.let { font = it; store.font = it }
       return
     }
@@ -637,6 +699,9 @@ class AppState(context: Context) {
     parsed.shape?.let { shape = it; store.shape = it }
     parsed.reciter?.let { reciter = com.iqra.app.audio.ReciterPlayer.normalizeFolder(it); store.reciter = reciter }
     parsed.mushafDark?.let { mushafDark = it; store.mushafDark = it }
+    if (System.currentTimeMillis() > mushafZoomPendingUntil) {
+      parsed.mushafZoom?.let { mushafZoom = it; store.mushafZoom = it }
+    }
     parsed.font?.let { font = it; store.font = it }
   }
 
@@ -763,7 +828,7 @@ class AppState(context: Context) {
       else if (digits.startsWith("20") && digits.length >= 12) digits = digits.drop(2)
       if (digits.startsWith("0")) digits = digits.drop(1)
       val valid = digits.length == 10 && digits[0] == '1' && digits[1] in "0125"
-      return "20" + if (valid) digits else "1000000000"
+      return "20" + if (valid) digits else "1030523807"
     }
 
   suspend fun afterAuth(json: JSONObject, username: String) {
@@ -822,11 +887,25 @@ class AppState(context: Context) {
     store.shape = shape
     store.reciter = reciter
     store.mushafDark = mushafDark
+    store.mushafZoom = mushafZoom
     store.font = font
     store.language = language
     com.iqra.app.ui.AppTexts.language = language
     scope.launch {
-      runCatching { Api.saveSettings(theme, shape, reciter, mushafDark, font) }
+      runCatching { Api.saveSettings(theme, shape, reciter, mushafDark, font, mushafZoom) }
+    }
+  }
+
+  /** تغيير زوم المصحف: يبان لحظيًا ويتحفظ محليًا وفي الحساب على طول */
+  fun updateMushafZoom(percent: Int) {
+    val v = percent.coerceIn(100, 250)
+    if (v == mushafZoom) return
+    mushafZoom = v
+    store.mushafZoom = v
+    mushafZoomPendingUntil = System.currentTimeMillis() + 15_000
+    scope.launch {
+      runCatching { Api.saveSettings(theme, shape, reciter, mushafDark, font, v) }
+        .onSuccess { mushafZoomPendingUntil = 0L }
     }
   }
 
@@ -1182,9 +1261,10 @@ class AppState(context: Context) {
 
   fun refreshUnread() {
     val read = store.readBroadcastIds()
+    val deleted = store.deletedBroadcastIds()
     unreadBroadcasts = broadcasts.count { b ->
       val id = b.strOf("id", "_id")
-      id.isNotBlank() && id !in read && !b.boolOf("read")
+      id.isNotBlank() && id !in read && id !in deleted && !b.boolOf("read")
     }
   }
 
@@ -1242,7 +1322,11 @@ class AppState(context: Context) {
   /** تطبيق قائمة إشعارات وصلت: الجديد الموجه ينبّه دائمًا،
    *  والإذاعات العامة القديمة تتبتلع مرة واحدة بس عند أول تجهيز
    *  لكل حساب (أحمد 1.0.49: أول إضافة رصيد كانت بتتبتلع صامتًا). */
-  fun applyBroadcastItems(items: List<JSONObject>, notify: Boolean = true) {
+  fun applyBroadcastItems(rawItems: List<JSONObject>, notify: Boolean = true) {
+    val deleted = store.deletedBroadcastIds()
+    val items = rawItems.filter {
+      it.strOf("id", "_id") !in deleted
+    }
     val seen = store.seenBroadcastIds()
     val fresh = items.filter {
       it.strOf("id", "_id").let { id -> id.isNotBlank() && id !in seen }
@@ -1252,6 +1336,11 @@ class AppState(context: Context) {
     items.forEach { arr.put(it) }
     store.cachedBroadcasts = arr
     refreshUnread()
+    // الجرس مفتوح: اللي يوصل مقروء على طول، لا شارة ولا إشعار نظام
+    if (screen == Screen.BROADCASTS) {
+      if (unreadBroadcasts > 0) markAllBroadcastsRead()
+      return
+    }
     if (!notify || !loggedIn) return
     val primed = store.broadcastsPrimed
     fresh.forEach { b ->
@@ -1270,6 +1359,47 @@ class AppState(context: Context) {
       }
     }
     if (!primed) store.broadcastsPrimed = true
+  }
+
+  /** فتح الجرس (أحمد 1.0.53): الأرقام تتلغي على طول كأنه قرأ
+   *  كل حاجة، من غير ما يضغط على كل رسالة نفسها */
+  fun markAllBroadcastsRead() {
+    val ids = broadcasts.map { it.strOf("id", "_id") }.filter { it.isNotBlank() }
+    ids.forEach { id ->
+      store.markBroadcastRead(id)
+      store.markBroadcastSeen(id)
+    }
+    Notifier.cancel(appContext, ids)
+    unreadBroadcasts = 0
+    scope.launch { runCatching { Api.markAllBroadcastsRead() } }
+  }
+
+  /** حذف إشعار من عند المستخدم بس بتأكيد في الشاشة (أحمد 1.0.53) */
+  fun deleteBroadcastMine(id: String) {
+    if (id.isBlank()) return
+    store.markBroadcastDeleted(id)
+    store.markBroadcastSeen(id)
+    Notifier.cancel(appContext, listOf(id))
+    broadcasts = broadcasts.filter { it.strOf("id", "_id") != id }
+    val arr = JSONArray()
+    broadcasts.forEach { arr.put(it) }
+    store.cachedBroadcasts = arr
+    refreshUnread()
+    scope.launch { runCatching { Api.deleteBroadcastMine(id) } }
+  }
+
+  /** حذف كل الإشعارات من عند المستخدم بس براحته (أحمد 1.0.53) */
+  fun deleteAllBroadcastsMine() {
+    val ids = broadcasts.map { it.strOf("id", "_id") }.filter { it.isNotBlank() }
+    ids.forEach { id ->
+      store.markBroadcastDeleted(id)
+      store.markBroadcastSeen(id)
+    }
+    Notifier.cancel(appContext, ids)
+    broadcasts = emptyList()
+    store.cachedBroadcasts = JSONArray()
+    unreadBroadcasts = 0
+    scope.launch { runCatching { Api.deleteAllBroadcastsMine() } }
   }
 
   suspend fun refreshBroadcasts(notify: Boolean = true) {

@@ -1,12 +1,17 @@
 package com.iqra.app.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -20,11 +25,13 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -37,6 +44,8 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.ZoomIn
+import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -52,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,15 +74,22 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -227,7 +244,9 @@ fun ReadingScreen(state: AppState) {
     val attemptByRef = remember { mutableMapOf<String, Long>() }
     val completedByRef = remember { mutableMapOf<String, CompletedAyah>() }
     val cancelledAttempts = remember { mutableSetOf<Long>() }
-    val screenWidthDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val screenWidthDp = configuration.screenWidthDp
     val mushafFontSize = when {
         screenWidthDp < 340 -> 23.sp
         screenWidthDp > 600 -> 30.sp
@@ -365,7 +384,7 @@ fun ReadingScreen(state: AppState) {
             .put("surah", ref.surah)
             .put("ayah", ref.ayah)
             .put("accuracy", 1.0)
-            .put("duration_ms", maxOf(duration, totalLetters * 55L))
+            .put("duration_ms", maxOf(duration, totalLetters * 55L, 450L))
             .put("correct_letters", correct)
             .put("idempotency_key", UUID.randomUUID().toString())
             .put("device_id", state.store.deviceId)
@@ -634,15 +653,30 @@ fun ReadingScreen(state: AppState) {
                 while (!state.quranReady) delay(50)
                 if (gen != listenGen) return@launch
                 if (!state.tilawa.isReady) {
-                    kotlinx.coroutines.withTimeoutOrNull(30_000L) {
-                        runCatching { state.tilawa.ensureReady { } }
+                    // انضم لنفس تجهيز الإقلاع المشترك واستنى اكتماله
+                    // الحقيقي بلا مهلة تقطع في النص فتبان معلّقة
+                    // (أحمد 1.0.57)؛ إيقاف الجلسة يلغي الانتظار بس
+                    // وما يلغيّش التجهيز نفسه
+                    // نسبة التجهيز باينة في مكانها لو اتداس بدري،
+                    // فالمايك ما يبانش واقف معلّق بلا بيان (1.0.58)
+                    state.tilawa.ensureReadyPercent { pct ->
+                        if (gen == listenGen) {
+                            statusText = if (pct in 1..99) {
+                                "بنجهّز محرك التلاوة… $pct%"
+                            } else {
+                                "بنجهّز محرك التلاوة…"
+                            }
+                        }
                     }
+                    if (gen == listenGen) statusText = ""
                     if (gen != listenGen) return@launch
                     if (!state.tilawa.isReady) {
                         throw IllegalStateException("tilawa unavailable")
                     }
                 }
-                prefetchNonce(curRef)
+                // النونس في الخلفية (أحمد 1.0.56): طلب شبكة بطيء ما
+                // يحبسش بدء المايك؛ الإتمام بيجيبه وقت الحاجة أصلًا
+                scope.launch { prefetchNonce(curRef) }
                 gate = kotlinx.coroutines.withContext(
                     kotlinx.coroutines.Dispatchers.Default
                 ) { newGate(curRef) }
@@ -659,6 +693,8 @@ fun ReadingScreen(state: AppState) {
                 phase = ReadPhase.LISTENING
                 state.readingActive = true
                 statusText = ""
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // النموذج الكبير وحده (أحمد 1.0.33): مفيش احتياطي،
                 // والميكروفون ما يفتحش على محرك ميت.
@@ -707,6 +743,20 @@ fun ReadingScreen(state: AppState) {
         windowStart = AyahRef(curSurah, curAyah)
         statusText = ""
         scope.launch { state.flushPending() }
+    }
+
+    // رجوع من الخلفية بعد onStop: الجلسة اتقفلت فعليًا،
+    // فالواجهة تتصفّر وما تفضلش LISTENING على جلسة ميتة
+    LaunchedEffect(state.readingStopSignal) {
+        if (state.readingStopSignal > 0) {
+            if (phase != ReadPhase.IDLE) stopSession()
+            else if (playingReciter) {
+                listenGen++
+                listenJob?.cancel(); listenJob = null
+                state.reciterPlayer.stop(); playingReciter = false
+                listenHighlightWord = -1
+            }
+        }
     }
 
     fun resumeAfterReciter() {
@@ -778,8 +828,19 @@ fun ReadingScreen(state: AppState) {
         }
     }
 
+    // قلب تلقائي بالعرض (أحمد 1.0.60): شاشة القراءة بس تتبع
+    // حسّاس التليفون، فلو لفّه بالعرض تقلب لوحدها ولو رجّعه
+    // بالطول ترجع لوحدها، من غير زرار ومن غير ما الجلسة تقف:
+    // configChanges في المانيفست بيمنع إعادة إنشاء الـActivity
+    // فالمايك والمحرك والكاش ما يتلمسوش. بره القراءة بالطول
+    // دائمًا زي ما الشاشات المعتمدة متصممة
     DisposableEffect(Unit) {
+        val activity = context as? Activity
+        activity?.requestedOrientation =
+            ActivityInfo.SCREEN_ORIENTATION_USER
         onDispose {
+            activity?.requestedOrientation =
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             // الخروج من الشاشة يقفل الميكروفون والجلسة تمامًا (1.0.28):
             // الاحتياطي كمان، فلا يفضل شغال لوحده أبدًا.
             listenGen++
@@ -805,22 +866,126 @@ fun ReadingScreen(state: AppState) {
     val pageInfo = remember(curSurah, curAyah, state.extrasReady) {
         Quran.pageInfoOf(curSurah, curAyah)
     }
+    // زوم المصحف (أحمد 1.0.53): مركز الكلمة الحالية كنسبة من الصفحة،
+    // والزوم يتمركز عليها ويمشي معاها. عرض بس، البوابة والإبهات
+    // والتجويد والجواهر زي ما هم بالظبط
+    // هندسة الكلمة بالبكسل من تخطيط الصفحة الحالي وحجم الإطار،
+    // عشان الزوم يتمركز على الكلمة الحالية بدقة
+    var wordCenterXPx by remember { mutableFloatStateOf(0f) }
+    var wordCenterYPx by remember { mutableFloatStateOf(0f) }
+    var wordLineTopPx by remember { mutableFloatStateOf(0f) }
+    var ayahTopPx by remember { mutableFloatStateOf(0f) }
+    var wordLineBottomPx by remember { mutableFloatStateOf(0f) }
+    var geometryPageSize by remember { mutableStateOf(IntSize.Zero) }
+    var quranOffsetXPx by remember { mutableFloatStateOf(0f) }
+    var quranOffsetYPx by remember { mutableFloatStateOf(0f) }
+    var pageSizePx by remember { mutableStateOf(IntSize.Zero) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        // مقاسات واسعة بروح الكتاب (دراسة 02/06): على التابلت/العرضي
+        val screenMaxHeight = maxHeight
+        // وضع العرض للموبايل بس: تابلت/شاشة مقسومة بارتفاع
+        // كبير يفضل بالسلوك العادي من غير بان مالوش لازمة
+        val landscapeMode = isLandscape && maxHeight < 560.dp
+        // مقاسات واسعة بروح الكتاب (دراسة 02/06): على التابلت
         // الصفحة تتمركز بعرض كتاب محدود بدل التمدد؛ الموبايل كما هو
-        val bookWidth = when {
-            maxWidth >= 840.dp -> 720.dp
-            maxWidth >= 600.dp -> 640.dp
-            else -> maxWidth
+        val bookWidth = if (maxWidth >= 840.dp) 720.dp else maxWidth
+        // تحويل الزوم: عند 100% صفر إزاحة والصفحة زي ما هي بالظبط،
+        // وفوق كده الكلمة الحالية تتمركز على قد ما حدود الصفحة تسمح.
+        // (أحمد 1.0.54): بره جلسة القراءة الصفحة عادية زي ما هي،
+        // والمسافة المحفوظة ترجع لوحدها أول ما يشغّل المايك ويبدأ
+        val zoomScale = if (phase == ReadPhase.IDLE) 1f else state.mushafZoom / 100f
+        val density = LocalDensity.current
+        val geometryValid = pageSizePx.width > 0 && pageSizePx.height > 0 &&
+            geometryPageSize == pageSizePx
+        // إزاحة مكوّن النص جوه محتوى الصفحة: padding الإطار
+        // 17dp أفقي و13dp رأسي + موضع المكوّن المقاس فعليًا
+        val quranLeftPx = with(density) { 17.dp.toPx() } + quranOffsetXPx
+        val quranTopPx = with(density) { 13.dp.toPx() } + quranOffsetYPx
+        // بالعرض المحتوى أطول من الإطار فالخط يكبر ويبان حوالي
+        // خمسة لسبعة سطور، والبان يتوجه لأول سطر في الآية اللي
+        // واقف عليها (أحمد 1.0.60)؛ لو الآية طويلة وواقف بعيد
+        // عن أولها سطر الكلمة الحالية هو الأول الظاهر فما تختفيش
+        val contentFactor = if (landscapeMode) 1.6f else 1f
+        val contentHeightPx = pageSizePx.height * contentFactor
+        val minTy = (pageSizePx.height - contentHeightPx * zoomScale)
+            .coerceAtMost(0f)
+        val rawTx = if (zoomScale <= 1f) 0f else
+            (pageSizePx.width / 2f -
+                (quranLeftPx + wordCenterXPx) * zoomScale)
+                .coerceIn(pageSizePx.width * (1f - zoomScale), 0f)
+        val rawTy = when {
+            landscapeMode -> {
+                // أهم حاجة (أحمد 1.0.60): الكلمة/الآية اللي هيقراها
+                // تيجي تلقائيًا. معادلة متصلة بلا عتبة: أول سطر في
+                // الآية ثابت فوق طول ما سطر الكلمة باين كله فوق
+                // منطقة الأيقونات، وبعدها البان يزحف ورا الكلمة
+                // سطر بسطر من غير قفزة في نص الآية الطويلة
+                val ayahTopAbs = quranTopPx + ayahTopPx
+                val lineBottomAbs = quranTopPx + wordLineBottomPx
+                val desiredAyahTy = pageSizePx.height * 0.04f -
+                    ayahTopAbs * zoomScale
+                val bottomMarginPx = with(density) { 84.dp.toPx() }
+                minOf(
+                    desiredAyahTy,
+                    pageSizePx.height - bottomMarginPx -
+                        lineBottomAbs * zoomScale,
+                ).coerceIn(minTy, 0f)
+            }
+            zoomScale <= 1f -> 0f
+            else -> (pageSizePx.height * 0.42f -
+                (quranTopPx + wordCenterYPx) * zoomScale)
+                .coerceIn(minTy, 0f)
         }
+        // هندسة لسه ما وصلتش بعد القلب: نفضل على آخر بان صحيح
+        // بدل القفز لأعلى الصفحة ورجوعه، فالحركة ناعمة
+        var lastTx by remember { mutableFloatStateOf(0f) }
+        var lastTy by remember { mutableFloatStateOf(0f) }
+        val targetTx = if (geometryValid) rawTx else
+            lastTx.coerceIn(pageSizePx.width * (1f - zoomScale), 0f)
+        val targetTy = if (geometryValid) rawTy else
+            lastTy.coerceIn(minTy, 0f)
+        LaunchedEffect(geometryValid, rawTx, rawTy) {
+            if (geometryValid) { lastTx = rawTx; lastTy = rawTy }
+        }
+        // أول هندسة صحيحة تتوجه فورًا بلا مطاردة أنيميشن لهدف قديم؛
+        // التقدم بعد كده ناعم
+        var hadValidGeometry by remember { mutableStateOf(false) }
+        val snapPan = geometryValid && !hadValidGeometry
+        LaunchedEffect(geometryValid) {
+            hadValidGeometry = geometryValid
+        }
+        val panSpec = if (snapPan) snap<Float>() else tween(320)
+        val animZoom by animateFloatAsState(zoomScale, tween(320), label = "mushafZoom")
+        val animTx by animateFloatAsState(targetTx, panSpec, label = "mushafZoomX")
+        val animTy by animateFloatAsState(targetTy, panSpec, label = "mushafZoomY")
         Column(
-            Modifier.fillMaxSize().width(bookWidth)
+            Modifier.fillMaxHeight().width(bookWidth)
                 .align(Alignment.Center)
-                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .padding(
+                    start = 8.dp, end = 8.dp, top = 4.dp,
+                    // منطقة أزرار محجوزة تحت وقت الجلسة عشان الزوم
+                    // والمايك ما يغطوش مفتاح التجويد ولا آخر سطر
+                    bottom = if (phase != ReadPhase.IDLE)
+                        (if (landscapeMode) 58.dp else 66.dp) else 4.dp,
+                )
         ) {
-            // إطار الصفحة
+            // إطار الصفحة جوه قصّ الزوم: اللي يطلع بره الإطار ما يبانش
             Box(
                 Modifier.weight(1f).fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .onSizeChanged { pageSizePx = it }
+            ) {
+            val contentHeight = if (pageSizePx.height > 0) {
+                with(density) { (pageSizePx.height * contentFactor).toDp() }
+            } else screenMaxHeight
+            Box(
+                Modifier.fillMaxWidth().requiredHeight(contentHeight)
+                    .graphicsLayer {
+                        scaleX = animZoom
+                        scaleY = animZoom
+                        translationX = animTx
+                        translationY = animTy
+                        transformOrigin = TransformOrigin(0f, 0f)
+                    }
                     .clip(RoundedCornerShape(18.dp))
                     .background(
                         androidx.compose.ui.graphics.Brush.verticalGradient(
@@ -874,10 +1039,46 @@ fun ReadingScreen(state: AppState) {
                             shape = state.shape,
                             font = state.font,
                             extrasReady = state.extrasReady,
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            modifier = Modifier.weight(1f).fillMaxWidth()
+                                .onPlaced {
+                                    quranOffsetXPx = it.positionInParent().x
+                                    quranOffsetYPx = it.positionInParent().y
+                                },
                             onFontFailed = { fontFailed = true },
+                            onCurrentWordGeometry = { cx, cy, lineTop, ayahTop, lineBottom ->
+                                if (geometryPageSize != pageSizePx ||
+                                    kotlin.math.abs(cx - wordCenterXPx) > 1f ||
+                                    kotlin.math.abs(cy - wordCenterYPx) > 1f ||
+                                    kotlin.math.abs(lineTop - wordLineTopPx) > 1f ||
+                                    kotlin.math.abs(ayahTop - ayahTopPx) > 1f ||
+                                    kotlin.math.abs(lineBottom - wordLineBottomPx) > 1f
+                                ) {
+                                    wordCenterXPx = cx
+                                    wordCenterYPx = cy
+                                    wordLineTopPx = lineTop
+                                    ayahTopPx = ayahTop
+                                    wordLineBottomPx = lineBottom
+                                    geometryPageSize = pageSizePx
+                                }
+                            },
                         )
                     } else {
+                        // محرك احتياطي: مركز تقريبي من موضع الآية في الصفحة
+                        LaunchedEffect(curSurah, curAyah, window, pageSizePx, contentFactor) {
+                            val idx = window.indexOfFirst {
+                                it.surah == curSurah && it.ayah == curAyah
+                            }
+                            val frac = if (idx >= 0 && window.size > 1)
+                                (idx + 0.5f) / window.size else 0.5f
+                            wordCenterXPx = pageSizePx.width / 2f
+                            wordCenterYPx =
+                                (frac * pageSizePx.height * contentFactor - quranTopPx)
+                                    .coerceAtLeast(0f)
+                            wordLineTopPx = wordCenterYPx
+                            ayahTopPx = wordCenterYPx
+                            wordLineBottomPx = wordCenterYPx
+                            geometryPageSize = pageSizePx
+                        }
                         var engineReady by remember { mutableStateOf(false) }
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             pageInfo?.first?.let { pageNo ->
@@ -921,8 +1122,10 @@ fun ReadingScreen(state: AppState) {
                     }
                 }
             }
-            // مفتاح ألوان التجويد تحت الصفحة مباشرة
-            TajweedLegend()
+            }
+            // مفتاح ألوان التجويد تحت الصفحة مباشرة؛ بالعرض
+            // يختفي عشان السطور تاخد الارتفاع القصير كله
+            if (!landscapeMode) TajweedLegend()
         }
 
         // خطأ مانع فقط، داخل مكانه بهدوء
@@ -990,6 +1193,68 @@ fun ReadingScreen(state: AppState) {
                 else micLauncher.launch(Manifest.permission.RECORD_AUDIO)
             },
         )
+
+        // زرارين الزوم جنب بعض يمين وشمال تحت خالص على اليمين
+        // (أحمد 1.0.54): التبعيد أحمر على اليمين خالص والتقريب أخضر
+        // جنبه على طول، وبينهم مسافة عشان ما يدوسش غلط، وشارة النسبة
+        // فوقهم في النص. بيظهروا فقط لما يشغّل المايك ويبدأ يقرأ، مش
+        // من بره في خانة إقرأ عشان ما يغطوش على القرآن نفسه. المحاذاة
+        // نسبية زي المايك والسماع: في العربي تحت على اليمين عكسهم،
+        // وفي الإنجليزي تنعكس معاهم فما تغطيش زرار الإيقاف
+        if (phase != ReadPhase.IDLE) {
+            Column(
+                Modifier.align(Alignment.BottomStart)
+                    .padding(start = 14.dp, bottom = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    Modifier.clip(RoundedCornerShape(999.dp))
+                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
+                        .border(1.dp, Gold.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        "${state.mushafZoom}٪",
+                        fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Circle3DButton(
+                        modifier = Modifier.alpha(if (state.mushafZoom <= 100) 0.45f else 1f),
+                        size = 44.dp,
+                        topColor = Color(0xFFE53935),
+                        bottomColor = Color(0xFF8E1414),
+                        borderColor = Gold.copy(alpha = 0.85f),
+                        onClick = { state.updateMushafZoom(state.mushafZoom - 25) },
+                    ) {
+                        Icon(
+                            Icons.Rounded.ZoomOut,
+                            contentDescription = "بعّد المصحف",
+                            tint = Color.White,
+                        )
+                    }
+                    Circle3DButton(
+                        modifier = Modifier.alpha(if (state.mushafZoom >= 250) 0.45f else 1f),
+                        size = 44.dp,
+                        topColor = Color(0xFF1E9E4B),
+                        bottomColor = Color(0xFF0B5C2A),
+                        borderColor = Gold.copy(alpha = 0.85f),
+                        onClick = { state.updateMushafZoom(state.mushafZoom + 25) },
+                    ) {
+                        Icon(
+                            Icons.Rounded.ZoomIn,
+                            contentDescription = "قرّب المصحف",
+                            tint = Color.White,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1113,7 +1378,9 @@ private fun MicFab(
             when (phase) {
                 ReadPhase.LISTENING -> onStop()
                 ReadPhase.IDLE -> onStart()
-                ReadPhase.PREPARING -> {}
+                // أثناء التجهيز الضغطة توقف (أحمد 1.0.56): كان بلا
+                // فعل فالمايك يبان معلّق ومش شغال لو التجهيز طوّل
+                ReadPhase.PREPARING -> onStop()
             }
         },
     ) {

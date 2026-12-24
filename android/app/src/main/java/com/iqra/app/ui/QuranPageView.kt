@@ -14,15 +14,23 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -109,6 +117,12 @@ fun QuranPageView(
     extrasReady: Int,
     modifier: Modifier = Modifier,
     onFontFailed: () -> Unit,
+    // هندسة الكلمة الحالية بالبكسل جوه مكوّن الصفحة (أحمد
+    // 1.0.57): مركز الكلمة وأعلى سطرها وأعلى أول سطر في الآية،
+    // عشان الزوم يتوجه للآية نفسها بدقة بعد
+    // إعادة التخطيط. عرض بس بلا مساس بالنص أو البوابة
+    onCurrentWordGeometry: (Float, Float, Float, Float, Float) -> Unit =
+        { _, _, _, _, _ -> },
 ) {
     val context = LocalContext.current
     // تحقق فعلي من تحميل الخط على الجهاز قبل الاعتماد عليه
@@ -126,11 +140,14 @@ fun QuranPageView(
     val accent = if (mushafDark) Color(0xFFF3D27A) else PageBurgundy
     val surahStarts = window.filter { it.second == 1 && it != window.first() }
 
-    val annotated = remember(
+    val (annotated, curWordRange, curAyahStart) = remember(
         window, curSurah, curAyah, curWord, highlightWord, playingReciter,
         doneKeys, listening, extrasReady, mushafDark,
     ) {
-        buildAnnotatedString {
+        var rangeStart = -1
+        var rangeEnd = -1
+        var ayahStart = -1
+        val text = buildAnnotatedString {
             window.forEach { (s, a) ->
                 if (a == 1 && (s to a) != window.first()) append("\n")
                 val words = Quran.words(s, a)
@@ -139,6 +156,7 @@ fun QuranPageView(
                 val isDone = "$s:$a" in doneKeys ||
                     s < curSurah || (s == curSurah && a < curAyah)
                 val tajWords = Quran.tajweedWords(s, a)
+                if (isCurrent && ayahStart < 0) ayahStart = length
                 if (offset > 0) {
                     withStyle(
                         SpanStyle(color = accent.copy(alpha = 0.92f), fontSize = 0.92.em)
@@ -176,11 +194,18 @@ fun QuranPageView(
                             }
                         }
                     }
+                    val isZoomTarget = isCurrent && refIdx == (
+                        if (playingReciter && highlightWord >= 0) highlightWord + 1
+                        else (curWord + 1).coerceAtMost(
+                            (words.size - offset).coerceAtLeast(1))
+                        )
+                    if (isZoomTarget) rangeStart = length
                     if (isNext) {
                         withStyle(SpanStyle(background = PageGold.copy(alpha = 0.20f))) {
                             render()
                         }
                     } else render()
+                    if (isZoomTarget) rangeEnd = length
                     append(" ")
                 }
                 withStyle(
@@ -191,6 +216,7 @@ fun QuranPageView(
                 ) { append("﴿${fmt(a)}﴾ ") }
             }
         }
+        Triple(text, rangeStart to rangeEnd, ayahStart)
     }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -249,14 +275,57 @@ fun QuranPageView(
                 }
             }
             // نص القرآن نفسه لا يمر بنظام كلمات الأدمن أبدًا
+            var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+            var textTopPx by remember { mutableFloatStateOf(0f) }
             Text(
                 annotated,
                 fontFamily = pageFont,
                 fontSize = fontSize,
                 lineHeight = fontSize * 2.2f,
                 textAlign = TextAlign.Justify,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth()
+                    .onPlaced { textTopPx = it.positionInParent().y },
+                onTextLayout = { textLayout = it },
             )
+            // الهندسة تتحسب بعد كل تركيبة من آخر تخطيط فعلي وموضع
+            // النص الحقيقي تحت رؤوس السور، فالزوم يتوجه للآية
+            // نفسها من تخطيط الصفحة الحالي
+            SideEffect {
+                val layout = textLayout ?: return@SideEffect
+                // تخطيط قديم ما يتبعتش بهندسة حجم إطار جديد
+                // الجديد: العرض/الارتفاع لازم يطابقوا قيود دلوقتي
+                val expectedWidthPx = with(density) { maxW.toPx() }
+                val expectedHeightPx =
+                    with(density) { (maxH - headerReserve).toPx() }
+                if (kotlin.math.abs(layout.size.width - expectedWidthPx) > 2f ||
+                    layout.size.height > expectedHeightPx + 2f
+                ) return@SideEffect
+                val (rs, re) = curWordRange
+                if (rs < 0 || re <= rs || layout.size.width <= 0) {
+                    return@SideEffect
+                }
+                runCatching {
+                    val box = layout.getBoundingBox(rs)
+                    val box2 = layout.getBoundingBox(re - 1)
+                    val cx = (minOf(box.left, box2.left) +
+                        maxOf(box.right, box2.right)) / 2f
+                    val cy = textTopPx + (box.top + box.bottom) / 2f
+                    val line = layout.getLineForOffset(
+                        rs.coerceIn(0, (annotated.text.length - 1).coerceAtLeast(0))
+                    )
+                    val lineTop = textTopPx + layout.getLineTop(line)
+                    val ayahLine = layout.getLineForOffset(
+                        curAyahStart.coerceIn(
+                            0, (annotated.text.length - 1).coerceAtLeast(0)
+                        )
+                    )
+                    val ayahTop = if (curAyahStart >= 0) {
+                        textTopPx + layout.getLineTop(ayahLine)
+                    } else lineTop
+                    val lineBottom = textTopPx + layout.getLineBottom(line)
+                    onCurrentWordGeometry(cx, cy, lineTop, ayahTop, lineBottom)
+                }
+            }
         }
     }
 }

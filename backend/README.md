@@ -30,7 +30,7 @@ FastAPI + MongoDB (motor)، واجهة ويب خفيفة بدون مكتبات �
 ## التشغيل محليًا
 ```bash
 pip install -r requirements.txt
-MONGODB_URI=... JWT_SECRET=... ADMIN_USERNAME=... ADMIN_PASSWORD=... \
+MONGODB_URI=... JWT_SECRET=... \
   uvicorn app:app --port 7860
 ```
 الأسرار تُضبط كمتغيرات بيئة / Hugging Face Secrets فقط، ولا تُكتب في الكود أبدًا.
