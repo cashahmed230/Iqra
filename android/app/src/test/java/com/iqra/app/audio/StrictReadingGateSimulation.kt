@@ -59,16 +59,18 @@ fun main() {
             "second ayah completes in order")
     }
 
-    // 3) مدى مُلصق يغطي آية طويلة في زمن مستحيل = رفض كامل
+    // 3) دفعة آية طويلة مرة واحدة = تعليق كامل بصفر تقدم/جواهر
+    // لحد تأكيد لاحق (سلوك 1.0.68 ضد فخ تأخر القراءة السريعة)،
+    // مش اعتماد فوري ولا تقليص جزئي.
     run {
         val gate = StrictReadingGate(specs(), GateAyah(1, 3, 10))
         val d = gate.onPosition(pos(500, GateWord(1, 3, 10), GateWord(1, 3, 1)))
-        check(d.rejectedJump && gate.acceptedWords == 0 && d.completed.isEmpty(),
-            "implausibly fast full-ayah span rejected with zero progress")
-        gate.onPosition(pos(3200, GateWord(1, 3, 10), GateWord(1, 3, 1)))
-        val d2 = gate.onPosition(pos(3500, GateWord(1, 3, 10), GateWord(1, 3, 1)))
+        check(gate.acceptedWords == 0 && d.completed.isEmpty(),
+            "large full-ayah burst held with zero progress and zero gems")
+        Thread.sleep(90)
+        val d2 = gate.onPosition(pos(3200, GateWord(1, 3, 10), GateWord(1, 3, 1)))
         check(d2.completed.map { it.key } == listOf("1:3"),
-            "same span over plausible reading time completes")
+            "confirming event releases held span and completes")
     }
 
     // 4) كلمة غلط مؤكدة = لا إتمام وإعادة نفس الآية من أولها

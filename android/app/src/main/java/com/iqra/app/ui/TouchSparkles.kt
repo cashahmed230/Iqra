@@ -16,7 +16,9 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.translate
@@ -26,36 +28,39 @@ import androidx.compose.ui.input.pointer.pointerInput
 import kotlin.math.cos
 import kotlin.math.sin
 
-private data class SparkBurst(val id: Long, val x: Float, val y: Float)
+private data class TouchBurst(val id: Long, val x: Float, val y: Float)
 
 /**
- * تفاعل بصري خفيف عند كل لمسة في التطبيق كله: نجوم وقلوب صغيرة ولمعة
- * تتطاير من مكان الإصبع ثم تختفي. بلا رسائل وبلا اهتزاز، ولا يحجب
- * أي لمسة (يقرأ في مرحلة Initial ولا يستهلك الحدث)، وعدد الجسيمات
- * صغير ومؤقت فلا يبطئ ولا يعلق.
+ * 1.0.70: نجوم وقلوب اللمس مستثناة صراحة من إلغاء الحركة بطلب
+ * أحمد. طبقة خفيفة مؤقتة عند كل ضغطة، تقرأ اللمسة في مرحلة
+ * Initial ولا تستهلكها، فلا تحجب أي زرار أو سكرول، وبلا رسائل
+ * طايرة وبلا اهتزاز.
  */
 @Composable
 fun TouchSparkleOverlay(content: @Composable () -> Unit) {
-  val bursts = remember { mutableStateListOf<SparkBurst>() }
+  val bursts = remember { mutableStateListOf<TouchBurst>() }
   var nextId = remember { 0L }
   Box(
     Modifier.fillMaxSize().pointerInput(Unit) {
       awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        bursts.add(SparkBurst(nextId++, down.position.x, down.position.y))
+        val down = awaitFirstDown(
+          requireUnconsumed = false,
+          pass = PointerEventPass.Initial,
+        )
+        bursts.add(TouchBurst(nextId++, down.position.x, down.position.y))
         if (bursts.size > 4) bursts.removeAt(0)
       }
     }
   ) {
     content()
     bursts.forEach { burst ->
-      SparkBurstView(burst) { bursts.remove(burst) }
+      TouchBurstView(burst) { bursts.remove(burst) }
     }
   }
 }
 
 @Composable
-private fun SparkBurstView(burst: SparkBurst, onDone: () -> Unit) {
+private fun TouchBurstView(burst: TouchBurst, onDone: () -> Unit) {
   val progress = remember(burst.id) { Animatable(0f) }
   LaunchedEffect(burst.id) {
     progress.animateTo(1f, tween(650))
@@ -79,19 +84,18 @@ private fun SparkBurstView(burst: SparkBurst, onDone: () -> Unit) {
       val painter = if (i % 3 == 1) heart else star
       rotate(degrees = t * (140f + i * 40f), pivot = Offset(cx, cy)) {
         translate(left = cx - size / 2, top = cy - size / 2) {
-        with(painter) {
-          draw(
-            size = androidx.compose.ui.geometry.Size(size, size),
-            alpha = alpha,
-            colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(
-              colors[(i + burst.id.toInt()) % colors.size]
-            ),
-          )
-        }
+          with(painter) {
+            draw(
+              size = Size(size, size),
+              alpha = alpha,
+              colorFilter = ColorFilter.tint(
+                colors[(i + burst.id.toInt()) % colors.size]
+              ),
+            )
+          }
         }
       }
     }
-    // لمعة دائرية متمددة من مكان اللمس
     drawCircle(
       color = Color(0xFFF5C542).copy(alpha = alpha * 0.55f),
       radius = (10f + 34f * t) * density,

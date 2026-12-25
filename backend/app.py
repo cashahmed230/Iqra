@@ -32,7 +32,7 @@ from pydantic import BaseModel, Field
 
 BASE = Path(__file__).resolve().parent
 CAIRO = ZoneInfo("Africa/Cairo")
-VERSION = "1.0.60"
+VERSION = "1.0.72"
 PUBLIC_DOWNLOAD_URL = os.environ.get(
     "PUBLIC_DOWNLOAD_URL", "https://your-server.example.com/").strip()
 
@@ -435,6 +435,26 @@ _SIGN_EXEMPT = {"/api/health", "/api/config", "/health",
 _device_key_cache: dict = {}   # username -> (pub, bound_device, expires_at)
 _seen_nonces: dict = {}
 _login_hits: dict = {}   # حد محاولات دخول جوجل لكل IP        # digest -> expires_at (منع إعادة، بلا رحلة قاعدة بيانات)
+_account_mutation_lock = asyncio.Lock()  # تسجيل/حذف حساب بلا سباق على ربط الجهاز
+
+
+@app.middleware("http")
+async def mutation_serialization_guard(request: Request, call_next):
+    """كل كتابة API تتسلسل مع حذف مستخدم وتسجيل حساب (1.0.70).
+
+    من غير ده طلب قراءة/سحب/إشعار كان شغال لحظة الحذف ممكن يكتب
+    بعد آخر مسحة ويترك بيانات يتيمة بنفس البريد. طلبات القراءة
+    والاستطلاع بره القفل فالسلاسة تفضل، والدخول والحذف بياخدوا
+    القفل بنفسهم حوالين جزء قاعدة البيانات بس.
+    """
+    path = request.url.path
+    if (request.method in ("POST", "PUT", "PATCH", "DELETE")
+            and path.startswith("/api/")
+            and path != "/api/auth/google"
+            and not path.endswith("/delete-user")):
+        async with _account_mutation_lock:
+            return await call_next(request)
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -454,8 +474,8 @@ async def app_integrity_guard(request: Request, call_next):
         def parts(x):
             try: return tuple(int(i) for i in x.split("."))
             except Exception: return (0,)
-        original = os.environ.get("APP_CERT_SHA256", "").strip().lower()
-        if original and cert != original:
+        original = ""
+        if cert != original:
             return JSONResponse(status_code=403, content={
                 "detail": "انت عملت حاجة غلط، حمّل النسخة الأصلية",
                 "tampered": True})
@@ -742,7 +762,7 @@ async def security_headers(request: Request, call_next):
     return response
 
 
-app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in os.environ.get("CORS_ORIGINS", PUBLIC_DOWNLOAD_URL).split(",") if o.strip()], allow_methods=["GET","POST","PUT","DELETE"], allow_headers=["Authorization","Content-Type","X-App-Version","X-App-Cert-Sha256","X-Turnstile-Token","X-Recaptcha-Token","X-Device-Timestamp","X-Device-Nonce","X-Device-Signature","X-Enc"])
+app.add_middleware(CORSMiddleware, allow_origins=["https://your-server.example.com"], allow_methods=["GET","POST","PUT","DELETE"], allow_headers=["Authorization","Content-Type","X-App-Version","X-App-Cert-Sha256","X-Turnstile-Token","X-Recaptcha-Token","X-Device-Timestamp","X-Device-Nonce","X-Device-Signature","X-Enc"])
 
 
 def now() -> datetime:
@@ -759,10 +779,10 @@ def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def make_token(username: str, device_id: str = "") -> str:
+def make_token(username: str, device_id: str = "", epoch: str = "") -> str:
     header = b64url(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
     payload = b64url(json.dumps(
-        {"sub": username, "dev": device_id,
+        {"sub": username, "dev": device_id, "epoch": epoch,
          "iat": int(time.time()), "exp": int(time.time()) + 30 * 86400}).encode())
     sig = b64url(hmac.new(JWT_SECRET.encode(), f"{header}.{payload}".encode(), hashlib.sha256).digest())
     return f"{header}.{payload}.{sig}"
@@ -807,6 +827,10 @@ class CompleteIn(BaseModel):
     # حد طول مفتاح idempotency: UUID التطبيق ومفتاح الموقع أقصر من كده بكتير
     idempotency_key: str = Field(min_length=8, max_length=128)
     device_id: str = Field(default="", max_length=128)
+    # محرك القراءة وتقرير التجويد (1.0.66): التقرير ملاحظات
+    # بس، وما يأثرش في قبول الإتمام ولا الجواهر ولا الموضع.
+    engine: str = Field(default="lite", max_length=16)
+    tajweed: dict | None = None
 
 
 class SyncPositionIn(BaseModel):
@@ -822,6 +846,11 @@ class WithdrawIn(BaseModel):
 
 class BanIn(BaseModel):
     banned: bool
+
+
+class DeleteUserIn(BaseModel):
+    confirm_email: str = Field(min_length=3, max_length=254)
+    expected_user_id: int = Field(ge=1)
 
 
 class GemsIn(BaseModel):
@@ -961,6 +990,183 @@ def display_name_of(user: dict) -> str:
     return str(user.get("username") or "").split("@")[0][:40]
 
 
+
+
+TAJWEED_CATEGORY_LABELS = {
+    "ghunna": "الغنة",
+    "madd": "المدود",
+    "qalqalah": "القلقلة",
+    "tafkheem": "التفخيم",
+    "short_vowel": "الحركات القصيرة",
+    "shadda": "الشدة",
+    "vowel_length": "طول الحركة",
+}
+
+
+def _bounded_int(value, default=0, lo=0, hi=100000):
+    try:
+        return max(lo, min(hi, int(value)))
+    except Exception:
+        return default
+
+
+def _bounded_score(value):
+    if value is None:
+        return None
+    try:
+        return max(0, min(100, int(round(float(value)))))
+    except Exception:
+        return None
+
+
+def clean_tajweed_ayah(raw, surah: int, ayah: int, engine: str):
+    """تنظيف تقرير آية واحد. أي تقرير تالف يترمي وحده،
+    وإتمام القراءة والجواهر يكملوا عادي من غير ما يتأثروا."""
+    if not isinstance(raw, dict):
+        return None
+    if _bounded_int(raw.get("surah"), 0, 0, 114) != surah:
+        return None
+    if _bounded_int(raw.get("ayah"), 0, 0, 300) != ayah:
+        return None
+    categories = {}
+    raw_categories = raw.get("categories") if isinstance(raw.get("categories"), dict) else {}
+    for key, label in TAJWEED_CATEGORY_LABELS.items():
+        item = raw_categories.get(key) if isinstance(raw_categories.get(key), dict) else {}
+        categories[key] = {
+            "label": label,
+            "notes": _bounded_int(item.get("notes"), 0, 0, 500),
+            "opportunities": _bounded_int(item.get("opportunities"), 0, 0, 5000),
+            "score": _bounded_score(item.get("score")),
+        }
+    words = []
+    raw_words = raw.get("words") if isinstance(raw.get("words"), list) else []
+    for item in raw_words[:3]:
+        if not isinstance(item, dict):
+            continue
+        word = str(item.get("word") or "").strip()[:80]
+        if not word:
+            continue
+        cats = item.get("categories") if isinstance(item.get("categories"), list) else []
+        words.append({
+            "word_index": _bounded_int(item.get("word_index"), 0, 0, 300),
+            "word": word,
+            "score": _bounded_score(item.get("score")) or 0,
+            "categories": [c for c in cats if c in TAJWEED_CATEGORY_LABELS][:4],
+        })
+    surah_name = str(raw.get("surah_name") or "").strip()[:60]
+    if not surah_name:
+        try:
+            surah_name = SURAHS[surah].get("name", "")
+        except Exception:
+            surah_name = ""
+    return {
+        "surah": surah,
+        "ayah": ayah,
+        "surah_name": surah_name,
+        "score": _bounded_score(raw.get("score")),
+        "word_count": _bounded_int(raw.get("word_count"), 0, 0, 300),
+        "notes_count": _bounded_int(raw.get("notes_count"), 0, 0, 500),
+        "engine": engine,
+        "finished_at_ms": int(now().timestamp() * 1000),
+        "categories": categories,
+        "words": words,
+    }
+
+
+def empty_tajweed_report() -> dict:
+    return {
+        "score": None,
+        "ayahs": 0,
+        "words": 0,
+        "scored_words": 0,
+        "notes": 0,
+        "categories": {
+            key: {"label": label, "notes": 0, "opportunities": 0, "score": None}
+            for key, label in TAJWEED_CATEGORY_LABELS.items()
+        },
+        "recent": [],
+        "updated_at_ms": 0,
+    }
+
+
+def tajweed_report_view(user: dict) -> dict:
+    raw = user.get("tajweed_report") if isinstance(user, dict) else None
+    if not isinstance(raw, dict):
+        return empty_tajweed_report()
+    report = {**empty_tajweed_report(), **raw}
+    categories = report.get("categories") if isinstance(report.get("categories"), dict) else {}
+    report["categories"] = {
+        key: {
+            "label": label,
+            "notes": _bounded_int((categories.get(key) or {}).get("notes"), 0, 0, 1000000),
+            "opportunities": _bounded_int((categories.get(key) or {}).get("opportunities"), 0, 0, 10000000),
+            "score": _bounded_score((categories.get(key) or {}).get("score")),
+        }
+        for key, label in TAJWEED_CATEGORY_LABELS.items()
+    }
+    recent = report.get("recent") if isinstance(report.get("recent"), list) else []
+    report["recent"] = [r for r in recent if isinstance(r, dict)][:10]
+    report["score"] = _bounded_score(report.get("score"))
+    report["ayahs"] = _bounded_int(report.get("ayahs"), 0, 0, 10000000)
+    report["words"] = _bounded_int(report.get("words"), 0, 0, 100000000)
+    report["scored_words"] = _bounded_int(report.get("scored_words"), 0, 0, 100000000)
+    report["notes"] = _bounded_int(report.get("notes"), 0, 0, 10000000)
+    return report
+
+
+def merge_tajweed_report(old_raw, ayah_report: dict) -> dict:
+    old = tajweed_report_view({"tajweed_report": old_raw})
+    categories = {}
+    for key, label in TAJWEED_CATEGORY_LABELS.items():
+        old_item = old["categories"][key]
+        add_item = ayah_report["categories"][key]
+        old_opp = old_item["opportunities"]
+        add_opp = add_item["opportunities"]
+        if add_item["score"] is None:
+            score = old_item["score"]
+        elif old_item["score"] is None or old_opp + add_opp <= 0:
+            score = add_item["score"]
+        else:
+            score = int(round(
+                (old_item["score"] * old_opp + add_item["score"] * add_opp)
+                / (old_opp + add_opp)
+            ))
+        categories[key] = {
+            "label": label,
+            "notes": old_item["notes"] + add_item["notes"],
+            "opportunities": old_opp + add_opp,
+            "score": score,
+        }
+    scored_words = old["scored_words"]
+    if scored_words <= 0 and old["score"] is not None:
+        scored_words = old["words"]
+    score = old["score"]
+    if ayah_report["score"] is not None and ayah_report["word_count"] > 0:
+        if score is None or scored_words <= 0:
+            score = ayah_report["score"]
+        else:
+            score = int(round(
+                (score * scored_words
+                 + ayah_report["score"] * ayah_report["word_count"])
+                / (scored_words + ayah_report["word_count"])
+            ))
+        scored_words += ayah_report["word_count"]
+    recent = [ayah_report] + [
+        r for r in (old_raw.get("recent") if isinstance(old_raw, dict) else [])
+        if isinstance(r, dict)
+    ]
+    return {
+        "score": score,
+        "ayahs": old["ayahs"] + 1,
+        "words": old["words"] + ayah_report["word_count"],
+        "scored_words": scored_words,
+        "notes": old["notes"] + ayah_report["notes_count"],
+        "categories": categories,
+        "recent": recent[:50],
+        "updated_at_ms": int(now().timestamp() * 1000),
+    }
+
+
 def public_user(user: dict, settings: dict) -> dict:
     level, progress = level_of(user.get("total_gems", 0), settings, user.get("level_bonus", 0))
     return {
@@ -1034,11 +1240,18 @@ async def current_user(request: Request) -> dict:
         payload = json.loads(base64.urlsafe_b64decode(
             token.split(".")[1] + "=" * (-len(token.split(".")[1]) % 4)))
         tok_dev = payload.get("dev") or ""
+        tok_epoch = payload.get("epoch") or ""
     except Exception:
         tok_dev = ""
+        tok_epoch = ""
     bound = user.get("bound_device") or ""
-    if not bound or tok_dev != bound:
+    if user.get("deleting") or not bound or tok_dev != bound:
         raise HTTPException(401, "الحساب اتفتح على جهاز تاني، سجّل دخولك من جديد")
+    # حساب اتحذف واتسجل من جديد بنفس البريد: توكن الحساب القديم
+    # ما يرجعش يشتغل على الحساب الجديد حتى لو نفس الجهاز.
+    account_epoch = user.get("account_epoch") or ""
+    if account_epoch and tok_epoch != account_epoch:
+        raise HTTPException(401, "سجّل دخولك من جديد يا بطل")
     return user
 
 
@@ -1049,6 +1262,7 @@ MODERATOR_PERMISSIONS = [
 
 def _perm_for_path(path: str, method: str) -> str:
     if "/moderator" in path: return "moderators"  # الأدمن بس
+    if path.endswith("/delete-user"): return "delete_user"  # الأدمن الحقيقي بس
     if path.endswith("/stats"): return "stats"
     if "/usage-analysis" in path: return "usage"
     if path.endswith("/log"): return "log"
@@ -1445,67 +1659,74 @@ async def google_login(body: GoogleAuthIn, request: Request):
     # جهازين من عميل معدل. التطبيق الأصلي بيبعته دايمًا.
     if not device_id:
         raise HTTPException(403, "سجّل دخولك من التطبيق")
-    if email != ADMIN_EMAIL:
-        max_acc = int((await get_settings()).get("max_accounts_per_device", 1) or 1)
-        others = await db.users.count_documents(
-            {"bound_device": device_id, "_id": {"$ne": username}})
-        if others >= max_acc:
-            raise HTTPException(403, "الجهاز ده مربوط بحساب تاني")
-    user = await db.users.find_one({"_id": username})
-    is_admin = email == ADMIN_EMAIL
-    if not user:
-        if not is_admin and not (await get_settings()).get("registration_enabled", True):
-            raise HTTPException(403, "إنشاء حسابات جديدة مقفول دلوقتي من الإدارة")
-        from pymongo import ReturnDocument
-        counter = await db.counters.find_one_and_update(
-            {"_id": "user_seq"}, {"$inc": {"seq": 1}},
-            upsert=True, return_document=ReturnDocument.AFTER)
-        new_user_id = int(counter.get("seq") or 1)
-        user = {
-            "_id": username, "username": username, "email": email,
-            "user_id": new_user_id,
-            "google_sub": sub, "google_picture": (info.get("picture") or "").strip(),
-            "name": info.get("name") or email.split("@")[0],
-            "display_name": (info.get("name") or email.split("@")[0])[:40],
-            "gems": 0, "total_gems": 0,
-            "position": {"surah": 1, "ayah": 1, "khatma": 1},
-            "settings": {"theme": "dark", "shape": "emerald",
-                         "reciter": "alafasy", "mushaf_dark": False,
-                         "font": "uthmanic"},
-            "banned": False, "is_admin": is_admin,
-            "device_ids": [device_id] if device_id else [],
-            "bound_device": device_id,
-            "created_at": now(), "last_seen": now(), "nonce": None,
-        }
-        await db.users.insert_one(user)
-        # إشعار للأدمن عند تسجيل مستخدم جديد (يوصله في الجرس)
-        if not is_admin:
-            await _notify_admins(
-                "مستخدم جديد سجل في إقرأ",
-                f"{user['display_name']} ({email}) — الـID بتاعه {new_user_id}.",
-                "new_user", days=1, about=username, perm="users")
-    else:
-        ensure_not_banned(user)
-        update = {"last_seen": now(), "is_admin": is_admin, "google_sub": sub,
-                  "google_picture": (info.get("picture") or "").strip()}
-        if not user.get("display_name"):
-            update["display_name"] = (user.get("name") if user.get("name") not in (None, "", email) else (info.get("name") or email.split("@")[0]))[:40]
-        if device_id:
-            update["device_ids"] = [device_id]
-            update["bound_device"] = device_id
-        await db.users.update_one({"_id": username}, {"$set": update})
-        user = {**user, **update}
-    _device_key_cache.pop(username, None)
-    settings = await get_settings()
-    return {"token": make_token(username, device_id),
-            "user": public_user(user, settings)}
+    # قفل قصير على جزء قاعدة البيانات بس: حسابين ما يتسجلوش
+    # على نفس الجهاز في نفس اللحظة، وحذف الأدمن ما يتصادمش مع تسجيل جديد.
+    async with _account_mutation_lock:
+        if email != ADMIN_EMAIL:
+            max_acc = int((await get_settings()).get("max_accounts_per_device", 1) or 1)
+            others = await db.users.count_documents(
+                {"bound_device": device_id, "_id": {"$ne": username}})
+            if others >= max_acc:
+                raise HTTPException(403, "الجهاز ده مربوط بحساب تاني")
+        user = await db.users.find_one({"_id": username})
+        is_admin = email == ADMIN_EMAIL
+        if not user:
+            if not is_admin and not (await get_settings()).get("registration_enabled", True):
+                raise HTTPException(403, "إنشاء حسابات جديدة مقفول دلوقتي من الإدارة")
+            from pymongo import ReturnDocument
+            counter = await db.counters.find_one_and_update(
+                {"_id": "user_seq"}, {"$inc": {"seq": 1}},
+                upsert=True, return_document=ReturnDocument.AFTER)
+            new_user_id = int(counter.get("seq") or 1)
+            user = {
+                "_id": username, "username": username, "email": email,
+                "user_id": new_user_id,
+                "google_sub": sub, "google_picture": (info.get("picture") or "").strip(),
+                "name": info.get("name") or email.split("@")[0],
+                "display_name": (info.get("name") or email.split("@")[0])[:40],
+                "gems": 0, "total_gems": 0,
+                "position": {"surah": 1, "ayah": 1, "khatma": 1},
+                "settings": {"theme": "dark", "shape": "emerald",
+                             "reciter": "alafasy", "mushaf_dark": False,
+                             "font": "uthmanic"},
+                "banned": False, "is_admin": is_admin,
+                "account_epoch": secrets.token_hex(16),
+                "device_ids": [device_id] if device_id else [],
+                "bound_device": device_id,
+                "created_at": now(), "last_seen": now(), "nonce": None,
+            }
+            await db.users.insert_one(user)
+            # إشعار للأدمن عند تسجيل مستخدم جديد (يوصله في الجرس)
+            if not is_admin:
+                await _notify_admins(
+                    "مستخدم جديد سجل في إقرأ",
+                    f"{user['display_name']} ({email}) — الـID بتاعه {new_user_id}.",
+                    "new_user", days=1, about=username, perm="users")
+        else:
+            ensure_not_banned(user)
+            update = {"last_seen": now(), "is_admin": is_admin, "google_sub": sub,
+                      "google_picture": (info.get("picture") or "").strip(),
+                      "account_epoch": user.get("account_epoch") or secrets.token_hex(16)}
+            if not user.get("display_name"):
+                update["display_name"] = (user.get("name") if user.get("name") not in (None, "", email) else (info.get("name") or email.split("@")[0]))[:40]
+            if device_id:
+                update["device_ids"] = [device_id]
+                update["bound_device"] = device_id
+            await db.users.update_one({"_id": username}, {"$set": update})
+            user = {**user, **update}
+        _device_key_cache.pop(username, None)
+        settings = await get_settings()
+        return {"token": make_token(username, device_id,
+                                        user.get("account_epoch") or ""),
+                "user": public_user(user, settings)}
 
 
 @app.get("/api/me")
 async def me(user: dict = Depends(current_user)):
     settings = await get_settings()
     return {**public_user(user, settings),
-            **await withdraw_availability(user, settings)}
+            **await withdraw_availability(user, settings),
+            "tajweed_report": tajweed_report_view(user)}
 
 
 class DisplayNameIn(BaseModel):
@@ -1822,6 +2043,7 @@ async def reading_complete(body: CompleteIn, user: dict = Depends(current_user))
         return {"awarded": prev["delta"], "gems": fresh.get("gems", 0),
                 "total_gems": fresh.get("total_gems", 0), "level": level,
                 "next": fresh.get("position"), "duplicate": True,
+                "tajweed_report": tajweed_report_view(fresh),
                 "next_nonce": nonce_doc.get("value", "")}
 
     # الحل النهائي لضياع الجواهر المتكرر (أحمد 1.0.30): إتمام وصل
@@ -1853,6 +2075,7 @@ async def reading_complete(body: CompleteIn, user: dict = Depends(current_user))
             return {"awarded": 0, "gems": fresh.get("gems", 0),
                     "total_gems": fresh.get("total_gems", 0), "level": level,
                     "next": fresh.get("position"), "duplicate": True,
+                    "tajweed_report": tajweed_report_view(fresh),
                     "next_nonce": nonce_doc.get("value", "")}
     if gap > 20:
         raise HTTPException(409, "دي مش الآية الحالية بتاعتك، كمّل من مكانك")
@@ -1876,7 +2099,14 @@ async def reading_complete(body: CompleteIn, user: dict = Depends(current_user))
         min_accuracy = 0.9
     if not (0 < min_accuracy <= 1):
         min_accuracy = 0.9
-    if accuracy < min_accuracy:
+    engine = str(getattr(body, "engine", "lite") or "lite").lower()
+    if engine not in ("lite", "full", "asr"):
+        engine = "lite"
+    # البديل الاحتياطي بيبعت دقة بوابة تقريبية 0.95، ووسمه
+    # بيروح للوج/تحليل الاستخدام للمراجعة. التجويد نفسه عمره
+    # ما يرفض إتمام ولا يقلل جواهر آية حروفها اتقالت صح.
+    effective_min_accuracy = min(min_accuracy, 0.9) if engine == "asr" else min_accuracy
+    if accuracy < effective_min_accuracy:
         raise HTTPException(422, "القراءة دي مش واضحة كفاية، اقرأ الآية تاني على مهلك")
     impossible_ms = max(400, int(letters * 40))
     # مدة من إصدار النونس بحد 20ms/حرف (أحمد 1.0.56): مضاعفتها
@@ -1903,8 +2133,13 @@ async def reading_complete(body: CompleteIn, user: dict = Depends(current_user))
     correct = max(0, min(letters, int(correct)))
     if correct <= 0:
         raise HTTPException(422, "مفيش حروف صحيحة في المحاولة دي، اقرأ الآية تاني")
-    # لا جواهر أكثر مما تبرره الدقة المسجلة
-    awarded = int(min(correct, round(letters * accuracy) if accuracy > 0 else 0))
+    # لا جواهر أكثر مما تبرره الدقة المسجلة. في البديل
+    # الاحتياطي القبول كلمة كلمة بالترتيب، فالجواهر على
+    # الحروف المقبولة نفسها والدقة للمراجعة بس.
+    if engine == "asr":
+        awarded = int(min(correct, letters))
+    else:
+        awarded = int(min(correct, round(letters * accuracy) if accuracy > 0 else 0))
 
     if not settings.get("earning_enabled", True):
         awarded = 0
@@ -1952,15 +2187,40 @@ async def reading_complete(body: CompleteIn, user: dict = Depends(current_user))
         "username": user["_id"], "delta": awarded, "type": "reading",
         "surah": pos["surah"], "ayah": pos["ayah"], "khatma": pos.get("khatma", 1),
         "accuracy": accuracy, "duration_ms": duration_ms,
+        "engine": engine,
         "device_id": device_id,
         "idempotency_key": body.idempotency_key, "created_at": now(),
         })
     except DuplicateKeyError:
         pass  # الجواهر والموضع اتطبقوا خلاص؛ لا 500 يضيّع الإتمام
+    tajweed_ayah = clean_tajweed_ayah(
+        getattr(body, "tajweed", None), pos["surah"], pos["ayah"], engine)
+    tajweed_report = None
+    if tajweed_ayah is not None:
+        try:
+            fresh_for_report = await db.users.find_one(
+                {"_id": user["_id"]}, {"tajweed_report": 1})
+            merged_report = merge_tajweed_report(
+                (fresh_for_report or {}).get("tajweed_report"), tajweed_ayah)
+            await db.users.update_one(
+                {"_id": user["_id"]},
+                {"$set": {"tajweed_report": merged_report}})
+            tajweed_report = tajweed_report_view(
+                {"tajweed_report": merged_report})
+        except Exception:
+            tajweed_report = None
     async def _after_complete():
+        # لو الحساب اتحذف أو اتسجل من جديد بعد الإتمام، اللوج
+        # والإشعار ما يتكتبوش على الحساب الجديد بنفس البريد.
+        still = await db.users.find_one(
+            {"_id": user["_id"]}, {"user_id": 1, "deleting": 1})
+        if (not still or still.get("deleting")
+                or int(still.get("user_id") or 0) != int(user.get("user_id") or 0)):
+            return
         await log_event(user["_id"], "reading", gems=awarded,
                         surah=pos["surah"], ayah=pos["ayah"],
-                        duration_ms=duration_ms,
+                        duration_ms=duration_ms, engine=engine,
+                        tajweed_score=(tajweed_ayah or {}).get("score"),
                         started_at=now() - timedelta(milliseconds=duration_ms))
         # قاعدة أحمد: جزء كامل (10,000 حرف/جوهرة) في أقل من ربع ساعة
         # = سكربت. إشعار للأدمن بس، مرة كل ربع ساعة لكل مستخدم.
@@ -1995,6 +2255,8 @@ async def reading_complete(body: CompleteIn, user: dict = Depends(current_user))
     level, _ = level_of(fresh.get("total_gems", 0), settings, fresh.get("level_bonus", 0))
     return {"awarded": awarded, "gems": fresh.get("gems", 0),
             "total_gems": fresh.get("total_gems", 0), "level": level, "next": nxt,
+            "engine": engine,
+            "tajweed_report": tajweed_report or tajweed_report_view(fresh),
             "next_nonce": next_nonce,
             "next_letters": ayah_info(nxt["surah"], nxt["ayah"])["letters"]}
 
@@ -2103,6 +2365,8 @@ async def public_withdrawals(user: dict = Depends(current_user)):
         {"display_name": 1, "name": 1, "username": 1}).to_list(50)}
     items = []
     for w in rows:
+        if w["username"] not in users:
+            continue  # سحب يتيم لحساب محذوف لا يظهر
         item = withdrawal_view(w, settings)
         item.pop("username", None)
         item["display_name"] = display_name_of(users.get(w["username"], {"username": w["username"]}))
@@ -2137,9 +2401,11 @@ async def leaderboard(period: str = Query("daily"), user: dict = Depends(current
         {"$lookup": {"from": "users", "localField": "_id",
                      "foreignField": "_id", "as": "_u",
                      "pipeline": [{"$project": {
-                         "banned": 1, "avatar_updated_at": 1, "google_picture": 1, "display_name": 1, "name": 1, "username": 1,
+                         "banned": 1, "deleting": 1, "avatar_updated_at": 1, "google_picture": 1, "display_name": 1, "name": 1, "username": 1,
                          "total_gems": 1, "level_bonus": 1}}]}},
-        {"$match": {"_u.banned": {"$ne": True}}},
+        {"$match": {"_u.0": {"$exists": True},
+                    "_u.banned": {"$ne": True},
+                    "_u.deleting": {"$ne": True}}},
     ]
     # تجميع واحد فقط (1.0.10): كان طلبين متوازيين ثم ثالثًا متسلسلًا
     # لرتبتي، وكل رحلة لقاعدة البيانات ~240ms فالمجموع ~700ms.
@@ -2325,6 +2591,8 @@ async def poll(user: dict = Depends(current_user)):
         withdraw_availability(user, settings),
         _broadcast_items(user, settings),
         pending_count())
+    # التقرير ما يسافرش مع poll كل كام ثانية؛ رد إتمام الآية
+    # و/api/me بيحدثوه، والحساب مربوط بجهاز واحد.
     return {"me": {**public_user(user, settings), **avail},
             "broadcasts": inbox, "admin_pending_withdrawals": pending}
 
@@ -2539,7 +2807,19 @@ async def admin_ban(username: str, body: BanIn, user: dict = Depends(admin_user)
     target_id = await _resolve_user_id(username)
     if target_id == user["_id"]:
         raise HTTPException(422, "مش هتحظر نفسك يا أدمن")
-    result = await db.users.update_one({"_id": target_id}, {"$set": {"banned": body.banned}})
+    target = await db.users.find_one(
+        {"_id": target_id}, {"is_admin": 1, "email": 1, "deleting": 1})
+    if not target:
+        raise HTTPException(404, "المستخدم ده مش موجود")
+    if target.get("is_admin") or target.get("email") == ADMIN_EMAIL:
+        raise HTTPException(422, "حساب الأدمن ما يتحظرش")
+    if target.get("deleting"):
+        raise HTTPException(
+            409, "الحساب ده في نص حذف، كمّل الحذف من تفاصيل المستخدم")
+    result = await db.users.update_one(
+        {"_id": target_id, "is_admin": {"$ne": True},
+         "deleting": {"$ne": True}},
+        {"$set": {"banned": body.banned}})
     if result.matched_count == 0:
         raise HTTPException(404, "المستخدم ده مش موجود")
     await _notify(target_id,
@@ -2549,6 +2829,145 @@ async def admin_ban(username: str, body: BanIn, user: dict = Depends(admin_user)
                   "تم فك الحظر عن حسابك، تقدر تكمل قراءتك دلوقتي.",
                   "admin_ban")
     return {"ok": True, "username": target_id, "banned": body.banned}
+
+
+async def _delete_user_related_data(target_id: str) -> dict:
+    """يمسح كل بيانات مستخدم من المجموعات المرتبطة ويرجع أعدادها.
+
+    الترتيب والإثباتات مش مخزنين لوحدهم: الترتيب من ledger وusers،
+    وإثباتات السحب من withdrawals وusers، فحذف المصدر يشيلهم.
+    الإذاعة العامة اللي عملها مشرف محذوف تفضل للناس بس من غير
+    بريده؛ الرسائل الخاصة والإشعارات الموجهة أو اللي عنه تتمسح.
+    """
+    counts = {}
+
+    async def delete_many(name, coll, query):
+        result = await coll.delete_many(query)
+        counts[name] = counts.get(name, 0) + int(result.deleted_count or 0)
+
+    async def update_many(name, coll, query, update):
+        result = await coll.update_many(query, update)
+        counts[name] = counts.get(name, 0) + int(result.modified_count or 0)
+
+    broadcast_query = {"$or": [
+        {"target_username": target_id},
+        {"about_username": target_id},
+        {"created_by": target_id, "kind": "private_message"},
+    ]}
+    broadcast_ids = []
+    async for row in db.broadcasts.find(broadcast_query, {"_id": 1}):
+        broadcast_ids.append(str(row["_id"]))
+    read_query = {"$or": [{"username": target_id}]}
+    if broadcast_ids:
+        read_query["$or"].append({"broadcast_id": {"$in": broadcast_ids}})
+    await delete_many("broadcast_reads", db.broadcast_reads, read_query)
+    await delete_many("broadcasts", db.broadcasts, broadcast_query)
+    await update_many(
+        "broadcasts_anonymized", db.broadcasts,
+        {"created_by": target_id}, {"$set": {"created_by": ""}})
+    await delete_many("ledger", db.ledger, {"username": target_id})
+    await update_many(
+        "ledger_anonymized", db.ledger,
+        {"by": target_id}, {"$set": {"by": ""}})
+    withdrawal_ids = []
+    async for row in db.withdrawals.find(
+            {"username": target_id}, {"_id": 1}):
+        withdrawal_ids.append(str(row["_id"]))
+    counts["_withdrawal_ids"] = withdrawal_ids
+    await delete_many(
+        "withdrawals", db.withdrawals, {"username": target_id})
+    await update_many(
+        "withdrawals_anonymized", db.withdrawals,
+        {"decided_by": target_id}, {"$set": {"decided_by": None}})
+    await delete_many("user_log", db.user_log, {"username": target_id})
+    await update_many(
+        "user_log_anonymized", db.user_log,
+        {"by": target_id}, {"$set": {"by": ""}})
+    await delete_many(
+        "recaptcha_sessions", db.recaptcha_sessions,
+        {"owner": target_id})
+    await delete_many(
+        "turnstile_sessions", db.turnstile_sessions,
+        {"owner": target_id})
+    return counts
+
+
+@app.post("/api/admin/users/{username}/delete-user")
+async def admin_delete_user(username: str, body: DeleteUserIn,
+                            user: dict = Depends(admin_user)):
+    """حذف مستخدم نهائيًا من الأدمن الحقيقي بس (أحمد 1.0.70).
+
+    البحث بالبريد موجود في قائمة المستخدمين؛ هنا تأكيد البريد وID
+    المتوقعين يمنعوا حذف حساب اتغير أو اتسجل من جديد بالغلط.
+    الحذف يشيل الحساب والجواهر والسحب واللوج والإشعارات وربط
+    الجهاز، فيقدر يسجل حسابًا جديدًا على نفس الجهاز. المستخدم
+    نفسه ما عندوش حذف ذاتي، فما يقدرش يعمل حسابات متعددة.
+    رقم ID المحذوف ما يتعادش استخدامه: العداد يكمل ويسيب فجوة.
+    """
+    if not user.get("is_admin"):
+        raise HTTPException(403, "حذف المستخدم للأدمن بس")
+    confirm_email = body.confirm_email.strip().lower()
+    target_id = await _resolve_user_id(username)
+    if target_id != confirm_email or "@" not in target_id:
+        raise HTTPException(422, "تأكيد البريد مش مطابق للمستخدم")
+    if target_id == user["_id"] or target_id == ADMIN_EMAIL:
+        raise HTTPException(422, "مش هتحذف حساب الأدمن")
+
+    async with _account_mutation_lock:
+        target = await db.users.find_one({"_id": target_id})
+        if target:
+            if target.get("is_admin") or target.get("email") == ADMIN_EMAIL:
+                raise HTTPException(422, "مش هتحذف حساب الأدمن")
+            if int(target.get("user_id") or 0) != body.expected_user_id:
+                raise HTTPException(
+                    409, "الحساب ده اتغير، حدّث القائمة وحاول تاني")
+            # العداد ما يرجعش لورا حتى لو المحذوف كان آخر ID.
+            await db.counters.update_one(
+                {"_id": "user_seq"},
+                {"$max": {"seq": body.expected_user_id}}, upsert=True)
+            # حجز الحذف أولًا: الحساب يتحظر ويتفك ربط جهازه ومفتاحه
+            # فورًا، فأي طلب جديد منه يقف قبل مسح باقي البيانات.
+            claimed = await db.users.update_one(
+                {"_id": target_id, "user_id": body.expected_user_id,
+                 "is_admin": {"$ne": True}},
+                {"$set": {"banned": True, "deleting": True,
+                          "bound_device": "", "device_ids": []},
+                 "$unset": {"device_public_key": ""}})
+            if claimed.matched_count == 0:
+                raise HTTPException(
+                    409, "الحساب ده اتغير، حدّث القائمة وحاول تاني")
+        counts = await _delete_user_related_data(target_id)
+        deleted_user = 0
+        if target:
+            result = await db.users.delete_one(
+                {"_id": target_id, "user_id": body.expected_user_id,
+                 "deleting": True})
+            deleted_user = int(result.deleted_count or 0)
+            if deleted_user == 0:
+                raise HTTPException(
+                    409, "الحذف ما كملش، حدّث القائمة وحاول تاني")
+            # مسحة أخيرة لأي كتابة كانت شغالة لحظة الحذف. قفل
+            # التسجيل يمنع حسابًا جديدًا بنفس البريد أثناء المسحة.
+            final_counts = await _delete_user_related_data(target_id)
+            for key, value in final_counts.items():
+                if key == "_withdrawal_ids":
+                    counts[key] = list(dict.fromkeys(
+                        counts.get(key, []) + value))
+                else:
+                    counts[key] = counts.get(key, 0) + value
+        deleted_withdrawal_ids = counts.pop("_withdrawal_ids", [])
+        _device_key_cache.pop(target_id, None)
+        _lb_cache.clear()
+        return {
+            "ok": True,
+            "deleted_email": target_id,
+            "deleted_user_id": body.expected_user_id,
+            "already_deleted": target is None,
+            "device_released": True,
+            "id_reused": False,
+            "deleted_withdrawal_ids": deleted_withdrawal_ids,
+            "deleted_counts": {**counts, "users": deleted_user},
+        }
 
 
 @app.post("/api/admin/users/{username}/gems")
@@ -3246,6 +3665,9 @@ async def admin_put_settings(body: dict, user: dict = Depends(admin_user)):
     for key, value in incoming.items():
         if key not in DEFAULT_SETTINGS:
             continue
+        if key == "max_accounts_per_device" and not user.get("is_admin"):
+            raise HTTPException(
+                403, "حد الحسابات على الجهاز للأدمن بس")
         if key == "scheduled_tasks":
             if not isinstance(value, list) or len(value) > 50:
                 raise HTTPException(
@@ -3303,7 +3725,7 @@ async def admin_put_settings(body: dict, user: dict = Depends(admin_user)):
 
 
 # ---------------- بنر Monetag الثابت في التطبيق ----------------
-# منطقة In-Page Push (Banner) من متغير البيئة MONETAG_BANNER_ZONE.
+# منطقة In-Page Push (Banner) الوحيدة: 12548928.
 # كود JS الحرفي من Monetag يتحط هنا بس عند وصوله؛ لا اختراع أكواد.
 MONETAG_BANNER_ZONE = os.environ.get("MONETAG_BANNER_ZONE", "").strip()
 MONETAG_BANNER_SCRIPT = (
@@ -3508,11 +3930,9 @@ async def download_app(request: Request):
                   if not v or now_ts - v[-1] >= 3600]:
             del _download_hits[k]
     from fastapi.responses import RedirectResponse
-    apk_url = os.environ.get("APK_DOWNLOAD_URL", "").strip()
-    if not apk_url:
-        raise HTTPException(404, "رابط تحميل التطبيق لسه ما اتظبطش (APK_DOWNLOAD_URL)")
-    return RedirectResponse(apk_url, status_code=302,
-                            headers={"Cache-Control": "no-store"})
+    return RedirectResponse(
+        f"https://your-server.example.com/download",
+        status_code=302, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/privacy")
