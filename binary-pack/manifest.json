@@ -1,612 +1,1017 @@
 [
  {
+  "path": "android/app/src/main/assets/tilawa-bundled/lite.onnx",
+  "size": 24869045,
+  "sha256": "532f6195f75e4801ce4f99797de891debc5dc6bde27d9cfc4d9a8ab87409533a",
+  "parts": [
+   "android/app/src/main/assets/tilawa-bundled/lite.onnx.b64.00",
+   "android/app/src/main/assets/tilawa-bundled/lite.onnx.b64.01",
+   "android/app/src/main/assets/tilawa-bundled/lite.onnx.b64.02",
+   "android/app/src/main/assets/tilawa-bundled/lite.onnx.b64.03",
+   "android/app/src/main/assets/tilawa-bundled/lite.onnx.b64.04",
+   "android/app/src/main/assets/tilawa-bundled/lite.onnx.b64.05",
+   "android/app/src/main/assets/tilawa-bundled/lite.onnx.b64.06",
+   "android/app/src/main/assets/tilawa-bundled/lite.onnx.b64.07",
+   "android/app/src/main/assets/tilawa-bundled/lite.onnx.b64.08",
+   "android/app/src/main/assets/tilawa-bundled/lite.onnx.b64.09",
+   "android/app/src/main/assets/tilawa-bundled/lite.onnx.b64.10",
+   "android/app/src/main/assets/tilawa-bundled/lite.onnx.b64.11"
+  ]
+ },
+ {
+  "path": "android/app/src/main/assets/tilawa-bundled/microscope.onnx",
+  "size": 2293351,
+  "sha256": "419d9d508b8898e015043e64611961d63cbcee956f963f965b62f63827058013",
+  "parts": [
+   "android/app/src/main/assets/tilawa-bundled/microscope.onnx.b64.00",
+   "android/app/src/main/assets/tilawa-bundled/microscope.onnx.b64.01"
+  ]
+ },
+ {
+  "path": "android/app/src/main/assets/tilawa-bundled/ref-v3.json",
+  "size": 8517268,
+  "sha256": "9e9cdfa8e6cf394306b0980d9a0db33040aa187fbb1ad2c797271eaf555ed077",
+  "parts": [
+   "android/app/src/main/assets/tilawa-bundled/ref-v3.json.b64.00",
+   "android/app/src/main/assets/tilawa-bundled/ref-v3.json.b64.01",
+   "android/app/src/main/assets/tilawa-bundled/ref-v3.json.b64.02",
+   "android/app/src/main/assets/tilawa-bundled/ref-v3.json.b64.03"
+  ]
+ },
+ {
   "path": "android/app/src/main/res/drawable-nodpi/frame_blue.png",
   "size": 171308,
-  "sha256": "8987e66dce714721854db414ca463a0d123aa765ee90df1e908c88e5c900ac8f"
+  "sha256": "8987e66dce714721854db414ca463a0d123aa765ee90df1e908c88e5c900ac8f",
+  "parts": [
+   "android/app/src/main/res/drawable-nodpi/frame_blue.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/drawable-nodpi/frame_bronze.png",
   "size": 203990,
-  "sha256": "dec001f1b06de5b1efd5e12318cb1359658777ddc8595f63b8e7633a1660929a"
+  "sha256": "dec001f1b06de5b1efd5e12318cb1359658777ddc8595f63b8e7633a1660929a",
+  "parts": [
+   "android/app/src/main/res/drawable-nodpi/frame_bronze.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/drawable-nodpi/frame_gold.png",
   "size": 316173,
-  "sha256": "a27b159cfc121fc963d8a1b002987ba39a48cdc7a96bc6fe1a2ce539378b4338"
+  "sha256": "a27b159cfc121fc963d8a1b002987ba39a48cdc7a96bc6fe1a2ce539378b4338",
+  "parts": [
+   "android/app/src/main/res/drawable-nodpi/frame_gold.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/drawable-nodpi/frame_orange.png",
   "size": 169355,
-  "sha256": "90e29a56310eb208c1de376c076b12e9870e03bdd958dd8cd8f8d301bc7cbc40"
+  "sha256": "90e29a56310eb208c1de376c076b12e9870e03bdd958dd8cd8f8d301bc7cbc40",
+  "parts": [
+   "android/app/src/main/res/drawable-nodpi/frame_orange.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/drawable-nodpi/frame_pink.png",
   "size": 170498,
-  "sha256": "617ffa23c467b1cca6e18543e0e030c559cb68101cca9e150aab2fc4adb6e0b9"
+  "sha256": "617ffa23c467b1cca6e18543e0e030c559cb68101cca9e150aab2fc4adb6e0b9",
+  "parts": [
+   "android/app/src/main/res/drawable-nodpi/frame_pink.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/drawable-nodpi/frame_purple.png",
   "size": 170982,
-  "sha256": "f1871ee272170f005ac39332aae2549ea7174c978bd021ee089718d0d50c2c73"
+  "sha256": "f1871ee272170f005ac39332aae2549ea7174c978bd021ee089718d0d50c2c73",
+  "parts": [
+   "android/app/src/main/res/drawable-nodpi/frame_purple.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/drawable-nodpi/frame_silver.png",
   "size": 200655,
-  "sha256": "964f9bce2fc57040efa059634e5b313df240606352a562d8680930379d74821e"
+  "sha256": "964f9bce2fc57040efa059634e5b313df240606352a562d8680930379d74821e",
+  "parts": [
+   "android/app/src/main/res/drawable-nodpi/frame_silver.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/drawable-nodpi/frame_teal.png",
   "size": 170816,
-  "sha256": "c37ed15a919bef31f6d55ddacc38bc955cdfd8b5de033f755c027ab94fd52950"
+  "sha256": "c37ed15a919bef31f6d55ddacc38bc955cdfd8b5de033f755c027ab94fd52950",
+  "parts": [
+   "android/app/src/main/res/drawable-nodpi/frame_teal.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/drawable-nodpi/login_hero.png",
   "size": 765541,
-  "sha256": "0008fa9ff294aac0b493d780c01f58284c46a8eb241d123eb90cbd6c1a7f7649"
+  "sha256": "0008fa9ff294aac0b493d780c01f58284c46a8eb241d123eb90cbd6c1a7f7649",
+  "parts": [
+   "android/app/src/main/res/drawable-nodpi/login_hero.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/drawable-nodpi/vodafone_cash.png",
   "size": 78414,
-  "sha256": "8f2ea331293c17e97b8ca74e11489c7b04b4bdf011fd7a5ed7bb7466d5e59b09"
+  "sha256": "8f2ea331293c17e97b8ca74e11489c7b04b4bdf011fd7a5ed7bb7466d5e59b09",
+  "parts": [
+   "android/app/src/main/res/drawable-nodpi/vodafone_cash.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/font/amiri_quran.ttf",
   "size": 136920,
-  "sha256": "e2a47644762d16bdfb6d33e0d8db8c6ff30beae84150ef5a705316bbd829455c"
+  "sha256": "e2a47644762d16bdfb6d33e0d8db8c6ff30beae84150ef5a705316bbd829455c",
+  "parts": [
+   "android/app/src/main/res/font/amiri_quran.ttf.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/font/aref_ruqaa.ttf",
   "size": 110696,
-  "sha256": "ceb786d83ba92f35e96efcd8623c2858d288e0c543c8761ba35b1020989464f9"
+  "sha256": "ceb786d83ba92f35e96efcd8623c2858d288e0c543c8761ba35b1020989464f9",
+  "parts": [
+   "android/app/src/main/res/font/aref_ruqaa.ttf.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/font/harmattan.ttf",
   "size": 573500,
-  "sha256": "5fbaafc51ad21663729b168afaff5f28d3e3087f1fc736ada32d7cd99674c0e0"
+  "sha256": "5fbaafc51ad21663729b168afaff5f28d3e3087f1fc736ada32d7cd99674c0e0",
+  "parts": [
+   "android/app/src/main/res/font/harmattan.ttf.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/font/lateef.ttf",
   "size": 241092,
-  "sha256": "fcbd9e0227a4d7238880defa5fd74c012d69351150709e559a8577446145c2fc"
+  "sha256": "fcbd9e0227a4d7238880defa5fd74c012d69351150709e559a8577446145c2fc",
+  "parts": [
+   "android/app/src/main/res/font/lateef.ttf.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/font/noto_naskh_bold.ttf",
   "size": 181192,
-  "sha256": "b5cbcb561b4b540ff11d7b6934577dbbbbb9e1d152d47f6f31f19176d58ff39c"
+  "sha256": "b5cbcb561b4b540ff11d7b6934577dbbbbb9e1d152d47f6f31f19176d58ff39c",
+  "parts": [
+   "android/app/src/main/res/font/noto_naskh_bold.ttf.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/font/noto_naskh_regular.ttf",
   "size": 307592,
-  "sha256": "67b5a525a661b607971fbd3f96a81b89d3a768e74534fca84f18ac97e6fab72f"
+  "sha256": "67b5a525a661b607971fbd3f96a81b89d3a768e74534fca84f18ac97e6fab72f",
+  "parts": [
+   "android/app/src/main/res/font/noto_naskh_regular.ttf.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/font/noto_naskh_semibold.ttf",
   "size": 183204,
-  "sha256": "705edbf1f6d19d86513e770e16ac6c0a4ef43d45e2cf11247ca5095fb106bd59"
+  "sha256": "705edbf1f6d19d86513e770e16ac6c0a4ef43d45e2cf11247ca5095fb106bd59",
+  "parts": [
+   "android/app/src/main/res/font/noto_naskh_semibold.ttf.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/font/plex_arabic_bold.ttf",
   "size": 246992,
-  "sha256": "691e0c891a38637ae6bbdb69700f8042cb0724a137bee615068ffdb92244f61f"
+  "sha256": "691e0c891a38637ae6bbdb69700f8042cb0724a137bee615068ffdb92244f61f",
+  "parts": [
+   "android/app/src/main/res/font/plex_arabic_bold.ttf.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/font/plex_arabic_medium.ttf",
   "size": 242100,
-  "sha256": "b8363ab9f733dfa4f8e96b8b2102c24b5cf4110fb96d1d3d9a9412f6fb49cf74"
+  "sha256": "b8363ab9f733dfa4f8e96b8b2102c24b5cf4110fb96d1d3d9a9412f6fb49cf74",
+  "parts": [
+   "android/app/src/main/res/font/plex_arabic_medium.ttf.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/font/plex_arabic_regular.ttf",
   "size": 235924,
-  "sha256": "6f611412270a132bbac838da9259d4c68569b4175f3b3b8fa3fa36a30b56dab9"
+  "sha256": "6f611412270a132bbac838da9259d4c68569b4175f3b3b8fa3fa36a30b56dab9",
+  "parts": [
+   "android/app/src/main/res/font/plex_arabic_regular.ttf.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/font/plex_arabic_semibold.ttf",
   "size": 244616,
-  "sha256": "597bd5502e5997be4414e4c9c88834b30ff3784250c84f20bce2b20e53ebd467"
+  "sha256": "597bd5502e5997be4414e4c9c88834b30ff3784250c84f20bce2b20e53ebd467",
+  "parts": [
+   "android/app/src/main/res/font/plex_arabic_semibold.ttf.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/font/scheherazade_new.ttf",
   "size": 331504,
-  "sha256": "794bac8dc9e83d1d620bc471ea694f5f31d0965ce8006490a79dfc51a2d283b3"
+  "sha256": "794bac8dc9e83d1d620bc471ea694f5f31d0965ce8006490a79dfc51a2d283b3",
+  "parts": [
+   "android/app/src/main/res/font/scheherazade_new.ttf.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/font/uthmanic_hafs.ttf",
   "size": 242368,
-  "sha256": "a0636e68e375af9552470d67773936f54d536e6586ce2608311b2fe7f9cbec3a"
+  "sha256": "a0636e68e375af9552470d67773936f54d536e6586ce2608311b2fe7f9cbec3a",
+  "parts": [
+   "android/app/src/main/res/font/uthmanic_hafs.ttf.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/mipmap-hdpi/ic_launcher.png",
   "size": 11840,
-  "sha256": "e779d0946bd19104b35f361c5741c0fa1f9cd4c927245cd92c38b6ea3a39818b"
+  "sha256": "e779d0946bd19104b35f361c5741c0fa1f9cd4c927245cd92c38b6ea3a39818b",
+  "parts": [
+   "android/app/src/main/res/mipmap-hdpi/ic_launcher.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/mipmap-hdpi/ic_launcher_foreground.png",
   "size": 47315,
-  "sha256": "5cded10848f4ba1cb1304c75a5f46a18e566faefbe70d164270e882bd6f2f14e"
+  "sha256": "5cded10848f4ba1cb1304c75a5f46a18e566faefbe70d164270e882bd6f2f14e",
+  "parts": [
+   "android/app/src/main/res/mipmap-hdpi/ic_launcher_foreground.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/mipmap-hdpi/ic_launcher_round.png",
   "size": 13970,
-  "sha256": "1eb99edefecbffbb47c824d8d2816b27549933f92e7cf4451cfcc39307afa8af"
+  "sha256": "1eb99edefecbffbb47c824d8d2816b27549933f92e7cf4451cfcc39307afa8af",
+  "parts": [
+   "android/app/src/main/res/mipmap-hdpi/ic_launcher_round.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/mipmap-mdpi/ic_launcher.png",
   "size": 5773,
-  "sha256": "eaa30efc32004ff2b160723aec267814267f4025d9bb8b94c95ca92cfae80857"
+  "sha256": "eaa30efc32004ff2b160723aec267814267f4025d9bb8b94c95ca92cfae80857",
+  "parts": [
+   "android/app/src/main/res/mipmap-mdpi/ic_launcher.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/mipmap-mdpi/ic_launcher_foreground.png",
   "size": 22701,
-  "sha256": "4a70bcf4ed0d0c2f7deb57d1f0969b3c92e602a750f715efed144c75e8449f87"
+  "sha256": "4a70bcf4ed0d0c2f7deb57d1f0969b3c92e602a750f715efed144c75e8449f87",
+  "parts": [
+   "android/app/src/main/res/mipmap-mdpi/ic_launcher_foreground.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/mipmap-mdpi/ic_launcher_round.png",
   "size": 6834,
-  "sha256": "35009306a49bb1b6fb92485215001ce5ec3fd91cde74d1a61b675527a76cf816"
+  "sha256": "35009306a49bb1b6fb92485215001ce5ec3fd91cde74d1a61b675527a76cf816",
+  "parts": [
+   "android/app/src/main/res/mipmap-mdpi/ic_launcher_round.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/mipmap-xhdpi/ic_launcher.png",
   "size": 20317,
-  "sha256": "9ca29288490525e7aba24de11ec9453cbcbf5bf46d3c354f10e9e1e8b8e1d2f2"
+  "sha256": "9ca29288490525e7aba24de11ec9453cbcbf5bf46d3c354f10e9e1e8b8e1d2f2",
+  "parts": [
+   "android/app/src/main/res/mipmap-xhdpi/ic_launcher.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/mipmap-xhdpi/ic_launcher_foreground.png",
   "size": 78784,
-  "sha256": "e8c8f08113967744c08ef16c514fae7e7561915ec7c8fb67a7588caff4becc0d"
+  "sha256": "e8c8f08113967744c08ef16c514fae7e7561915ec7c8fb67a7588caff4becc0d",
+  "parts": [
+   "android/app/src/main/res/mipmap-xhdpi/ic_launcher_foreground.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/mipmap-xhdpi/ic_launcher_round.png",
   "size": 23821,
-  "sha256": "a14e4cc9f7cb5d9953724f82bce8488eee795375cd8a5cb35e89d3c7695d8e11"
+  "sha256": "a14e4cc9f7cb5d9953724f82bce8488eee795375cd8a5cb35e89d3c7695d8e11",
+  "parts": [
+   "android/app/src/main/res/mipmap-xhdpi/ic_launcher_round.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png",
   "size": 42976,
-  "sha256": "405840c2a65d897b5a4a214e38ddbaf776a336c85d92223d48464f26aabfa47e"
+  "sha256": "405840c2a65d897b5a4a214e38ddbaf776a336c85d92223d48464f26aabfa47e",
+  "parts": [
+   "android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/mipmap-xxhdpi/ic_launcher_foreground.png",
   "size": 162367,
-  "sha256": "b93d75fad65fd2f2d0266f5f6652a94aa0b80b12597112ba68b00b709eead8ca"
+  "sha256": "b93d75fad65fd2f2d0266f5f6652a94aa0b80b12597112ba68b00b709eead8ca",
+  "parts": [
+   "android/app/src/main/res/mipmap-xxhdpi/ic_launcher_foreground.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png",
   "size": 49960,
-  "sha256": "be76d08a8d5eb8ff9984c2cdfa1e27629db337981e6ef01ca414e41bac1e83d5"
+  "sha256": "be76d08a8d5eb8ff9984c2cdfa1e27629db337981e6ef01ca414e41bac1e83d5",
+  "parts": [
+   "android/app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png",
   "size": 72924,
-  "sha256": "8fc3053ce28a380b826f4760430898f597b79259a80d22b34d7a54d9849de6d3"
+  "sha256": "8fc3053ce28a380b826f4760430898f597b79259a80d22b34d7a54d9849de6d3",
+  "parts": [
+   "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png",
   "size": 269363,
-  "sha256": "e9d7ec4c00b3fa4ee96451664ef06e9a2bdf7367fa085041dda1b3a2d5a52d1d"
+  "sha256": "e9d7ec4c00b3fa4ee96451664ef06e9a2bdf7367fa085041dda1b3a2d5a52d1d",
+  "parts": [
+   "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png.b64"
+  ]
  },
  {
   "path": "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png",
   "size": 84146,
-  "sha256": "310325bead1d989e61faabf689ed18b5127f0ab5f0121a2305125859f1186402"
+  "sha256": "310325bead1d989e61faabf689ed18b5127f0ab5f0121a2305125859f1186402",
+  "parts": [
+   "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png.b64"
+  ]
  },
  {
   "path": "android/gradle/wrapper/gradle-wrapper.jar",
   "size": 43504,
-  "sha256": "498495120a03b9a6ab5d155f5de3c8f0d986a449153702fb80fc80e134484f17"
+  "sha256": "498495120a03b9a6ab5d155f5de3c8f0d986a449153702fb80fc80e134484f17",
+  "parts": [
+   "android/gradle/wrapper/gradle-wrapper.jar.b64"
+  ]
  },
  {
   "path": "assets/frames/frame-blue.png",
   "size": 311229,
-  "sha256": "9594a3e5b274314a1fa4ad3851b9225b4dda276cc1ed5ddc0d8602cc1992a369"
+  "sha256": "9594a3e5b274314a1fa4ad3851b9225b4dda276cc1ed5ddc0d8602cc1992a369",
+  "parts": [
+   "assets/frames/frame-blue.png.b64"
+  ]
  },
  {
   "path": "assets/frames/frame-blue.webp",
   "size": 35910,
-  "sha256": "67c4650081e96c421d7f7848df67b140f19f58bbe245020c5aebe07dbd33fb8d"
+  "sha256": "67c4650081e96c421d7f7848df67b140f19f58bbe245020c5aebe07dbd33fb8d",
+  "parts": [
+   "assets/frames/frame-blue.webp.b64"
+  ]
  },
  {
   "path": "assets/frames/frame-bronze.png",
   "size": 369291,
-  "sha256": "f3a2aec57e968ed3420730672093e12c1744218e645ec0a8b72dae7747e33c76"
+  "sha256": "f3a2aec57e968ed3420730672093e12c1744218e645ec0a8b72dae7747e33c76",
+  "parts": [
+   "assets/frames/frame-bronze.png.b64"
+  ]
  },
  {
   "path": "assets/frames/frame-bronze.webp",
   "size": 39804,
-  "sha256": "553fb82a5e6944821b3199ce55d757002b2038ca15fff9c376bc25c46a9c4bae"
+  "sha256": "553fb82a5e6944821b3199ce55d757002b2038ca15fff9c376bc25c46a9c4bae",
+  "parts": [
+   "assets/frames/frame-bronze.webp.b64"
+  ]
  },
  {
   "path": "assets/frames/frame-gold.png",
   "size": 584871,
-  "sha256": "6003aa0d6cc5a703f076d07887252f949ef0d4b4ebe3436c3c157bbc4b45be16"
+  "sha256": "6003aa0d6cc5a703f076d07887252f949ef0d4b4ebe3436c3c157bbc4b45be16",
+  "parts": [
+   "assets/frames/frame-gold.png.b64"
+  ]
  },
  {
   "path": "assets/frames/frame-gold.webp",
   "size": 67014,
-  "sha256": "cb81c275394772e90e463e6ea4241d1d6acb1f6e3fc4484bf1e4ad841840a5bd"
+  "sha256": "cb81c275394772e90e463e6ea4241d1d6acb1f6e3fc4484bf1e4ad841840a5bd",
+  "parts": [
+   "assets/frames/frame-gold.webp.b64"
+  ]
  },
  {
   "path": "assets/frames/frame-orange.png",
   "size": 310893,
-  "sha256": "b883d98b3d73b6edc7219e5ad14c487fac0bcedb6cad4383cf82db54199107bb"
+  "sha256": "b883d98b3d73b6edc7219e5ad14c487fac0bcedb6cad4383cf82db54199107bb",
+  "parts": [
+   "assets/frames/frame-orange.png.b64"
+  ]
  },
  {
   "path": "assets/frames/frame-orange.webp",
   "size": 33930,
-  "sha256": "612ea76ef372f7d8e916130704e675000e543d85c3d990fdc748bd22fa9fa8f2"
+  "sha256": "612ea76ef372f7d8e916130704e675000e543d85c3d990fdc748bd22fa9fa8f2",
+  "parts": [
+   "assets/frames/frame-orange.webp.b64"
+  ]
  },
  {
   "path": "assets/frames/frame-pink.png",
   "size": 310895,
-  "sha256": "0866aa980b92e4698d22fa1651a1d279e10382a4c5e2afc4609cf69a30a35322"
+  "sha256": "0866aa980b92e4698d22fa1651a1d279e10382a4c5e2afc4609cf69a30a35322",
+  "parts": [
+   "assets/frames/frame-pink.png.b64"
+  ]
  },
  {
   "path": "assets/frames/frame-pink.webp",
   "size": 35096,
-  "sha256": "cdfa027a0046bc19c64bb19d67b462e984e045d608249c5b9f6da7fe35858c0e"
+  "sha256": "cdfa027a0046bc19c64bb19d67b462e984e045d608249c5b9f6da7fe35858c0e",
+  "parts": [
+   "assets/frames/frame-pink.webp.b64"
+  ]
  },
  {
   "path": "assets/frames/frame-purple.png",
   "size": 311419,
-  "sha256": "53bd1cec4f8203df969c6d165c015cbaa1aa913edac385572af1a44165401d81"
+  "sha256": "53bd1cec4f8203df969c6d165c015cbaa1aa913edac385572af1a44165401d81",
+  "parts": [
+   "assets/frames/frame-purple.png.b64"
+  ]
  },
  {
   "path": "assets/frames/frame-purple.webp",
   "size": 35304,
-  "sha256": "5d0f8ba8c944e369ee2443c64a174668b84ef58d2d1b685e3c45fc26eb6028fb"
+  "sha256": "5d0f8ba8c944e369ee2443c64a174668b84ef58d2d1b685e3c45fc26eb6028fb",
+  "parts": [
+   "assets/frames/frame-purple.webp.b64"
+  ]
  },
  {
   "path": "assets/frames/frame-silver.png",
   "size": 352117,
-  "sha256": "cba76d19edbac7011256723205cc8addd8d8f285c622189df900c5232a029e70"
+  "sha256": "cba76d19edbac7011256723205cc8addd8d8f285c622189df900c5232a029e70",
+  "parts": [
+   "assets/frames/frame-silver.png.b64"
+  ]
  },
  {
   "path": "assets/frames/frame-silver.webp",
   "size": 40504,
-  "sha256": "927bd1db14ffdc940e5b4bacb5b3d9b6795639bf509bff3fe2fdbdd413ad5645"
+  "sha256": "927bd1db14ffdc940e5b4bacb5b3d9b6795639bf509bff3fe2fdbdd413ad5645",
+  "parts": [
+   "assets/frames/frame-silver.webp.b64"
+  ]
  },
  {
   "path": "assets/frames/frame-teal.png",
   "size": 311784,
-  "sha256": "f8e16b84edd26a117f15cd3a90d6cb1d8d9b2c4a56309393e3f92e89423d7f72"
+  "sha256": "f8e16b84edd26a117f15cd3a90d6cb1d8d9b2c4a56309393e3f92e89423d7f72",
+  "parts": [
+   "assets/frames/frame-teal.png.b64"
+  ]
  },
  {
   "path": "assets/frames/frame-teal.webp",
   "size": 35596,
-  "sha256": "de128c5e43a03542fe397226809e99b282e119b4f1417a5406d76256ab3662b5"
+  "sha256": "de128c5e43a03542fe397226809e99b282e119b4f1417a5406d76256ab3662b5",
+  "parts": [
+   "assets/frames/frame-teal.webp.b64"
+  ]
  },
  {
   "path": "assets/icon-1.0.14.png",
   "size": 434134,
-  "sha256": "20f7fdce29be1e38042a6752f19b6675cdff3f3f536f7b7e6e4ec9f59111e2c8"
+  "sha256": "20f7fdce29be1e38042a6752f19b6675cdff3f3f536f7b7e6e4ec9f59111e2c8",
+  "parts": [
+   "assets/icon-1.0.14.png.b64"
+  ]
  },
  {
   "path": "assets/icon-ahmed-source.png",
   "size": 349361,
-  "sha256": "c8dc894a80d0dc173120dfbc43545d08b111336edd350da2b384def622efcbf9"
+  "sha256": "c8dc894a80d0dc173120dfbc43545d08b111336edd350da2b384def622efcbf9",
+  "parts": [
+   "assets/icon-ahmed-source.png.b64"
+  ]
  },
  {
   "path": "assets/icon-foreground.png",
   "size": 207836,
-  "sha256": "ab9099e963ee91f0317dfe47c659d25ec669badd0c70fd5e40876dc6dec6160a"
+  "sha256": "ab9099e963ee91f0317dfe47c659d25ec669badd0c70fd5e40876dc6dec6160a",
+  "parts": [
+   "assets/icon-foreground.png.b64"
+  ]
  },
  {
   "path": "assets/icon.png",
   "size": 308818,
-  "sha256": "83f00c105413e2b8ea365c16e0a1a49cddc1c399e5adf5e4c890c2d114686154"
+  "sha256": "83f00c105413e2b8ea365c16e0a1a49cddc1c399e5adf5e4c890c2d114686154",
+  "parts": [
+   "assets/icon.png.b64"
+  ]
  },
  {
   "path": "assets/store-cover.png",
   "size": 350308,
-  "sha256": "5f35c3ec061138674e4fc0b603a854866b3df881c37b03a9d1163061cd2438d9"
+  "sha256": "5f35c3ec061138674e4fc0b603a854866b3df881c37b03a9d1163061cd2438d9",
+  "parts": [
+   "assets/store-cover.png.b64"
+  ]
  },
  {
   "path": "backend/data/quran.json.gz",
   "size": 287253,
-  "sha256": "074cd4a76a3e63c5076a638bdd92caad1749fdf1e706a2bc4c66b342f6497236"
+  "sha256": "074cd4a76a3e63c5076a638bdd92caad1749fdf1e706a2bc4c66b342f6497236",
+  "parts": [
+   "backend/data/quran.json.gz.b64"
+  ]
  },
  {
   "path": "backend/data/tajweed.json.gz",
   "size": 401370,
-  "sha256": "7e4d11827c62b59b12d744377e7bff4634a721bee0ca90bf86cfb0894cdac32e"
+  "sha256": "7e4d11827c62b59b12d744377e7bff4634a721bee0ca90bf86cfb0894cdac32e",
+  "parts": [
+   "backend/data/tajweed.json.gz.b64"
+  ]
  },
  {
   "path": "backend/static/login-hero.webp",
   "size": 137830,
-  "sha256": "a95e75d7c85376cae639a757efdc5343ab81ce6b7dcaec9495a6fedd9acafd58"
+  "sha256": "a95e75d7c85376cae639a757efdc5343ab81ce6b7dcaec9495a6fedd9acafd58",
+  "parts": [
+   "backend/static/login-hero.webp.b64"
+  ]
  },
  {
   "path": "docs/apkpure/feature-graphic-1024x500.png",
   "size": 273263,
-  "sha256": "9df875db7d838afecff238f79c99961ef23161e93562b3c8fc2a23eee830d4a3"
+  "sha256": "9df875db7d838afecff238f79c99961ef23161e93562b3c8fc2a23eee830d4a3",
+  "parts": [
+   "docs/apkpure/feature-graphic-1024x500.png.b64"
+  ]
  },
  {
   "path": "docs/apkpure/icon-512.png",
   "size": 489310,
-  "sha256": "6d6ceecda35fa7ca7ac94111b2e75d7ac046a633f20281c6f6cd8b2ec05ee73d"
+  "sha256": "6d6ceecda35fa7ca7ac94111b2e75d7ac046a633f20281c6f6cd8b2ec05ee73d",
+  "parts": [
+   "docs/apkpure/icon-512.png.b64"
+  ]
  },
  {
   "path": "docs/apkpure/screenshots/01-reading.png",
   "size": 584651,
-  "sha256": "cefad0762558272cf4697aa0fb03296b3bd73595a385736215f7917ce6bb718a"
+  "sha256": "cefad0762558272cf4697aa0fb03296b3bd73595a385736215f7917ce6bb718a",
+  "parts": [
+   "docs/apkpure/screenshots/01-reading.png.b64"
+  ]
  },
  {
   "path": "docs/apkpure/screenshots/02-mushaf.png",
   "size": 542029,
-  "sha256": "1dcd5b8e994434bee835981d1fa8b634494ea3f345725fc126fa38528fdb7fb3"
+  "sha256": "1dcd5b8e994434bee835981d1fa8b634494ea3f345725fc126fa38528fdb7fb3",
+  "parts": [
+   "docs/apkpure/screenshots/02-mushaf.png.b64"
+  ]
  },
  {
   "path": "docs/apkpure/screenshots/03-profile.png",
   "size": 313061,
-  "sha256": "e04617c6eb106d306af6cf5cb40a836a061ae6e51819b843610cff58c17c7548"
+  "sha256": "e04617c6eb106d306af6cf5cb40a836a061ae6e51819b843610cff58c17c7548",
+  "parts": [
+   "docs/apkpure/screenshots/03-profile.png.b64"
+  ]
  },
  {
   "path": "docs/apkpure/screenshots/04-withdraw.png",
   "size": 152058,
-  "sha256": "88b82faa997e23e454ec9aa987e08675ccca9ca8b2fa59edd7b51f3b171f1376"
+  "sha256": "88b82faa997e23e454ec9aa987e08675ccca9ca8b2fa59edd7b51f3b171f1376",
+  "parts": [
+   "docs/apkpure/screenshots/04-withdraw.png.b64"
+  ]
  },
  {
   "path": "docs/apkpure/screenshots/05-settings.png",
   "size": 248513,
-  "sha256": "968da7789c20417e19247fefa695dde44acff603cb69fbe24a498b1ad4f10450"
+  "sha256": "968da7789c20417e19247fefa695dde44acff603cb69fbe24a498b1ad4f10450",
+  "parts": [
+   "docs/apkpure/screenshots/05-settings.png.b64"
+  ]
  },
  {
   "path": "screenshots/01-auth.png",
   "size": 280938,
-  "sha256": "03fbec484d9f1e744ce547abb4b610ff108d4f7ad474212d6f6b81ade3e6b673"
+  "sha256": "03fbec484d9f1e744ce547abb4b610ff108d4f7ad474212d6f6b81ade3e6b673",
+  "parts": [
+   "screenshots/01-auth.png.b64"
+  ]
  },
  {
   "path": "screenshots/02-reading-idle.png",
   "size": 313049,
-  "sha256": "a985ea621585fafbfbb20975fd7487e4481b4877455599726ce672e3986bb9b4"
+  "sha256": "a985ea621585fafbfbb20975fd7487e4481b4877455599726ce672e3986bb9b4",
+  "parts": [
+   "screenshots/02-reading-idle.png.b64"
+  ]
  },
  {
   "path": "screenshots/03-reading-session.png",
   "size": 318216,
-  "sha256": "925961e1e41bf8ae2158d395cf72ab71d9d56f104c639f7440f26a8dbdc74aec"
+  "sha256": "925961e1e41bf8ae2158d395cf72ab71d9d56f104c639f7440f26a8dbdc74aec",
+  "parts": [
+   "screenshots/03-reading-session.png.b64"
+  ]
  },
  {
   "path": "screenshots/04-wallet.png",
   "size": 248516,
-  "sha256": "f699bacdfaddad41f9db6ca55b4bf519dcf483e1c3e089d0a07faa6b80aae7f0"
+  "sha256": "f699bacdfaddad41f9db6ca55b4bf519dcf483e1c3e089d0a07faa6b80aae7f0",
+  "parts": [
+   "screenshots/04-wallet.png.b64"
+  ]
  },
  {
   "path": "screenshots/05-admin.png",
   "size": 173185,
-  "sha256": "f518c21e403434057c832c036e54eb414b97f3386cc3ebc1ed07e5dbcaa5affa"
+  "sha256": "f518c21e403434057c832c036e54eb414b97f3386cc3ebc1ed07e5dbcaa5affa",
+  "parts": [
+   "screenshots/05-admin.png.b64"
+  ]
  },
  {
   "path": "screenshots/06-reading-dark.png",
   "size": 250398,
-  "sha256": "6eb62411ad802c13926246116ce6de8462d2f3e84701bc338b9106d2ad4e3c74"
+  "sha256": "6eb62411ad802c13926246116ce6de8462d2f3e84701bc338b9106d2ad4e3c74",
+  "parts": [
+   "screenshots/06-reading-dark.png.b64"
+  ]
  },
  {
   "path": "screenshots/07-mushaf-page.png",
   "size": 456559,
-  "sha256": "4678435e7ce381d377ff18e4a0fee02ea5711435cf34610639eb18d9ba4f1e13"
+  "sha256": "4678435e7ce381d377ff18e4a0fee02ea5711435cf34610639eb18d9ba4f1e13",
+  "parts": [
+   "screenshots/07-mushaf-page.png.b64"
+  ]
  },
  {
   "path": "screenshots/08-reading-tajweed.png",
   "size": 434761,
-  "sha256": "98402aeba0f35a431b10e185c171ab38d87a95b541ef44d8d681ca3a490265b8"
+  "sha256": "98402aeba0f35a431b10e185c171ab38d87a95b541ef44d8d681ca3a490265b8",
+  "parts": [
+   "screenshots/08-reading-tajweed.png.b64"
+  ]
  },
  {
   "path": "screenshots/09-gems-flying.png",
   "size": 438503,
-  "sha256": "e5cdc7aff9d8fd6afad8c62dc12e466c880d2bb32f08aebb0e63193308b2fa3b"
+  "sha256": "e5cdc7aff9d8fd6afad8c62dc12e466c880d2bb32f08aebb0e63193308b2fa3b",
+  "parts": [
+   "screenshots/09-gems-flying.png.b64"
+  ]
  },
  {
   "path": "screenshots/10-after-arrival.png",
   "size": 436646,
-  "sha256": "c2c877f08a8544de0d20f665d2cb622482201bc5ef7e2a4fe9d655031434a33d"
+  "sha256": "c2c877f08a8544de0d20f665d2cb622482201bc5ef7e2a4fe9d655031434a33d",
+  "parts": [
+   "screenshots/10-after-arrival.png.b64"
+  ]
  },
  {
   "path": "screenshots/11-mushaf-reference.png",
   "size": 841197,
-  "sha256": "3e094a4eaab26fb0c41da15147b192d4792917e96c7d7a3a361eddc91ac04dac"
+  "sha256": "3e094a4eaab26fb0c41da15147b192d4792917e96c7d7a3a361eddc91ac04dac",
+  "parts": [
+   "screenshots/11-mushaf-reference.png.b64"
+  ]
  },
  {
   "path": "screenshots/12-engine-550.png",
   "size": 389368,
-  "sha256": "e65e5f1f1580bed2818b4a2c29e65c86e5602e93a566ac4fc6c42639cc86ce74"
+  "sha256": "e65e5f1f1580bed2818b4a2c29e65c86e5602e93a566ac4fc6c42639cc86ce74",
+  "parts": [
+   "screenshots/12-engine-550.png.b64"
+  ]
  },
  {
   "path": "screenshots/13-engine-integrated.png",
   "size": 554627,
-  "sha256": "5d65d2cf0908b821d5e247986ac24d90dff39feb199429a81ed9866376f8beaa"
+  "sha256": "5d65d2cf0908b821d5e247986ac24d90dff39feb199429a81ed9866376f8beaa",
+  "parts": [
+   "screenshots/13-engine-integrated.png.b64"
+  ]
  },
  {
   "path": "screenshots/14-dark-fixed.png",
   "size": 411223,
-  "sha256": "137938a924c3a0c2e2496c130b08e17f18304a32de48b84bb1877d58aafb139e"
+  "sha256": "137938a924c3a0c2e2496c130b08e17f18304a32de48b84bb1877d58aafb139e",
+  "parts": [
+   "screenshots/14-dark-fixed.png.b64"
+  ]
  },
  {
   "path": "screenshots/15-page2-flipped.png",
   "size": 376150,
-  "sha256": "087f86c0c241cce46697e6727c307d63ce3eb096bd679ec8afdb2abc71216247"
+  "sha256": "087f86c0c241cce46697e6727c307d63ce3eb096bd679ec8afdb2abc71216247",
+  "parts": [
+   "screenshots/15-page2-flipped.png.b64"
+  ]
  },
  {
   "path": "screenshots/16-wrong-ayah-reset.png",
   "size": 378253,
-  "sha256": "eb454f5c6bff663c8b3da48eac33057a24e93e2a46d5d1339fa97bde1210798d"
+  "sha256": "eb454f5c6bff663c8b3da48eac33057a24e93e2a46d5d1339fa97bde1210798d",
+  "parts": [
+   "screenshots/16-wrong-ayah-reset.png.b64"
+  ]
  },
  {
   "path": "screenshots/17-jump-blocked.png",
   "size": 379613,
-  "sha256": "31fe479a0d9e49882ddef7959f0e1b791de7e908300c63873bbf71b38d969619"
+  "sha256": "31fe479a0d9e49882ddef7959f0e1b791de7e908300c63873bbf71b38d969619",
+  "parts": [
+   "screenshots/17-jump-blocked.png.b64"
+  ]
  },
  {
   "path": "screenshots/18-page1-light.png",
   "size": 137259,
-  "sha256": "54da7475672aebe59b911b42742c6395c4bf65a0cd6cf7287b605b0c0b055932"
+  "sha256": "54da7475672aebe59b911b42742c6395c4bf65a0cd6cf7287b605b0c0b055932",
+  "parts": [
+   "screenshots/18-page1-light.png.b64"
+  ]
  },
  {
   "path": "screenshots/19-page2-baqara.png",
   "size": 150986,
-  "sha256": "afb88d798b3ff61121280dcb6b716078fc882bb7abfcf173864ce65c3718c384"
+  "sha256": "afb88d798b3ff61121280dcb6b716078fc882bb7abfcf173864ce65c3718c384",
+  "parts": [
+   "screenshots/19-page2-baqara.png.b64"
+  ]
  },
  {
   "path": "screenshots/20-page550-dark.png",
   "size": 145715,
-  "sha256": "3f0f3abbc8ce9f390089f10634ba03635563bd788c5258837c760bce1c6e1efe"
+  "sha256": "3f0f3abbc8ce9f390089f10634ba03635563bd788c5258837c760bce1c6e1efe",
+  "parts": [
+   "screenshots/20-page550-dark.png.b64"
+  ]
  },
  {
   "path": "screenshots/21-page604-last.png",
   "size": 160960,
-  "sha256": "bea9b09b96fb4e626d015c283fd412d6b07f5e2b62156a6a26f3878f72fea7dc"
+  "sha256": "bea9b09b96fb4e626d015c283fd412d6b07f5e2b62156a6a26f3878f72fea7dc",
+  "parts": [
+   "screenshots/21-page604-last.png.b64"
+  ]
  },
  {
   "path": "screenshots/22-v105-simulation.png",
   "size": 96450,
-  "sha256": "6e52d438486dd3063b0e98c4b56ad24ca84b29a5a8e63154b7a3ed9c36e64a27"
+  "sha256": "6e52d438486dd3063b0e98c4b56ad24ca84b29a5a8e63154b7a3ed9c36e64a27",
+  "parts": [
+   "screenshots/22-v105-simulation.png.b64"
+  ]
  },
  {
   "path": "screenshots/23-web-light-1.0.11.png",
   "size": 122592,
-  "sha256": "44cb06c98fdf5ae6618edd969537574202ad4423f64a0cd1633c61889aa2df7c"
+  "sha256": "44cb06c98fdf5ae6618edd969537574202ad4423f64a0cd1633c61889aa2df7c",
+  "parts": [
+   "screenshots/23-web-light-1.0.11.png.b64"
+  ]
  },
  {
   "path": "screenshots/24-web-dark-1.0.11.png",
   "size": 124913,
-  "sha256": "40c8d86a6708f7f522237fff8b715dc276759a313107cb6754d3a0665780c59c"
+  "sha256": "40c8d86a6708f7f522237fff8b715dc276759a313107cb6754d3a0665780c59c",
+  "parts": [
+   "screenshots/24-web-dark-1.0.11.png.b64"
+  ]
  },
  {
   "path": "screenshots/25-web-wallet-dark-1.0.11.png",
   "size": 173830,
-  "sha256": "d8cee2b906cdfa0567d7015f41ff2e3625c6e522c1006b9ef4db12150b065dd4"
+  "sha256": "d8cee2b906cdfa0567d7015f41ff2e3625c6e522c1006b9ef4db12150b065dd4",
+  "parts": [
+   "screenshots/25-web-wallet-dark-1.0.11.png.b64"
+  ]
  },
  {
   "path": "screenshots/26-web-leaderboard-dark-1.0.11.png",
   "size": 117287,
-  "sha256": "454d2524e271ea11a3aaf7842bef5064aa0d1657d4daf82455302773b1afc29e"
+  "sha256": "454d2524e271ea11a3aaf7842bef5064aa0d1657d4daf82455302773b1afc29e",
+  "parts": [
+   "screenshots/26-web-leaderboard-dark-1.0.11.png.b64"
+  ]
  },
  {
   "path": "screenshots/27-web-settings-dark-1.0.11.png",
   "size": 101066,
-  "sha256": "2b98cfaa2367d006fbe0af9d936a8bd182a9fc8bb01679d364bb2fa87cd44605"
+  "sha256": "2b98cfaa2367d006fbe0af9d936a8bd182a9fc8bb01679d364bb2fa87cd44605",
+  "parts": [
+   "screenshots/27-web-settings-dark-1.0.11.png.b64"
+  ]
  },
  {
   "path": "screenshots/28-frames-1.0.14-preview.png",
   "size": 312516,
-  "sha256": "66a10a1077f12511dae38d3d399d67b6cfd0a8fae8875f35f6096f2c23c63c58"
+  "sha256": "66a10a1077f12511dae38d3d399d67b6cfd0a8fae8875f35f6096f2c23c63c58",
+  "parts": [
+   "screenshots/28-frames-1.0.14-preview.png.b64"
+  ]
  },
  {
   "path": "screenshots/29-boot-1.0.19-web.png",
   "size": 954855,
-  "sha256": "202e6759e45a2e904f1350088e3c23d2254e53bded4d1c385f2554b93f97b851"
+  "sha256": "202e6759e45a2e904f1350088e3c23d2254e53bded4d1c385f2554b93f97b851",
+  "parts": [
+   "screenshots/29-boot-1.0.19-web.png.b64"
+  ]
  },
  {
   "path": "screenshots/29-profile-avatar-done.png",
   "size": 290918,
-  "sha256": "d01920f97330eefb1b4d471bb5d16bde0180dabff6355ccb05096aaee246c5f7"
+  "sha256": "d01920f97330eefb1b4d471bb5d16bde0180dabff6355ccb05096aaee246c5f7",
+  "parts": [
+   "screenshots/29-profile-avatar-done.png.b64"
+  ]
  },
  {
   "path": "screenshots/29-profile-avatar-uploading.png",
   "size": 292681,
-  "sha256": "259479efbdf33accc3686274ee4f7169c360e571bb6f8d5add4549d0d6d07d98"
+  "sha256": "259479efbdf33accc3686274ee4f7169c360e571bb6f8d5add4549d0d6d07d98",
+  "parts": [
+   "screenshots/29-profile-avatar-uploading.png.b64"
+  ]
  },
  {
   "path": "screenshots/29-profile-dark.png",
   "size": 282019,
-  "sha256": "8946111251a1b4bcd01a8db26ce52ec898a4195ca75549e721a15a6352d74594"
+  "sha256": "8946111251a1b4bcd01a8db26ce52ec898a4195ca75549e721a15a6352d74594",
+  "parts": [
+   "screenshots/29-profile-dark.png.b64"
+  ]
  },
  {
   "path": "screenshots/29-profile-light.png",
   "size": 285372,
-  "sha256": "ede26f265eed20fe1412a83ccfa49d785430079b40a4eefe67a7ff1277c3be28"
+  "sha256": "ede26f265eed20fe1412a83ccfa49d785430079b40a4eefe67a7ff1277c3be28",
+  "parts": [
+   "screenshots/29-profile-light.png.b64"
+  ]
  },
  {
   "path": "screenshots/29-profile-low-balance.png",
   "size": 145140,
-  "sha256": "7099e2676512a5074c98604c7647f6d810419ca94f14382461fea4b88ea82d5d"
+  "sha256": "7099e2676512a5074c98604c7647f6d810419ca94f14382461fea4b88ea82d5d",
+  "parts": [
+   "screenshots/29-profile-low-balance.png.b64"
+  ]
  },
  {
   "path": "screenshots/29-profile-proofs-dark.png",
   "size": 159859,
-  "sha256": "4c4a9be18d1f28125fac217ef2ac28a993aba0cadf3c94c59e63a6f03c935b0b"
+  "sha256": "4c4a9be18d1f28125fac217ef2ac28a993aba0cadf3c94c59e63a6f03c935b0b",
+  "parts": [
+   "screenshots/29-profile-proofs-dark.png.b64"
+  ]
  },
  {
   "path": "screenshots/29-profile-withdraw-dark.png",
   "size": 120050,
-  "sha256": "aa1e38742412b18518e4fc20e9a814bd5281889f84d03efec62a588d9174f635"
+  "sha256": "aa1e38742412b18518e4fc20e9a814bd5281889f84d03efec62a588d9174f635",
+  "parts": [
+   "screenshots/29-profile-withdraw-dark.png.b64"
+  ]
  },
  {
   "path": "screenshots/29-profile-withdraw-light.png",
   "size": 124160,
-  "sha256": "78ace720efa3398bae6275b6ae9e04ec05feac8516ae61b6676ea7e5aac3157f"
+  "sha256": "78ace720efa3398bae6275b6ae9e04ec05feac8516ae61b6676ea7e5aac3157f",
+  "parts": [
+   "screenshots/29-profile-withdraw-light.png.b64"
+  ]
  },
  {
   "path": "screenshots/30-auth-1.0.19-web.png",
   "size": 824489,
-  "sha256": "71f3ee8c4a230b3cbe1fef58e0fef31c65a9ab42aa54e71566649a962bbbd66e"
+  "sha256": "71f3ee8c4a230b3cbe1fef58e0fef31c65a9ab42aa54e71566649a962bbbd66e",
+  "parts": [
+   "screenshots/30-auth-1.0.19-web.png.b64"
+  ]
  },
  {
   "path": "screenshots/31-reading-dark-1.0.19-web.png",
   "size": 339395,
-  "sha256": "56c86f247837e2311030464db9d017bca5c130e2a903f5c2c50864de9385d95a"
+  "sha256": "56c86f247837e2311030464db9d017bca5c130e2a903f5c2c50864de9385d95a",
+  "parts": [
+   "screenshots/31-reading-dark-1.0.19-web.png.b64"
+  ]
  },
  {
   "path": "screenshots/32-wallet-1.0.19-web.png",
   "size": 1147895,
-  "sha256": "fab5f69b096709766ed5680f57803f292c9df7a021bd217caf0e6104e5eeb17d"
+  "sha256": "fab5f69b096709766ed5680f57803f292c9df7a021bd217caf0e6104e5eeb17d",
+  "parts": [
+   "screenshots/32-wallet-1.0.19-web.png.b64"
+  ]
  },
  {
   "path": "screenshots/33-leaderboard-1.0.19-web.png",
   "size": 562522,
-  "sha256": "fb9d55cb23c12bd15974e54b5b36f3e076996affee0d80508488ec71d331b8bd"
+  "sha256": "fb9d55cb23c12bd15974e54b5b36f3e076996affee0d80508488ec71d331b8bd",
+  "parts": [
+   "screenshots/33-leaderboard-1.0.19-web.png.b64"
+  ]
  },
  {
   "path": "screenshots/34-settings-1.0.19-web.png",
   "size": 251206,
-  "sha256": "45a789c2de7c379a5e38b0d01958f329c79b9eaaf1d8beb12a875d360af34fe8"
+  "sha256": "45a789c2de7c379a5e38b0d01958f329c79b9eaaf1d8beb12a875d360af34fe8",
+  "parts": [
+   "screenshots/34-settings-1.0.19-web.png.b64"
+  ]
  },
  {
   "path": "screenshots/35-admin-texts-1.0.19-web.png",
   "size": 395437,
-  "sha256": "cfdd45ba63b4ca3382f1d65f8557273e9580258d17664fad7788ea47cc8c7ca8"
+  "sha256": "cfdd45ba63b4ca3382f1d65f8557273e9580258d17664fad7788ea47cc8c7ca8",
+  "parts": [
+   "screenshots/35-admin-texts-1.0.19-web.png.b64"
+  ]
  },
  {
   "path": "screenshots/36-quranpageview-1.0.23-sample.png",
   "size": 260081,
-  "sha256": "d4c007876516336f38ff20683a6f1ac2f17d2f6463ba2cdc96f519a0df1133fe"
+  "sha256": "d4c007876516336f38ff20683a6f1ac2f17d2f6463ba2cdc96f519a0df1133fe",
+  "parts": [
+   "screenshots/36-quranpageview-1.0.23-sample.png.b64"
+  ]
  },
  {
   "path": "screenshots/37-quranpageview-1.0.23-dark.png",
   "size": 147605,
-  "sha256": "6d00f88c170cb7190edcb297e0c0c98d28818521ec504b0d9109d6d934b770a4"
+  "sha256": "6d00f88c170cb7190edcb297e0c0c98d28818521ec504b0d9109d6d934b770a4",
+  "parts": [
+   "screenshots/37-quranpageview-1.0.23-dark.png.b64"
+  ]
  },
  {
   "path": "screenshots/37-quranpageview-1.0.23-light.png",
   "size": 227629,
-  "sha256": "cd222f80ad9341f574136e90b1bfe3a2cb8fea3ef608b27199bd6dd7df120860"
+  "sha256": "cd222f80ad9341f574136e90b1bfe3a2cb8fea3ef608b27199bd6dd7df120860",
+  "parts": [
+   "screenshots/37-quranpageview-1.0.23-light.png.b64"
+  ]
  },
  {
   "path": "screenshots/38-page6-1.0.24.png",
   "size": 270837,
-  "sha256": "45c3ba42b5ce93a52a7f9e1517f3789819022a2631c745803e50e0f73e5699c6"
+  "sha256": "45c3ba42b5ce93a52a7f9e1517f3789819022a2631c745803e50e0f73e5699c6",
+  "parts": [
+   "screenshots/38-page6-1.0.24.png.b64"
+  ]
  },
  {
   "path": "screenshots/39-font-1.0.29-compare.png",
   "size": 34049,
-  "sha256": "ac4b0249cb46bf184b83e31ceaaf3b9f1f44a8d99058a9107240d4068b1b5d98"
+  "sha256": "ac4b0249cb46bf184b83e31ceaaf3b9f1f44a8d99058a9107240d4068b1b5d98",
+  "parts": [
+   "screenshots/39-font-1.0.29-compare.png.b64"
+  ]
  },
  {
   "path": "screenshots/40-download-1.0.38.png",
   "size": 760994,
-  "sha256": "c611d43634121cadad84d9f7dd5869b1d8564fcee31eaa02d4f44071abd1581a"
+  "sha256": "c611d43634121cadad84d9f7dd5869b1d8564fcee31eaa02d4f44071abd1581a",
+  "parts": [
+   "screenshots/40-download-1.0.38.png.b64"
+  ]
  },
  {
   "path": "screenshots/41-download-1.0.39.png",
   "size": 807675,
-  "sha256": "251d760be6b89f4a0c07d3d6f05e82a20cfa1c1155019141c8758f23d89c8ac9"
+  "sha256": "251d760be6b89f4a0c07d3d6f05e82a20cfa1c1155019141c8758f23d89c8ac9",
+  "parts": [
+   "screenshots/41-download-1.0.39.png.b64"
+  ]
  },
  {
   "path": "screenshots/web-1.0.8-hud-fly.png",
   "size": 115170,
-  "sha256": "f74914aaa7aefb0a3796ac61f14bb65fbf647bba6c00e2f8ad2d074871a9628f"
+  "sha256": "f74914aaa7aefb0a3796ac61f14bb65fbf647bba6c00e2f8ad2d074871a9628f",
+  "parts": [
+   "screenshots/web-1.0.8-hud-fly.png.b64"
+  ]
  },
  {
   "path": "screenshots/web-1.0.8-reading.png",
   "size": 156146,
-  "sha256": "898a8f39ad07452f218a13249659d2908e7d627ceab786a40377db8c758f16ca"
+  "sha256": "898a8f39ad07452f218a13249659d2908e7d627ceab786a40377db8c758f16ca",
+  "parts": [
+   "screenshots/web-1.0.8-reading.png.b64"
+  ]
  }
 ]
