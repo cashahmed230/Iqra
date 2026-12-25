@@ -88,8 +88,15 @@ object AppTexts {
       // الأطول أولًا حتى لا يسبق قالب قصير قالبًا أخص منه
       out.sortedByDescending { it.default.length }
     }.getOrDefault(emptyList())
-    entries = parsed
-    version++
+    // نفس الكلمات ما تزودش version (1.0.61) فكل نصوص الشاشة ما
+    // تتعادش رسمها كل دقيقة على الفاضي، والتعديل الحقيقي يبان فورًا
+    val same = parsed.size == entries.size && parsed.zip(entries).all {
+      (a, b) -> a.key == b.key && a.default == b.default && a.value == b.value
+    }
+    if (!same) {
+      entries = parsed
+      version++
+    }
   }
 
   fun transform(raw: String): String {

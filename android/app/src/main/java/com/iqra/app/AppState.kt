@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.iqra.app.audio.ReciterPlayer
 import com.iqra.app.audio.TilawaController
+import com.iqra.app.audio.mergeLocalTajweedReport
 import com.iqra.app.data.relativeTime
 import com.iqra.app.data.Api
 import com.iqra.app.data.ApiException
@@ -37,6 +38,9 @@ import org.json.JSONObject
 
 enum class Screen { READING, ACCOUNT, LEADERBOARD, BROADCASTS, SETTINGS, ADMIN }
 
+/** نوع الشبكة لقرار تنزيل full الاختياري: محسوبة = تحذير باقة. */
+enum class NetKind { UNMETERED, METERED, OFFLINE }
+
 class AppState(context: Context) {
   val appContext: Context = context.applicationContext
   init {
@@ -56,6 +60,27 @@ class AppState(context: Context) {
   private val scopeJob = SupervisorJob()
   val scope = CoroutineScope(scopeJob + Dispatchers.Main)
   private var networkCallback: ConnectivityManager.NetworkCallback? = null
+  /** التطبيق في المقدمة؟ الاستطلاع لحظي 4 ثواني في المقدمة،
+   *  وكل دقيقة في الخلفية للإشعارات بس فما يصحيش الراديو على
+   *  الفاضي (1.0.61). الرجوع للمقدمة يزامن فورًا. */
+  @Volatile var foreground: Boolean = true
+    private set
+
+  fun onForeground() {
+    val wasBackground = !foreground
+    foreground = true
+    if (wasBackground && loggedIn && isOnline) {
+      scope.launch {
+        runCatching { flushPending() }
+        runCatching { pollOnce() }
+        runCatching { refreshConfig() }
+      }
+    }
+  }
+
+  fun onBackground() {
+    foreground = false
+  }
 
   /** خروج نهائي من الـActivity: نوقف الاستطلاع والكولباك فما تفضلش
    *  نسخ AppState قديمة عايشة تزاحم وتضاعف طلبات (1.0.58).
@@ -74,6 +99,38 @@ class AppState(context: Context) {
   val reciterPlayer = ReciterPlayer(appContext)
 
   var me by mutableStateOf<Me?>(runCatching { store.cachedMe?.let { parseMe(it) } }.getOrNull())
+  // تقرير التجويد الخاص بالحساب الحالي بس. يظهر محليًا فور
+  // إتمام الآية، وبعدين رد الخادم يبقى المرجع عند المزامنة.
+  var tajweedReport by mutableStateOf<JSONObject?>(
+    runCatching {
+      me?.username?.takeIf { it.isNotBlank() }?.let { store.tajweedReport(it) }
+    }.getOrNull()
+  )
+
+  fun applyTajweedReport(
+    report: JSONObject?,
+    username: String = me?.username ?: store.username ?: "",
+  ) {
+    if (report == null || username.isBlank()) return
+    val currentUsername = me?.username?.takeIf { it.isNotBlank() }
+    if (currentUsername != null && currentUsername != username) return
+    tajweedReport = report
+    store.saveTajweedReport(username, report)
+  }
+
+  fun recordLocalTajweed(ayahReport: JSONObject) {
+    val username = me?.username?.takeIf { it.isNotBlank() }
+      ?: store.username?.takeIf { it.isNotBlank() } ?: return
+    applyTajweedReport(
+      mergeLocalTajweedReport(tajweedReport, ayahReport),
+      username,
+    )
+  }
+
+  private fun extractTajweedReport(json: JSONObject): JSONObject? =
+    json.optJSONObject("tajweed_report")
+      ?: json.optJSONObject("user")?.optJSONObject("tajweed_report")
+      ?: json.optJSONObject("me")?.optJSONObject("tajweed_report")
   var config by mutableStateOf<JSONObject?>(runCatching { store.cachedConfig }.getOrNull())
   var loggedIn by mutableStateOf(runCatching { store.token != null }.getOrDefault(false))
   var loading by mutableStateOf(false)
@@ -124,6 +181,25 @@ class AppState(context: Context) {
     val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
     caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
   }.getOrDefault(false)
+
+  /**
+   * بيانات موبايل أو أي شبكة محسوبة بالاستهلاك (هوت سبوت مثلًا)
+   * = METERED فيظهر تأكيد قبل تنزيل full. الشك = نسأل، حماية
+   * لباقة المستخدم. واي فاي عادية غير محسوبة تنزّل مباشرة.
+   */
+  fun netKind(): NetKind = runCatching {
+    val cm = appContext.getSystemService(ConnectivityManager::class.java)
+    val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+      ?: return NetKind.OFFLINE
+    if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+      return NetKind.OFFLINE
+    }
+    val cellular =
+      caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+    val metered =
+      !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    if (cellular || metered) NetKind.METERED else NetKind.UNMETERED
+  }.getOrDefault(NetKind.METERED)
 
   /** فحص اتصال حقيقي بالخادم؛ عند رجوعه تتزامن الإتمامات فورًا */
   suspend fun checkConnection(): Boolean {
@@ -348,10 +424,19 @@ class AppState(context: Context) {
     }
   }
 
+  // كتم إعلان فيديو لتنقل واحد بعد إنهاء الجولة (1.0.64) فما
+  // يطلعش في وش المستخدم الجديد أول ما يرجع لخانة القراءة
+  var suppressNextVideoAd: Boolean = false
+
   fun cancelTour() {
     tourStep = -1
     store.onboardingSeen = true
     onboardingSeen = true
+    // إنهاء/إلغاء الجولة يرجع على طول لخانة القراءة (أحمد
+    // 1.0.64) عشان يبدأ يقرأ، مش يفضل في الإعدادات
+    accountTab = 0
+    suppressNextVideoAd = true
+    screen = Screen.READING
   }
 
   /**
@@ -376,7 +461,6 @@ class AppState(context: Context) {
       bootLoading = false
       return
     }
-    val cachedAtStart = tilawa.modelCached
     // SafeBoot للتشخيص بس (1.0.58): علامة باقية من خروج أثناء
     // التحميل من الكاش ما تلغيّش التجهيز، وإلا المحرك ما يبدأش
     // إلا عند ضغطة المايك وتتكرر الحلقة كل دخول زي 1.0.57.
@@ -542,7 +626,7 @@ class AppState(context: Context) {
         } catch (t: Throwable) {
           // حلقة فحص لا تنهار بالتطبيق أبدًا مهما حدث
         }
-        kotlinx.coroutines.delay(4_000)
+        kotlinx.coroutines.delay(if (foreground) 4_000 else 60_000)
       }
     }
     runCatching {
@@ -572,8 +656,16 @@ class AppState(context: Context) {
   private var gemsVersion = 0L
 
   /** جواهر آيات مكتملة محليًا ولسه ما اتأكدتش على الخادم */
-  private fun pendingDelta(): Long =
-    store.pendingCompletions().sumOf { it.optLong("correct_letters") }
+  private fun pendingDelta(): Long {
+    val owner = me?.username?.takeIf { it.isNotBlank() }
+      ?: store.username.orEmpty()
+    return store.pendingCompletions()
+      .filter {
+        val itemOwner = it.optString("username")
+        itemOwner.isBlank() || itemOwner == owner
+      }
+      .sumOf { it.optLong("correct_letters") }
+  }
 
   fun applyMe(json: JSONObject, keepLocalGems: Boolean = false) {
     val parsed = parseMe(json)
@@ -584,13 +676,40 @@ class AppState(context: Context) {
         totalGems = if (json.has("total_gems")) parsed.totalGems else me!!.totalGems,
       )
     } else parsed
+    // هوية الحساب قبل أي حساب محلي: نفس البريد برقم ID جديد بعد
+    // حذف الأدمن لا يورث تقدمًا ولا جواهر معلقة ولا تجويدًا.
+    var identityChanged = false
+    if (merged.username.isNotBlank() && merged.userId > 0) {
+      val createdRaw = json.optJSONObject("user")?.optString("created_at")
+        ?: json.optString("created_at")
+      val createdMs = com.iqra.app.data.parseServerMillis(createdRaw.orEmpty())
+      val clearedOld = store.bindAccountIdentity(
+        merged.username, merged.userId, createdMs)
+      if (clearedOld != null) {
+        identityChanged = true
+        db.clearUser(clearedOld)
+        if (merged.username != clearedOld) db.clearUser(merged.username)
+        me = null
+        tajweedReport = null
+        broadcasts = emptyList(); unreadBroadcasts = 0
+        pendingCount = 0
+        leaderboardByPeriod = emptyMap(); leaderboardMeByPeriod = emptyMap()
+        proofs = emptyList(); myWithdrawals = emptyList()
+        adminStats = null; adminUsers = emptyList()
+        adminWithdrawals = emptyList(); adminBroadcastsList = emptyList()
+        adminBannedUsers = emptyList(); adminPendingWithdrawals = 0
+        knownPendingIds.clear(); knownUserIds.clear()
+        adminPendingPrimed = false; adminUsersPrimed = false
+        adminPrefetchStarted = false
+      }
+    }
     // ثبات الجواهر: المعروض = مؤكد الخادم + جواهر الإتمامات المعلقة.
     // رد خادم قبل مزامنة آية مكتملة (250) لا يمحو كسبها المحلي (300)
     // ثم يرجع يزيد بعد المزامنة؛ العدد ثابت من لحظة الكسب. ولو الرد
     // أقدم من كسب حصل أثناء طلبه (keepLocalGems) لا ينقص المعروض أبدًا.
     // النقص المشروع (سحب/خصم أدمن) يصل في تحديث هادئ بلا كسب متزامن
     // فيُطبق كما هو، فالخادم يفضل هو المرجع.
-    val localBefore = me
+    val localBefore = if (identityChanged) null else me
     val pendingBelongs = merged.username.isNotBlank() &&
       merged.username == store.username
     if (json.has("gems") && (pendingBelongs || localBefore != null)) {
@@ -652,6 +771,15 @@ class AppState(context: Context) {
       merged = merged.copy(displayName = localBefore.displayName)
     }
     me = merged
+    val incomingTajweed = extractTajweedReport(json)
+    if (incomingTajweed != null) {
+      applyTajweedReport(incomingTajweed, merged.username)
+    } else if (merged.username.isNotBlank() &&
+      merged.username != localBefore?.username
+    ) {
+      // تبديل حساب: تقرير اللي قبله ما يورثش للي بعده أبدًا.
+      tajweedReport = store.tajweedReport(merged.username)
+    }
     if (!merged.canAdmin && screen == Screen.ADMIN) screen = Screen.SETTINGS
     // الاستطلاع كل 4 ثواني: كتابة القرص بس لو حاجة اتغيرت فعلًا
     if (merged == localBefore) {
@@ -666,7 +794,7 @@ class AppState(context: Context) {
       return
     }
     store.cachedMe = JSONObject()
-      .put("username", merged.username).put("display_name", merged.displayName).put("gems", merged.gems)
+      .put("username", merged.username).put("display_name", merged.displayName).put("user_id", merged.userId).put("gems", merged.gems)
       .put("total_gems", merged.totalGems).put("level", merged.level)
       .put("level_bonus", merged.levelBonus).put("is_admin", merged.isAdmin)
       .put("banned", merged.banned).put("avatar_url", merged.avatarUrl ?: "")
@@ -680,11 +808,7 @@ class AppState(context: Context) {
     runCatching {
       val created = json.optJSONObject("user")?.optString("created_at")
         ?: json.optString("created_at")
-      val ms = runCatching {
-        java.time.OffsetDateTime.parse(created).toInstant().toEpochMilli()
-      }.getOrElse {
-        runCatching { java.time.Instant.parse(created).toEpochMilli() }.getOrDefault(0L)
-      }
+      val ms = com.iqra.app.data.parseServerMillis(created.orEmpty())
       if (ms > 0 && store.registeredAtMs != ms) {
         store.registeredAtMs = ms
         Reminder.schedule(appContext)
@@ -861,6 +985,7 @@ class AppState(context: Context) {
     Api.token = null
     loggedIn = false
     me = null
+    tajweedReport = null
     adminPrefetchStarted = false
     leaderboardByPeriod = emptyMap()
     leaderboardMeByPeriod = emptyMap()
@@ -928,8 +1053,17 @@ class AppState(context: Context) {
     val list = store.pendingCompletions()
     if (list.isEmpty()) { pendingCount = 0; return 0 }
     var synced = 0
+    val owner = me?.username?.takeIf { it.isNotBlank() }
+      ?: store.username.orEmpty()
     for (item in list) {
       val key = item.optString("idempotency_key")
+      val itemOwner = item.optString("username")
+      if (itemOwner.isNotBlank() && owner.isNotBlank() &&
+        itemOwner != owner) {
+        // إتمام حساب قديم لا يتبعت بتوكن حساب تاني أبدًا.
+        store.removePending(key)
+        continue
+      }
       // جهاز الإتمام المعلّق القديم لا يحجب الطابور بعد تغيير الجهاز
       item.put("device_id", store.deviceId)
       try {
@@ -1008,7 +1142,7 @@ class AppState(context: Context) {
     store.saveProgress(me!!.username, me!!.surah, me!!.ayah, me!!.khatma)
     db.saveProgress(me!!.username, me!!.surah, me!!.ayah, me!!.khatma, me!!.gems, me!!.totalGems)
     store.cachedMe = JSONObject()
-      .put("username", me!!.username).put("gems", me!!.gems)
+      .put("username", me!!.username).put("user_id", me!!.userId).put("gems", me!!.gems)
       .put("total_gems", me!!.totalGems).put("level", me!!.level)
       .put("level_bonus", me!!.levelBonus).put("is_admin", me!!.isAdmin)
       .put("banned", me!!.banned).put("avatar_url", me!!.avatarUrl ?: "")
@@ -1033,7 +1167,7 @@ class AppState(context: Context) {
     store.forceProgress(me!!.username, surah, ayah, khatma)
     db.saveProgress(me!!.username, surah, ayah, khatma, me!!.gems, me!!.totalGems)
     store.cachedMe = JSONObject()
-      .put("username", me!!.username).put("gems", me!!.gems)
+      .put("username", me!!.username).put("user_id", me!!.userId).put("gems", me!!.gems)
       .put("total_gems", me!!.totalGems).put("level", me!!.level)
       .put("level_bonus", me!!.levelBonus).put("is_admin", me!!.isAdmin)
       .put("banned", me!!.banned).put("avatar_url", me!!.avatarUrl ?: "")
@@ -1043,6 +1177,9 @@ class AppState(context: Context) {
 
   fun applyCompleteResponse(res: JSONObject) {
     val current = me ?: return
+    extractTajweedReport(res)?.let {
+      applyTajweedReport(it, current.username)
+    }
     val next = res.optJSONObject("next")
     val ns = next?.optInt("surah", current.surah) ?: current.surah
     val na = next?.optInt("ayah", current.ayah) ?: current.ayah
@@ -1067,7 +1204,7 @@ class AppState(context: Context) {
     store.saveProgress(me!!.username, me!!.surah, me!!.ayah, me!!.khatma)
     db.saveProgress(me!!.username, me!!.surah, me!!.ayah, me!!.khatma, me!!.gems, me!!.totalGems)
     store.cachedMe = JSONObject()
-      .put("username", me!!.username).put("gems", me!!.gems)
+      .put("username", me!!.username).put("user_id", me!!.userId).put("gems", me!!.gems)
       .put("total_gems", me!!.totalGems).put("level", me!!.level)
       .put("level_bonus", me!!.levelBonus).put("is_admin", me!!.isAdmin)
       .put("banned", me!!.banned).put("avatar_url", me!!.avatarUrl ?: "")
@@ -1300,6 +1437,82 @@ class AppState(context: Context) {
     if (me?.username == username) applyMe(u)
   }
 
+
+  /** بعد حذف مستخدم نهائيًا من الخادم: يختفي فورًا من كل كاش
+   *  الأدمن والترتيب والإشعارات، وبعدين القوائم تتحدث من الخادم. */
+  fun removeDeletedUserFromCaches(
+    username: String,
+    deletedWithdrawalIds: Set<String> = emptySet(),
+  ) {
+    val target = username.lowercase()
+    fun notTarget(row: JSONObject) =
+      row.strOf("username", "user").lowercase() != target &&
+        row.strOf("email").lowercase() != target
+    // صورة المحذوف تتمسح من كاش الجهاز، وإشعاراته من الدرج.
+    (adminUsers + adminBannedUsers +
+      leaderboardByPeriod.values.flatten())
+      .filterNot(::notTarget)
+      .map { it.strOf("avatar_url") }
+      .filter { it.isNotBlank() }
+      .forEach { raw ->
+        val url = if (raw.startsWith("/")) {
+          com.iqra.app.data.Api.BASE + raw
+        } else raw
+        com.iqra.app.ui.evictNetImage(appContext, url)
+      }
+    val removedBroadcastIds = (adminBroadcastsList + broadcasts)
+      .filter { row ->
+        row.strOf("target_username").lowercase() == target ||
+          row.strOf("about_username").lowercase() == target
+      }
+      .map { it.strOf("id", "_id") }.toSet()
+    Notifier.cancel(appContext, removedBroadcastIds)
+    adminUsers = adminUsers.filter(::notTarget)
+    adminBannedUsers = adminBannedUsers.filter(::notTarget)
+    val removedWithdrawalIds = adminWithdrawals
+      .filterNot(::notTarget).map { it.strOf("id", "_id") }.toSet()
+    adminWithdrawals = adminWithdrawals.filter(::notTarget)
+    knownPendingIds.removeAll(removedWithdrawalIds)
+    adminPendingWithdrawals = adminWithdrawals.count {
+      it.strOf("status") == "pending"
+    }
+    adminBroadcastsList = adminBroadcastsList.filter { row ->
+      row.strOf("target_username").lowercase() != target &&
+        row.strOf("about_username").lowercase() != target
+    }
+    broadcasts = broadcasts.filter { row ->
+      row.strOf("target_username").lowercase() != target &&
+        row.strOf("about_username").lowercase() != target
+    }
+    val cachedBroadcasts = JSONArray()
+    broadcasts.forEach { cachedBroadcasts.put(it) }
+    store.cachedBroadcasts = cachedBroadcasts
+    refreshUnread()
+    leaderboardByPeriod = leaderboardByPeriod.mapValues { (period, rows) ->
+      val filtered = rows.filter(::notTarget).mapIndexed { index, row ->
+        JSONObject(row.toString()).put("rank", index + 1)
+      }
+      persistList("lb_$period", filtered)
+      filtered
+    }
+    if (deletedWithdrawalIds.isNotEmpty()) {
+      proofs = proofs.filter {
+        it.strOf("id", "_id") !in deletedWithdrawalIds
+      }
+      persistList("proofs", proofs)
+    }
+    // إحصائيات قديمة لا تفضل معروضة بعد حذف شامل.
+    adminStats = null
+    store.putCachedJson("admin_stats", null)
+    knownUserIds.remove(target)
+    persistList("admin_users", adminUsers)
+    persistList("admin_withdrawals", adminWithdrawals)
+    persistList("admin_broadcasts", adminBroadcastsList)
+    refreshAdminAll()
+    listOf("daily", "weekly", "monthly").forEach { refreshLeaderboard(it) }
+    refreshProofs()
+  }
+
   /** حالة طلب سحب تتحدث في القائمة والشارة في نفس اللحظة */
   fun patchWithdrawalStatus(id: String, status: String) {
     var wasPending = false
@@ -1425,6 +1638,9 @@ class AppState(context: Context) {
       val res = Api.poll()
       res.optJSONObject("me")?.let {
         applyMe(it, keepLocalGems = gemsVersion != versionAtStart)
+      }
+      extractTajweedReport(res)?.let {
+        applyTajweedReport(it, me?.username ?: store.username ?: "")
       }
       res.optJSONObject("broadcasts")?.let { inbox ->
         applyBroadcastItems(inbox.items("broadcasts", "announcements"))

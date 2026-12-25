@@ -27,17 +27,23 @@ object Api {
   // كل مرة فالجسم ما يتكررش، وربط AAD بالطريقة والمسار وnonce
   // الجهاز فالجسم ما يتنقلش لريكوست تاني ولا يتعاد استخدامه.
   // خفيف: JSON صغير وتشفيره أجزاء من الميلي ثانية.
-  private fun encKey(): javax.crypto.spec.SecretKeySpec? =
-    token?.let {
-      val digest = java.security.MessageDigest.getInstance("SHA-256")
-        .digest("iqra-enc-v1:$it".toByteArray(Charsets.UTF_8))
-      javax.crypto.spec.SecretKeySpec(digest, "AES")
+  @Volatile private var cachedEncToken: String? = null
+  @Volatile private var cachedEncKey: javax.crypto.spec.SecretKeySpec? = null
+  private val secureRandom = java.security.SecureRandom()
+  private fun encKey(): javax.crypto.spec.SecretKeySpec? {
+    val tok = token ?: return null
+    if (tok == cachedEncToken) return cachedEncKey
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+      .digest("iqra-enc-v1:$tok".toByteArray(Charsets.UTF_8))
+    return javax.crypto.spec.SecretKeySpec(digest, "AES").also {
+      cachedEncToken = tok; cachedEncKey = it
     }
+  }
 
   private fun encryptEnvelope(plain: String, aad: String): String? =
     runCatching {
       val key = encKey() ?: return null
-      val iv = ByteArray(12).also { java.security.SecureRandom().nextBytes(it) }
+      val iv = ByteArray(12).also { secureRandom.nextBytes(it) }
       val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
       cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key,
         javax.crypto.spec.GCMParameterSpec(128, iv))
@@ -166,8 +172,6 @@ object Api {
       throw e
     } catch (e: Exception) {
       throw ApiException("مفيش اتصال بالنت دلوقتي. اتأكد من الشبكة وحاول تاني")
-    } finally {
-      conn.disconnect()
     }
     }
   }
@@ -185,8 +189,14 @@ object Api {
       requestMethod = "GET"; connectTimeout = 6_000; readTimeout = 6_000
       setRequestProperty("Accept", "application/json")
     }
-    try { conn.responseCode in 200..299 } catch (e: Exception) { false }
-    finally { conn.disconnect() }
+    try {
+      val ok = conn.responseCode in 200..299
+      runCatching {
+        (if (ok) conn.inputStream else conn.errorStream)
+          ?.bufferedReader(Charsets.UTF_8)?.use(BufferedReader::readText)
+      }
+      ok
+    } catch (e: Exception) { false }
   }
 
   suspend fun registerDeviceKey(publicKey: String, deviceId: String) =
@@ -258,8 +268,6 @@ object Api {
       throw e
     } catch (e: Exception) {
       throw ApiException("مفيش اتصال بالنت دلوقتي. اتأكد من الشبكة وحاول تاني")
-    } finally {
-      conn.disconnect()
     }
   }
 
@@ -319,6 +327,10 @@ object Api {
       JSONObject().put("scope", scope))
   suspend fun adminBan(username: String, banned: Boolean) =
     request("POST", "/api/admin/users/${enc(username)}/ban", JSONObject().put("banned", banned))
+  suspend fun adminDeleteUser(username: String, expectedUserId: Long) =
+    request("POST", "/api/admin/users/${enc(username)}/delete-user",
+      JSONObject().put("confirm_email", username.lowercase())
+        .put("expected_user_id", expectedUserId))
   suspend fun adminGems(username: String, delta: Long, reason: String) =
     request("POST", "/api/admin/users/${enc(username)}/gems",
       JSONObject().put("delta", delta).put("reason", reason))

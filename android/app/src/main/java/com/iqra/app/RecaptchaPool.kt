@@ -6,6 +6,9 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.unit.dp
@@ -25,7 +28,14 @@ import java.util.concurrent.ConcurrentLinkedQueue
  * فالترتيب والأدمن يشتغلوا عادي. لو عملت مشكلة نشيل التوكن.
  */
 object RecaptchaPool {
-  @Volatile var sitekey: String = ""
+  // حالة Compose: المضيف يتركب بس لما يبقى فيه مفتاح فعلًا،
+  // فالكابتشا النايمة ما تاكلش عملية Chromium على الفاضي (1.0.61)
+  var sitekey: String by androidx.compose.runtime.mutableStateOf("")
+  // المضيف يتركب عند الحاجة بس (1.0.72): طلب توكن فعلي من غير
+  // كاش، وبعد التوكن أو الفشل يتفك ويتدمر WebView فلا عملية
+  // Chromium عايشة طول الجلسة على الفاضي.
+  private var hostNeeded: Boolean by
+    androidx.compose.runtime.mutableStateOf(false)
   private val waiters = ConcurrentLinkedQueue<CompletableDeferred<String?>>()
   @Volatile private var webView: WebView? = null
   @Volatile private var generatingSince: Long = 0
@@ -38,7 +48,7 @@ object RecaptchaPool {
     if (key.isNotBlank() && key != sitekey) {
       sitekey = key
       hourlyTokenValue = null; hourlyTokenAt = 0; hourlyFailAt = 0
-      webView?.post { loadPage() }
+      // مفتاح جديد ما يركّبش المضيف لوحده؛ أول طلب توكن يركّبه
     }
   }
 
@@ -50,7 +60,7 @@ object RecaptchaPool {
 
   fun invalidate() {
     hourlyTokenValue = null; hourlyTokenAt = 0; generatingSince = 0
-    webView?.post { loadPage() }
+    // الإبطال ما يركّبش المضيف؛ الطلب الجاي هو اللي يحتاجه
   }
 
   fun cachedHourlyToken(): String? {
@@ -66,7 +76,12 @@ object RecaptchaPool {
     try {
       cachedHourlyToken()?.let { return it }
       if (System.currentTimeMillis() - hourlyFailAt < 60_000) return null
-      val fresh = nextToken() ?: run {
+      hostNeeded = true
+      val fresh = try {
+        nextToken()
+      } finally {
+        hostNeeded = false
+      } ?: run {
         hourlyFailAt = System.currentTimeMillis(); return null
       }
       hourlyTokenValue = fresh
@@ -105,6 +120,7 @@ object RecaptchaPool {
   @SuppressLint("SetJavaScriptEnabled")
   @Composable
   fun InvisibleHost() {
+    if (sitekey.isBlank() || !hostNeeded) return
     AndroidView(
       modifier = Modifier.size(width = 320.dp, height = 70.dp).alpha(0f),
       factory = { context: Context ->
@@ -117,6 +133,34 @@ object RecaptchaPool {
           settings.domStorageEnabled = true
           android.webkit.CookieManager.getInstance()
             .setAcceptThirdPartyCookies(this, true)
+          settings.allowFileAccess = false
+          settings.allowContentAccess = false
+          settings.mixedContentMode =
+            android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+          settings.javaScriptCanOpenWindowsAutomatically = false
+          settings.setSupportMultipleWindows(false)
+          setDownloadListener { _, _, _, _, _ -> Unit }
+          webViewClient = object : android.webkit.WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+              view: WebView?,
+              request: android.webkit.WebResourceRequest?,
+            ): Boolean {
+              val uri = request?.url ?: return true
+              if (!request.isForMainFrame) return false
+              return !(uri.scheme == "https" &&
+                uri.host == "your-server.example.com" &&
+                uri.path == "/recaptcha")
+            }
+            override fun onRenderProcessGone(
+              view: WebView?,
+              detail: android.webkit.RenderProcessGoneDetail?,
+            ): Boolean {
+              generatingSince = 0
+              waiters.poll()?.complete(null)
+              hostNeeded = false
+              return true
+            }
+          }
           addJavascriptInterface(object {
             @JavascriptInterface
             fun onError() {
@@ -135,5 +179,21 @@ object RecaptchaPool {
         }
       },
     )
+    DisposableEffect(Unit) {
+      onDispose {
+        val wv = webView
+        webView = null
+        generatingSince = 0
+        wv?.let {
+          runCatching { it.stopLoading() }
+          runCatching { it.removeJavascriptInterface("Android") }
+          runCatching {
+            (it.parent as? android.view.ViewGroup)?.removeView(it)
+          }
+          runCatching { it.removeAllViews() }
+          runCatching { it.destroy() }
+        }
+      }
+    }
   }
 }

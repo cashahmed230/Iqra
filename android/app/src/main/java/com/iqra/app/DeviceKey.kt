@@ -32,10 +32,15 @@ object DeviceKey {
       .edit().putBoolean("device_key_registered", true).commit()
   }
 
+  @Volatile private var cachedKeyPair: java.security.KeyPair? = null
   private fun keyPair(): java.security.KeyPair {
+    // كاش زوج المفاتيح (1.0.61): تحميل KeyStore كل ريكوست كان
+    // شغل على الفاضي، والمفتاح نفسه ما بيتغيرش طول العملية
+    cachedKeyPair?.let { return it }
     val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     (ks.getEntry(ALIAS, null) as? KeyStore.PrivateKeyEntry)?.let {
       return java.security.KeyPair(it.certificate.publicKey, it.privateKey)
+        .also { kp -> cachedKeyPair = kp }
     }
     val gen = KeyPairGenerator.getInstance(
       KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
@@ -44,7 +49,7 @@ object DeviceKey {
         .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
         .setDigests(KeyProperties.DIGEST_SHA256)
         .build())
-    return gen.generateKeyPair()
+    return gen.generateKeyPair().also { cachedKeyPair = it }
   }
 
   fun publicKeyBase64(): String =

@@ -218,11 +218,10 @@ private fun AdminTabTile(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val container by animateColorAsState(
+  // 1.0.70: لون خانة الأدمن يتبدل فورًا بلا أنيميشن.
+  val container =
     if (selected) MaterialTheme.colorScheme.primary
-    else MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-    tween(180), label = "adminTabContainer",
-  )
+    else MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
   val content = if (selected) MaterialTheme.colorScheme.onPrimary
   else MaterialTheme.colorScheme.onSurface
   Box(
@@ -959,7 +958,14 @@ fun AdminUsers(state: AppState) {
   selected?.let { raw ->
     val u = raw.optJSONObject("user") ?: raw
     AdminUserDialog(state, u, onClose = { selected = null },
-      onChanged = { scope.launch { load() } })
+      onChanged = {
+        val changed = u.strOf("username", "user").lowercase()
+        searchResults = searchResults?.filter { row ->
+          row.strOf("username", "user").lowercase() != changed &&
+            row.strOf("email").lowercase() != changed
+        }
+        scope.launch { load() }
+      })
   }
 }
 
@@ -1057,6 +1063,8 @@ fun AdminUserDialog(
   var reason by remember { mutableStateOf("") }
   var busy by remember { mutableStateOf(false) }
   var confirmBan by remember { mutableStateOf<Boolean?>(null) }
+  var confirmDelete by remember { mutableStateOf(false) }
+  var deleteError by remember { mutableStateOf("") }
   var confirmGems by remember { mutableStateOf<Long?>(null) }
   var confirmLevel by remember { mutableStateOf<Int?>(null) }
   var levelText by remember(u) {
@@ -1126,6 +1134,7 @@ fun AdminUserDialog(
               fontSize = 12.sp, fontWeight = FontWeight.Bold,
               color = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(6.dp))
+            DetailRow("رقم الـID", fmt(u.longOf("user_id")))
             DetailRow("الجواهر الحالية",
               "${fmt(u.longOf("gems"))} (${egpText(u.longOf("gems"), state.gemsPerEgp)})")
             DetailRow("كل اللي جمعه", fmt(total))
@@ -1291,8 +1300,9 @@ fun AdminUserDialog(
           )
         }
         Spacer(Modifier.height(14.dp))
-        OutlinedButton(
+        if (!u.optBoolean("is_admin")) OutlinedButton(
           onClick = { confirmBan = !banned },
+          enabled = !busy,
           modifier = Modifier.fillMaxWidth().height(50.dp),
           shape = RoundedCornerShape(13.dp),
         ) {
@@ -1306,10 +1316,87 @@ fun AdminUserDialog(
             else MaterialTheme.colorScheme.error,
             fontWeight = FontWeight.Bold)
         }
+        if (state.me?.isAdmin == true && !u.optBoolean("is_admin") &&
+            username.lowercase() != state.me?.username?.lowercase()) {
+          Spacer(Modifier.height(18.dp))
+          Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+              .background(MaterialTheme.colorScheme.error.copy(alpha = 0.09f))
+              .border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f),
+                RoundedCornerShape(16.dp))
+              .padding(14.dp),
+          ) {
+            Column {
+              Text("حذف المستخدم نهائيًا",
+                color = MaterialTheme.colorScheme.error,
+                fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+              Spacer(Modifier.height(5.dp))
+              Text(
+                "لو دخل بجيميل غلط أو عايز يغيره: الحذف يشيل الحساب " +
+                  "والجواهر والسحب واللوج والإشعارات وربط الجهاز خالص، " +
+                  "ويقدر يسجل جديد على نفس الجهاز. مفيش رجوع بعد الحذف.",
+                fontSize = 12.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+              if (deleteError.isNotBlank()) {
+                Spacer(Modifier.height(7.dp))
+                Text(deleteError, color = MaterialTheme.colorScheme.error,
+                  fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+              }
+              Spacer(Modifier.height(11.dp))
+              Button(
+                onClick = { deleteError = ""; confirmDelete = true },
+                enabled = !busy && u.longOf("user_id") > 0,
+                colors = ButtonDefaults.buttonColors(
+                  containerColor = MaterialTheme.colorScheme.error),
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                shape = RoundedCornerShape(13.dp),
+              ) {
+                Icon(Icons.Rounded.Delete, contentDescription = null,
+                  modifier = Modifier.size(19.dp))
+                Spacer(Modifier.width(7.dp))
+                Text("احذف المستخدم خالص", fontWeight = FontWeight.ExtraBold)
+              }
+            }
+          }
+        }
       }
     },
     confirmButton = { TextButton(onClick = onClose) { Text("اقفل") } },
   )
+
+  if (confirmDelete) {
+    AdminConfirm(
+      text = "هل أنت متأكد؟ هتحذف $email نهائيًا من التطبيق وقاعدة " +
+        "البيانات، بكل جواهره وطلبات سحبه واللوج والإشعارات وربط " +
+        "جهازه. يقدر بعدها يسجل جديد على نفس الجهاز، ورقم الـID " +
+        "المحذوف مش هيتاخد تاني. مفيش رجوع بعد الحذف.",
+      confirmLabel = "نعم، احذف نهائيًا",
+      dismissLabel = "لا، خليه",
+      destructive = true,
+      onDismiss = { confirmDelete = false },
+      onConfirm = {
+        confirmDelete = false
+        busy = true
+        deleteError = ""
+        scope.launch {
+          try {
+            val deleted = Api.adminDeleteUser(email, u.longOf("user_id"))
+            val deletedWithdrawalIds = deleted
+              .optJSONArray("deleted_withdrawal_ids")?.let { arr ->
+                (0 until arr.length()).map { arr.optString(it) }
+                  .filter { it.isNotBlank() }.toSet()
+              } ?: emptySet()
+            state.removeDeletedUserFromCaches(email, deletedWithdrawalIds)
+            state.showToast("اتحذف $email خالص واتفك ربط جهازه")
+            onChanged()
+            onClose()
+          } catch (e: Exception) {
+            deleteError = e.message ?: "معرفناش نحذف المستخدم، حاول تاني"
+          } finally { busy = false }
+        }
+      },
+    )
+  }
 
   confirmBan?.let { target ->
     AdminConfirm(
@@ -2961,7 +3048,8 @@ private fun AdminUsageAnalysis(state: AppState) {
   var detailUser by remember { mutableStateOf<JSONObject?>(null) }
   var query by remember { mutableStateOf("") }
   var loading by remember { mutableStateOf(true) }
-  LaunchedEffect(query) {
+  var refreshTick by remember { mutableIntStateOf(0) }
+  LaunchedEffect(query, refreshTick) {
     // بحث فوري بالبريد/الاسم/ID مع تهدئة بسيطة وهو بيكتب
     if (query.isNotBlank()) kotlinx.coroutines.delay(350)
     loading = true
@@ -3174,7 +3262,7 @@ private fun AdminUsageAnalysis(state: AppState) {
   detailUser?.let { raw ->
     AdminUserDialog(state, raw.optJSONObject("user") ?: raw,
       onClose = { detailUser = null },
-      onChanged = { state.refreshAdminUsers() })
+      onChanged = { refreshTick++; state.refreshAdminUsers() })
   }
 }
 

@@ -54,12 +54,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Canvas as GraphicsCanvas
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -69,6 +74,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.iqra.app.data.DeviceProfile
 import com.iqra.app.data.fmt
 import kotlinx.coroutines.delay
 import kotlin.math.PI
@@ -79,12 +85,26 @@ import kotlin.math.sin
 @Composable
 fun PageBackground(style: PageStyle, dark: Boolean, content: @Composable () -> Unit) {
   val colors = if (dark) style.darkBg else style.lightBg
+  val context = LocalContext.current
+  val profile = remember { DeviceProfile.current(context) }
   Box(
     Modifier.fillMaxSize().background(Brush.verticalGradient(colors))
   ) {
-    Canvas(Modifier.fillMaxSize()) {
+    // زخرفة الخلفية بتتسجل مرة واحدة في Picture وتتعاد رسمتها
+    // كصورة جاهزة (1.0.62)، بدل مئات المسارات بتتبني وتترسم كل
+    // إطار على معالج رسم ضعيف زي M31. الشكل نفسه بالحرف،
+    // والكاش بيتبني من جديد بس لو المقاس أو الشكل اتغير.
+    Box(Modifier.fillMaxSize().drawWithCache {
       val ink = (if (dark) Color.White else style.accent).copy(alpha = if (dark) 0.05f else 0.07f)
-      val step = 92f
+      val step = 92f / profile.patternDensity
+      val picture = android.graphics.Picture()
+      val recordingCanvas = picture.beginRecording(
+        size.width.toInt().coerceAtLeast(1),
+        size.height.toInt().coerceAtLeast(1),
+      )
+      CanvasDrawScope().draw(
+        this, layoutDirection, GraphicsCanvas(recordingCanvas), size,
+      ) {
       when (style.pattern) {
         0 -> { // نجوم ثمانية
           var y = step / 2
@@ -133,18 +153,18 @@ fun PageBackground(style: PageStyle, dark: Boolean, content: @Composable () -> U
           }
         }
         3 -> { // نقاط ونجوم صغيرة
-          var y = 30f
+          var y = 30f / profile.patternDensity
           while (y < size.height) {
-            var x = 30f
+            var x = 30f / profile.patternDensity
             while (x < size.width) {
               drawCircle(ink, 2.4f, Offset(x, y))
-              x += 54f
+              x += 54f / profile.patternDensity
             }
-            y += 54f
+            y += 54f / profile.patternDensity
           }
         }
         4 -> { // موجات
-          var y = 40f
+          var y = 40f / profile.patternDensity
           while (y < size.height) {
             val p = Path()
             var x = 0f
@@ -155,14 +175,14 @@ fun PageBackground(style: PageStyle, dark: Boolean, content: @Composable () -> U
               x += 120f
             }
             drawPath(p, ink, style = Stroke(1.6f))
-            y += 72f
+            y += 72f / profile.patternDensity
           }
         }
         5 -> { // شبكة
           var x = 0f
-          while (x < size.width) { drawLine(ink, Offset(x, 0f), Offset(x, size.height), 1.2f); x += 46f }
+          while (x < size.width) { drawLine(ink, Offset(x, 0f), Offset(x, size.height), 1.2f); x += 46f / profile.patternDensity }
           var y = 0f
-          while (y < size.height) { drawLine(ink, Offset(0f, y), Offset(size.width, y), 1.2f); y += 46f }
+          while (y < size.height) { drawLine(ink, Offset(0f, y), Offset(size.width, y), 1.2f); y += 46f / profile.patternDensity }
         }
         7 -> { // زهور: خمس بتلات حول مركز
           var row = 0
@@ -203,7 +223,12 @@ fun PageBackground(style: PageStyle, dark: Boolean, content: @Composable () -> U
           drawRect(ink, Offset(14f, 14f), androidx.compose.ui.geometry.Size(size.width - 28f, size.height - 28f), style = Stroke(2f))
         }
       }
-    }
+      }
+      picture.endRecording()
+      onDrawBehind {
+        drawIntoCanvas { it.nativeCanvas.drawPicture(picture) }
+      }
+    })
     content()
   }
 }
@@ -263,40 +288,25 @@ fun autoNumberSp(text: String, base: Float, min: Float = 8f, shift: Int = 0): Fl
 
 @Composable
 fun GemCounter(gems: Long, modifier: Modifier = Modifier) {
-  var shown by remember { mutableLongStateOf(gems) }
-  val pulse = remember { Animatable(1f) }
-  LaunchedEffect(gems) {
-    if (gems == shown) return@LaunchedEffect
-    val from = shown
-    val diff = gems - from
-    pulse.animateTo(1.18f, tween(150))
-    val steps = 24
-    for (i in 1..steps) {
-      shown = from + diff * i / steps
-      kotlinx.coroutines.delay(26)
-    }
-    shown = gems
-    pulse.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessLow))
-  }
+  // 1.0.70: العدد يظهر فورًا ثابتًا، بلا عدّ تصاعدي ولا نبضة.
   Row(
     modifier.clip(RoundedCornerShape(50))
       .background(Brush.verticalGradient(listOf(Color(0xFF12A58C), Color(0xFF065F56))))
-      .padding(horizontal = 12.dp, vertical = 5.dp)
-      .scale(pulse.value),
+      .padding(horizontal = 12.dp, vertical = 5.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     GemIcon(Modifier.size(24.dp))
     Spacer(Modifier.width(6.dp))
-    Text(fmt(shown), fontWeight = FontWeight.ExtraBold,
-      fontSize = autoNumberSp(fmt(shown), 16f).sp, color = Color.White,
+    Text(fmt(gems), fontWeight = FontWeight.ExtraBold,
+      fontSize = autoNumberSp(fmt(gems), 16f).sp, color = Color.White,
       maxLines = 1, softWrap = false)
   }
 }
 
 /**
- * خانة الليفل استامبة واحدة لازقة وكلها بتغلي/بتتموّج بنفس النوع:
+ * خانة الليفل استامبة واحدة لازقة وثابتة في 1.0.70 بلا فقاعات:
  * LV أقصى الشمال، جنبها رقم الليفل والنجمة، ورقم المتبقي على اليمين،
- * والنصوص واضحة فوق الحركة بظل. الليفل من الخادم لو موجود (طبيعي +
+ * والنصوص واضحة فوق الموجة الثابتة بظل. الليفل من الخادم لو موجود (طبيعي +
  * تعديل أدمن يدوي منفصل عن الجواهر).
  */
 @Composable
@@ -308,28 +318,19 @@ fun LevelBadge(
     val per = if (levelGems > 0) levelGems else 10_000
     val level = serverLevel ?: (totalGems / per)
     val progress = (totalGems % per).toFloat() / per.toFloat()
-    val animatedProgress by animateFloatAsState(
-        progress, tween(900), label = "levelProgress",
-    )
-    val pulse = remember { Animatable(1f) }
-    var lastLevel by remember { mutableLongStateOf(level) }
-    var celebrate by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    LaunchedEffect(level) {
-        if (level > lastLevel) {
-            celebrate++
-            pulse.animateTo(1.18f, tween(200))
-            pulse.animateTo(1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessLow))
-        }
-        lastLevel = level
-    }
+    // 1.0.70: تقدم الليفل فوري ثابت، بلا نبضة ولا شماريخ ولا
+    // فقاعات نهائيًا بطلب أحمد.
+    val animatedProgress = progress
     val remaining = per - (totalGems % per)
-    val wave = rememberInfiniteTransition(label = "levelWave")
-    val phase by wave.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            tween(2600, easing = LinearEasing), RepeatMode.Restart,
-        ), label = "levelWavePhase",
-    )
+    val levelContext = LocalContext.current
+    val levelProfile = remember { DeviceProfile.current(levelContext) }
+    // موجة ثابتة بنفس الشكل، بخطوات أقل على المتوسط وضعيف الرسم
+    // ومنه M31؛ بلا طور متحرك وبلا فقاعات.
+    val waveSteps = when {
+      levelProfile.weakGpuSoc -> 18
+      levelProfile.tier == com.iqra.app.data.PerfTier.MEDIUM -> 24
+      else -> 36
+    }
     val shadow = androidx.compose.ui.text.TextStyle(
         shadow = androidx.compose.ui.graphics.Shadow(
             Color.Black.copy(alpha = 0.65f), Offset(0f, 1f), 2.5f,
@@ -342,11 +343,10 @@ fun LevelBadge(
           (if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(widthDp.dp))
               .height(heightDp.dp)
               .clip(RoundedCornerShape(50))
-              .border(1.2.dp, Color(0xFFFDE68A).copy(alpha = 0.85f), RoundedCornerShape(50))
-              .scale(pulse.value),
+              .border(1.2.dp, Color(0xFFFDE68A).copy(alpha = 0.85f), RoundedCornerShape(50)),
       ) {
-        // خلفية الاستامبة كلها بتغلي: تدرج برتقاني وموجة وفقاعات على
-        // الكبسولة كلها، والجزء المنجز أفتح، بلا جزء ثابت وجزء بيغلي
+        // خلفية الاستامبة ثابتة: تدرج برتقاني وموجة ثابتة على
+        // الكبسولة كلها، والجزء المنجز أفتح، بلا فقاعات نهائيًا
         Canvas(Modifier.fillMaxSize()) {
             val w = size.width; val h = size.height
             val radius = androidx.compose.ui.geometry.CornerRadius(h / 2f, h / 2f)
@@ -367,26 +367,15 @@ fun LevelBadge(
                 )
             }
             val wavePath = Path()
-            val steps = 36
+            val steps = waveSteps
             for (i in 0..steps) {
                 val x = w * i / steps
                 val y = h * 0.30f +
-                    sin((i.toFloat() / steps * 2.6f + phase) * 2f * PI.toFloat()) * h * 0.13f
+                    sin((i.toFloat() / steps * 2.6f + 0.25f) * 2f * PI.toFloat()) * h * 0.13f
                 if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
             }
             drawPath(wavePath, Color.White.copy(alpha = 0.40f),
                 style = Stroke(width = h * 0.10f))
-            for (i in 0 until 10) {
-                val rise = (phase + i * 0.37f) % 1f
-                val bx = w * (i + 0.5f) / 10f +
-                    sin((phase + i) * 2f * PI.toFloat()) * 2f
-                val by = h - rise * h
-                drawCircle(
-                    Color.White.copy(alpha = 0.28f * (1f - rise)),
-                    radius = h * (0.06f + (i % 3) * 0.03f),
-                    center = Offset(bx, by),
-                )
-            }
         }
         Row(
             Modifier.fillMaxSize().padding(start = 10.dp, end = 10.dp),
@@ -418,37 +407,13 @@ fun LevelBadge(
         }
       }
       }
-      if (celebrate > 0) LevelUpBurst(celebrate)
     }
 }
 
 /** فرقعة شماريخ احتفالية عند صعود ليفل — جسيمات فقط، بلا كلام وبلا اهتزاز */
 @Composable
 fun LevelUpBurst(trigger: Int) {
-    val progress = remember(trigger) { Animatable(0f) }
-    LaunchedEffect(trigger) {
-        progress.snapTo(0f)
-        progress.animateTo(1f, tween(1400))
-    }
-    val p = progress.value
-    if (p >= 1f) return
-    val colors = listOf(
-        Color(0xFFF59E0B), Color(0xFF22D3EE), Color(0xFFEC4899),
-        Color(0xFF34D399), Color(0xFFFDE68A), Color(0xFFA78BFA),
-    )
-    Canvas(Modifier.size(220.dp).offset { IntOffset(-70, -40) }) {
-        val cx = size.width / 2f; val cy = size.height / 2f
-        for (i in 0 until 42) {
-            val angle = i * 2.39996f // توزيع ذهبي
-            val speed = 0.35f + (i % 7) * 0.11f
-            val dist = p * speed * size.width * 0.52f
-            val x = cx + kotlin.math.cos(angle) * dist
-            val y = cy + kotlin.math.sin(angle) * dist + p * p * size.height * 0.22f
-            val alpha = (1f - p).coerceIn(0f, 1f)
-            drawCircle(colors[i % colors.size].copy(alpha = alpha),
-                radius = (3f + (i % 4)) * (1f - p * 0.5f), center = Offset(x, y))
-        }
-    }
+    // 1.0.70: اتوقفت الحركة بطلب أحمد؛ الشكل والجواهر ثابتة.
 }
 
 
@@ -576,6 +541,9 @@ fun FramedAvatar(name: String, imageUrl: String? = null, rank: Long = 0, size: I
 /** جواهر تطير من الآية لعداد الجواهر فوق على اليمين */
 @Composable
 fun FlyingGems(trigger: Int, modifier: Modifier = Modifier) {
+    // 1.0.70: الجواهر الطايرة مستثناة صراحة من إلغاء الحركة بطلب
+    // أحمد؛ باقي الحركة ثابتة ما عدا شريط تحميل الدخول وفقاعاته
+    // وشريط تحميل صورة البروفايل ونجوم/قلوب اللمس.
     if (trigger == 0) return
     val progress = remember(trigger) { Animatable(0f) }
     LaunchedEffect(trigger) {
@@ -619,6 +587,7 @@ fun FlyingGems(trigger: Int, modifier: Modifier = Modifier) {
     }
 }
 
+
 /** زرار ثلاثي الأبعاد بتأثير ضغط حقيقي */
 @Composable
 fun Press3DButton(
@@ -632,10 +601,8 @@ fun Press3DButton(
     height: androidx.compose.ui.unit.Dp = 62.dp,
 ) {
     val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val offsetY by androidx.compose.animation.core.animateDpAsState(
-        if (pressed) 5.dp else 0.dp, tween(70), label = "press3d",
-    )
+    // 1.0.70: وش الزرار ثابت، بلا حركة ضغط.
+    val offsetY = 0.dp
     Box(modifier.height(height + 6.dp)) {
         Box(
             Modifier.fillMaxWidth().height(height)
@@ -671,18 +638,76 @@ fun Press3DButton(
     }
 }
 
+// كاش صور في الذاكرة بحجم DeviceProfile فعليًا (1.0.61): الضعيف
+// ما ياخدش 24MB ثابتة من هيب صغير، وصف الترتيب ما يفكش الصورة
+// بالحجم الكامل من القرص كل مرة يظهر.
+@Volatile private var netImageMemoryCache:
+  android.util.LruCache<String, android.graphics.Bitmap>? = null
+
+private fun netImageCache(context: android.content.Context):
+  android.util.LruCache<String, android.graphics.Bitmap> =
+  netImageMemoryCache ?: synchronized(NetImageCacheLock) {
+    netImageMemoryCache ?: object :
+      android.util.LruCache<String, android.graphics.Bitmap>(
+        (DeviceProfile.current(context).imageCacheBytes / 1024)
+          .toInt().coerceAtLeast(1024),
+      ) {
+      override fun sizeOf(
+        key: String,
+        value: android.graphics.Bitmap,
+      ): Int = (value.byteCount / 1024).coerceAtLeast(1)
+    }.also { netImageMemoryCache = it }
+  }
+
+private object NetImageCacheLock
+
+/** مسح صورة واحدة من الذاكرة والقرص، زي صورة مستخدم اتحذف. */
+fun evictNetImage(context: android.content.Context, url: String) {
+  if (url.isBlank()) return
+  runCatching { netImageMemoryCache?.remove(url) }
+  runCatching {
+    val fileName = java.security.MessageDigest.getInstance("SHA-256")
+      .digest(url.toByteArray(Charsets.UTF_8))
+      .joinToString("") { "%02x".format(it) } + ".img"
+    java.io.File(java.io.File(context.cacheDir, "images"), fileName).delete()
+  }
+}
+
+/** تفريغ كاش الصور عند ضغط الذاكرة؛ الصور ترجع من القرص/النت */
+fun trimNetImageCache(level: Int) {
+  val cache = netImageMemoryCache ?: return
+  // ضغط المقدمة RUNNING_LOW/CRITICAL أهم وقت الجلسة (1.0.62)،
+  // مش مستويات الخلفية بس
+  if (
+    level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE ||
+    level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+  ) {
+    cache.evictAll()
+  } else if (
+    level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
+    level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+  ) {
+    cache.trimToSize(cache.maxSize() / 2)
+  }
+}
+
 /** صورة من النت مع كاش على الجهاز (من غير مكتبات تقيلة) */
 @Composable
 fun NetImage(url: String, modifier: Modifier = Modifier, fallbackText: String = "") {
   val context = LocalContext.current
   var bitmap by androidx.compose.runtime.remember(url) {
-    androidx.compose.runtime.mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+    androidx.compose.runtime.mutableStateOf(
+      netImageCache(context).get(url)?.asImageBitmap())
   }
   androidx.compose.runtime.LaunchedEffect(url) {
+    if (bitmap != null) return@LaunchedEffect
     bitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
       runCatching {
         val dir = java.io.File(context.cacheDir, "images").apply { mkdirs() }
-        val file = java.io.File(dir, url.hashCode().toString() + ".img")
+        val fileName = java.security.MessageDigest.getInstance("SHA-256")
+          .digest(url.toByteArray(Charsets.UTF_8))
+          .joinToString("") { "%02x".format(it) } + ".img"
+        val file = java.io.File(dir, fileName)
         fun download(): Boolean {
           val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
           conn.connectTimeout = 15_000
@@ -702,8 +727,9 @@ fun NetImage(url: String, modifier: Modifier = Modifier, fallbackText: String = 
           // كتابة ذرية: إغلاق مفاجئ أثناء التنزيل لا يسيب صورة نصف
           // محملة في الكاش تظهر مكسورة/فاضية في كل دخول بعد كده
           val tmp = java.io.File(dir, file.name + ".part")
+          // قراءة كاملة وإغلاق الستريم يخلي الاتصال قابل لإعادة
+          // الاستخدام؛ disconnect كان بيقتل keep-alive كل صورة
           conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
-          conn.disconnect()
           if (tmp.length() == 0L) { tmp.delete(); return false }
           if (file.exists()) file.delete()
           return tmp.renameTo(file) || runCatching {
@@ -713,15 +739,34 @@ fun NetImage(url: String, modifier: Modifier = Modifier, fallbackText: String = 
         if (!file.exists() || file.length() == 0L) {
           if (!download()) return@runCatching null
         }
-        var bmp = android.graphics.BitmapFactory.decodeFile(file.absolutePath)
+        // فك بمقاس حسب قوة الجهاز بدل الحجم الكامل: صورة بروفايل
+        // كبيرة ما تاكلش رام جهاز ضعيف وهي بتتعرض صغيرة
+        val maxDecodePx = when (DeviceProfile.current(context).tier) {
+          com.iqra.app.data.PerfTier.LOW -> 384
+          com.iqra.app.data.PerfTier.MEDIUM -> 512
+          com.iqra.app.data.PerfTier.HIGH -> 768
+        }
+        fun decodeSampled(): android.graphics.Bitmap? {
+          val bounds = android.graphics.BitmapFactory.Options()
+            .apply { inJustDecodeBounds = true }
+          android.graphics.BitmapFactory.decodeFile(file.absolutePath, bounds)
+          var sample = 1
+          while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxDecodePx) {
+            sample *= 2
+          }
+          return android.graphics.BitmapFactory.decodeFile(
+            file.absolutePath,
+            android.graphics.BitmapFactory.Options()
+              .apply { inSampleSize = sample },
+          )
+        }
+        var bmp = decodeSampled()
         if (bmp == null) {
           // كاش تالف: امسح واجلب من جديد مرة واحدة بدل صورة فاضية للأبد
           runCatching { file.delete() }
-          if (download()) {
-            bmp = android.graphics.BitmapFactory.decodeFile(file.absolutePath)
-          }
+          if (download()) bmp = decodeSampled()
         }
-        bmp?.asImageBitmap()
+        bmp?.also { netImageCache(context).put(url, it) }?.asImageBitmap()
       }.getOrNull()
     }
   }

@@ -27,8 +27,16 @@ class MicGain {
     gain = 1f
   }
 
-  /** يعالج إطار PCM16 ويرجع عينات float في [-1,1] جاهزة للمحرك. */
-  fun process(shorts: ShortArray, count: Int): FloatArray {
+  /**
+   * يعالج إطار PCM16 ويرجع عينات float في [-1,1] جاهزة للمحرك.
+   * holdGain يجمد الكسب أثناء سكوت محذوف بالـVAD حتى لا تبدأ أول
+   * كلمة واطية بعد وقفة طويلة من كسب 1؛ المرشح يفضل شغال.
+   */
+  fun process(
+    shorts: ShortArray,
+    count: Int,
+    holdGain: Boolean = false,
+  ): FloatArray {
     val out = FloatArray(count)
     if (count <= 0) return out
     var sumSq = 0.0
@@ -53,9 +61,12 @@ class MicGain {
       // سكوت/دوشة: ما نضخمش، ونرجع بالكسب بهدوء
       1f
     }
-    // هجوم سريع عشان أول الكلمة الواطية ما تضيعش، تحرير أبطأ
-    val coeff = if (targetGain > gain) 0.55f else 0.08f
-    gain += (targetGain - gain) * coeff
+    // هجوم سريع عشان أول الكلمة الواطية ما تضيعش، تحرير أبطأ.
+    // أثناء سكوت VAD المحذوف الكسب يتجمد بدل الهبوط لـ1.
+    if (!holdGain) {
+      val coeff = if (targetGain > gain) 0.55f else 0.08f
+      gain += (targetGain - gain) * coeff
+    }
     val g = gain
     for (i in 0 until count) {
       out[i] = tanh(out[i] * g * 1.15f).coerceIn(-1f, 1f)

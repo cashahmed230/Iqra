@@ -64,6 +64,17 @@ class IqraDb(context: Context) :
         }
     }.getOrNull()
 
+    /** حذف بيانات حساب محلية عند تبديل هوية الحساب على الجهاز. */
+    fun clearUser(username: String) {
+        if (username.isBlank()) return
+        runCatching {
+            val db = writableDatabase
+            db.delete("progress", "username=?", arrayOf(username))
+            db.delete("sessions", "username=?", arrayOf(username))
+            db.delete("errors", "username=?", arrayOf(username))
+        }
+    }
+
     fun startSession(username: String, surah: Int, ayah: Int): Long =
         runCatching {
             writableDatabase.insert(

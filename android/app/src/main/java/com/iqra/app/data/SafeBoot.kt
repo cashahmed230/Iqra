@@ -25,7 +25,7 @@ object SafeBoot {
       if (marker(app, "qvp").exists()) {
         qvpDisabled = true
         marker(app, "qvp").delete()
-        File(app.filesDir, "qvp-v0.8.0").deleteRecursively()
+        File(app.filesDir, "qvp-v0.8.0-noalif-1.0.22").deleteRecursively()
       }
       if (marker(app, "tilawa").exists()) {
         tilawaNeedsRecheck = true

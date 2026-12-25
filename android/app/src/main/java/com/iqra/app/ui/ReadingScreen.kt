@@ -109,6 +109,8 @@ import com.iqra.app.audio.GateDecision
 import com.iqra.app.audio.GatePosition
 import com.iqra.app.audio.GateWord
 import com.iqra.app.audio.StrictReadingGate
+import com.iqra.app.audio.ExpectedWord
+import com.iqra.app.audio.TajweedCollector
 import dev.tilawa.TilawaEvent
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -117,7 +119,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.UUID
 
-private enum class ReadPhase { IDLE, PREPARING, LISTENING }
+internal enum class ReadPhase { IDLE, PREPARING, LISTENING }
 
 private const val REVIEW_DELAY_MS = 0L // جواهر وقتي فورًا لحظيًا (أحمد 1.0.30)
 
@@ -134,7 +136,7 @@ private data class CompletedAyah(
     val correctLetters: Int,
 )
 
-private val Gold = Color(0xFFB8860B)
+internal val Gold = Color(0xFFB8860B)
 private val MushafPaper = Color(0xFFFFF8E7)
 private val MushafPaperDeep = Color(0xFFFFF0CC)
 private val MushafInk = Color(0xFF211A12)
@@ -152,7 +154,7 @@ private fun isAllahWord(word: String): Boolean {
     )
 }
 
-private val AllahRed = Color(0xFFC62828)
+internal val AllahRed = Color(0xFFC62828)
 
 /** ألوان قواعد التجويد بمفتاح صورة المصحف المرجعية اللي بعتها أحمد */
 private fun tajweedColor(code: Char?, ink: Color): Color = when (code) {
@@ -239,6 +241,7 @@ fun ReadingScreen(state: AppState) {
     var segmentEnd by remember { mutableStateOf(AyahRef(1, 1)) }
 
     val ayahStart = remember { mutableMapOf<String, Long>() }
+    val tajweedCollector = remember { TajweedCollector() }
     val nonceCache = remember { mutableMapOf<String, Pair<String?, Int>>() }
     val submitQueue = remember { Channel<CompletedAyah>(Channel.UNLIMITED) }
     val attemptByRef = remember { mutableMapOf<String, Long>() }
@@ -365,6 +368,27 @@ fun ReadingScreen(state: AppState) {
         state.reciterPlayer.prefetch(state.reciter, ns, na)
     }
 
+    fun expectedWordsForAsr(): List<ExpectedWord> {
+        val out = mutableListOf<ExpectedWord>()
+        // من حالة الموضع الحية مش curRef المتجمد وقت بدء المقطع،
+        // عشان البديل يكمل بعد عبور آية للي بعدها.
+        var ref = AyahRef(curSurah, curAyah)
+        var start = curWord.coerceAtLeast(0)
+        while (out.size < 80) {
+            val words = Quran.words(ref.surah, ref.ayah)
+                .drop(Quran.basmalaOffset(ref.surah, ref.ayah))
+                .filter { w -> w.any { it in '\u0621'..'\u064A' || it == '\u0671' } }
+            for (i in start until words.size) {
+                out.add(ExpectedWord(ref.surah, ref.ayah, i + 1, words[i]))
+                if (out.size >= 80) break
+            }
+            val (ns, na, _) = Quran.nextPosition(ref.surah, ref.ayah, 1)
+            ref = AyahRef(ns, na)
+            start = 0
+        }
+        return out
+    }
+
     fun enqueueCompleted(ref: AyahRef) {
         if (ref.key in doneAyahs) return
         doneAyahs = doneAyahs + ref.key
@@ -379,11 +403,26 @@ fun ReadingScreen(state: AppState) {
                 Quran.lettersOf("بسم الله الرحمن الرحيم") else 0
         val correct = totalLetters.coerceAtLeast(1)
         val duration = (finished - started).coerceAtLeast(1)
+        val engine = state.tilawa.engineName
+        val tajweed = tajweedCollector.buildAyahReport(ref.surah, ref.ayah, engine)
+        if (engine == "asr") {
+            // البديل الاحتياطي ما عندوش Word Microscope، فمفيش
+            // نسبة تجويد مخترعة؛ الآية تتسجل بلا قياس تجويد.
+            tajweed.put("score", JSONObject.NULL)
+            tajweed.optJSONObject("categories")?.let { cats ->
+                val keys = cats.keys()
+                while (keys.hasNext()) {
+                    cats.optJSONObject(keys.next())?.put("score", JSONObject.NULL)
+                }
+            }
+        }
         val body = JSONObject()
             .put("nonce", nonce ?: JSONObject.NULL)
             .put("surah", ref.surah)
             .put("ayah", ref.ayah)
-            .put("accuracy", 1.0)
+            .put("engine", engine)
+            .put("tajweed", tajweed)
+            .put("accuracy", if (engine == "asr") 0.95 else 1.0)
             .put("duration_ms", maxOf(duration, totalLetters * 55L, 450L))
             .put("correct_letters", correct)
             .put("idempotency_key", UUID.randomUUID().toString())
@@ -394,6 +433,7 @@ fun ReadingScreen(state: AppState) {
         // في أي لحظة لا يضيع الآية ولا يرجع بالموضع للبداية.
         state.store.addPending(body)
         state.pendingCount = state.store.pendingCompletions().size
+        state.recordLocalTajweed(tajweed)
         state.localAdvance(ref.surah, ref.ayah, state.me?.khatma ?: 1, correct.toLong())
         // الجواهر تطير لحظة الإتمام المحلي لليمين نحو العدّاد،
         // لا بعد مراجعة/رد الشبكة
@@ -455,6 +495,7 @@ fun ReadingScreen(state: AppState) {
         listenHighlightWord = -1
         sessionBroken = true
         gate?.let { applyGateDecision(it.finish()) }
+        state.store.flushWordProgress()
         scope.launch { state.flushPending() }
         state.tilawa.stopSession()
         phase = ReadPhase.IDLE
@@ -524,7 +565,7 @@ fun ReadingScreen(state: AppState) {
     // حسم بالمهلة أثناء الجلسة: تقدم متجمع/شبهات Checker لا تحبس إتمامات
     LaunchedEffect(phase) {
         while (phase == ReadPhase.LISTENING) {
-            delay(250)
+            delay(100)
             val g = gate ?: continue
             scope.launch(eventDispatcher) {
                 applyGateDecision(g.tick(System.currentTimeMillis()))
@@ -538,19 +579,24 @@ fun ReadingScreen(state: AppState) {
         // صوت القارئ لا يُحسب قراءة أبدًا
         if (playingReciter || phase != ReadPhase.LISTENING || sessionBroken) return
         val g = gate ?: return
-        // اختر المرشح اللي مداه يغطي موضعنا الحالي، مش أول مرشح وخلاص:
-        // مرشح قافز في القائمة لا يلغي مرشحًا صحيحًا متسلسلًا.
-        val cand = event.observed.minByOrNull { c ->
-            val end = linearIndex(c.word.surah, c.word.ayah) * 1000 + c.word.word
-            val cur = linearIndex(curSurah, curAyah) * 1000 + curWord + 1
-            kotlin.math.abs(end - cur)
-        } ?: event.observed.firstOrNull()
+        // كل المرشحين يروحوا للبوابة (1.0.68): اختيار مرشح واحد
+        // هنا كان يفضّل القديم القريب ويرمي الصح المتقدم.
+        val cand = event.observed.maxByOrNull { it.confidence }
         val decision = g.onPosition(
             GatePosition(
                 timeMs = event.timeMs,
                 state = event.state,
                 expected = event.expected?.toGateWord(),
                 candidate = cand?.let {
+                    GateCandidate(
+                        word = it.word.toGateWord(),
+                        spanStart = it.spanStart.toGateWord(),
+                        spanEnd = it.spanEnd.toGateWord(),
+                        confidence = it.confidence,
+                        per = it.per,
+                    )
+                },
+                candidates = event.observed.map {
                     GateCandidate(
                         word = it.word.toGateWord(),
                         spanStart = it.spanStart.toGateWord(),
@@ -574,12 +620,19 @@ fun ReadingScreen(state: AppState) {
 
     fun onChecker(event: TilawaEvent.Checker) {
         if (playingReciter) return
-        // تصنيف خطأ متوقع/منطوق يُسجل محليًا: زيادة/نقص/تغيير/حروف
-        state.db.recordError(
-            state.me?.username ?: "", event.location.surah,
-            event.location.ayah, event.location.word,
-            event.errorClass, event.state,
-        )
+        // تسجيل تشخيصي بره مسار البوابة التسلسلي (1.0.67):
+        // كتابة SQLite ما تأخرش حدث الكلمة اللي بعدها.
+        val errUser = state.me?.username ?: ""
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            state.db.recordError(
+                errUser, event.location.surah,
+                event.location.ayah, event.location.word,
+                event.errorClass, event.state,
+            )
+        }
+        // التجويد تقرير بس: يتجمع هنا وما يدخلش قرار البوابة
+        // إلا بأصناف الحروف/الكلمات اللي البوابة أصلًا بتمنعها.
+        tajweedCollector.onChecker(event)
         if (phase != ReadPhase.LISTENING || sessionBroken) return
         val g = gate ?: return
         applyGateDecision(
@@ -605,13 +658,18 @@ fun ReadingScreen(state: AppState) {
                 scope = scope, surah = from.surah, fromAyah = from.ayah, toAyah = endAyah,
                 onPosition = { event -> scope.launch(eventDispatcher) { onPosition(event) } },
                 onChecker = { event -> scope.launch(eventDispatcher) { onChecker(event) } },
-                onError = { msg -> scope.launch { breakSession(msg) } },
+                onError = { msg -> scope.launch {
+                    // أحمد 1.0.63: مفيش أي كلام محرك في تجربة المايك؛
+                    // رسائل إذن الميكروفون بس هي اللي تظهر
+                    breakSession(if ("محرك التلاوة" in msg) "" else msg)
+                } },
+                expectedWords = { expectedWordsForAsr() },
             )
         }.getOrDefault(false)
     }
     fun startSegment(from: AyahRef) {
         scope.launch {
-            if (!startSegmentNow(from)) breakSession("معرفناش نشغّل محرك التلاوة. اتأكد من النت أول مرة ومن إذن الميكروفون، وحاول تاني")
+            if (!startSegmentNow(from)) breakSession("")
         }
     }
 
@@ -657,17 +715,10 @@ fun ReadingScreen(state: AppState) {
                     // الحقيقي بلا مهلة تقطع في النص فتبان معلّقة
                     // (أحمد 1.0.57)؛ إيقاف الجلسة يلغي الانتظار بس
                     // وما يلغيّش التجهيز نفسه
-                    // نسبة التجهيز باينة في مكانها لو اتداس بدري،
-                    // فالمايك ما يبانش واقف معلّق بلا بيان (1.0.58)
-                    state.tilawa.ensureReadyPercent { pct ->
-                        if (gen == listenGen) {
-                            statusText = if (pct in 1..99) {
-                                "بنجهّز محرك التلاوة… $pct%"
-                            } else {
-                                "بنجهّز محرك التلاوة…"
-                            }
-                        }
-                    }
+                    // أحمد 1.0.63: مفيش أي كلام تجهيز يتكتب في
+                    // تجربة المايك أصلًا؛ الانتظار صامت والزرار
+                    // بينبض، وأول ما المحرك يجهز الجلسة تبدأ.
+                    state.tilawa.ensureReadyPercent { }
                     if (gen == listenGen) statusText = ""
                     if (gen != listenGen) return@launch
                     if (!state.tilawa.isReady) {
@@ -689,19 +740,22 @@ fun ReadingScreen(state: AppState) {
                 )
                 // ما نقولش LISTENING إلا والمسجل شغال فعليًا
                 if (!startSegmentNow(curRef)) throw IllegalStateException("recorder unavailable")
-                if (gen != listenGen) return@launch
+                if (gen != listenGen) {
+                    runCatching { state.tilawa.stopSession() }
+                    return@launch
+                }
                 phase = ReadPhase.LISTENING
                 state.readingActive = true
                 statusText = ""
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 // النموذج الكبير وحده (أحمد 1.0.33): مفيش احتياطي،
                 // والميكروفون ما يفتحش على محرك ميت.
                 if (gen == listenGen) {
                     phase = ReadPhase.IDLE
                     state.readingActive = false
-                    statusText = "محرك التلاوة لسه بيجهز، استنى لحظات ودوس الميكروفون تاني"
+                    statusText = "" // أحمد 1.0.63: بلا أي كلام محرك مش جاهز
                 }
             }
         }
@@ -736,6 +790,7 @@ fun ReadingScreen(state: AppState) {
         state.readingActive = false
         val g = gate
         if (g != null) applyGateDecision(g.finish())
+        state.store.flushWordProgress()
         gate = null
         state.db.endSession(dbSessionId, curSurah, curAyah, doneAyahs.size)
         dbSessionId = -1L
@@ -953,10 +1008,11 @@ fun ReadingScreen(state: AppState) {
         LaunchedEffect(geometryValid) {
             hadValidGeometry = geometryValid
         }
-        val panSpec = if (snapPan) snap<Float>() else tween(320)
-        val animZoom by animateFloatAsState(zoomScale, tween(320), label = "mushafZoom")
-        val animTx by animateFloatAsState(targetTx, panSpec, label = "mushafZoomX")
-        val animTy by animateFloatAsState(targetTy, panSpec, label = "mushafZoomY")
+        // 1.0.70: الزوم والبان فوريين ثابتين بلا مطاردة أنيميشن؛
+        // الكلمة الحالية تفضل ظاهرة في مكانها الصحيح على طول.
+        val animZoom = zoomScale
+        val animTx = targetTx
+        val animTy = targetTy
         Column(
             Modifier.fillMaxHeight().width(bookWidth)
                 .align(Alignment.Center)
@@ -1254,147 +1310,6 @@ fun ReadingScreen(state: AppState) {
                     }
                 }
             }
-        }
-    }
-}
-
-
-/** مفتاح ألوان التجويد تحت صفحة المصحف، بألوان المحرك نفسها */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-private fun TajweedLegend() {
-    val items = listOf(
-        Color(0xFFC2189B) to "مد ٦ لزومًا",
-        Color(0xFFEC1C7C) to "مد واجب ٤/٥",
-        Color(0xFFF57C00) to "مد ٢/٤/٦",
-        Color(0xFFDD9A00) to "مد حركتين",
-        Color(0xFF1A9E4B) to "إخفاء وغنة",
-        Color(0xFFA8A8A8) to "إدغام/لا يُلفظ",
-        Color(0xFF1E9BE0) to "قلقلة",
-        AllahRed to "لفظ الجلالة",
-    )
-    androidx.compose.foundation.layout.FlowRow(
-        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        items.forEach { (color, label) ->
-            Row(
-                Modifier.padding(horizontal = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(color))
-                Spacer(Modifier.width(4.dp))
-                Text(label, fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-    }
-}
-
-/** زرار دائري ثلاثي الأبعاد فعليًا: قاعدة سفلية ووش يتحرك عند الضغط */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-@Composable
-private fun Circle3DButton(
-    modifier: Modifier = Modifier,
-    size: androidx.compose.ui.unit.Dp,
-    topColor: Color,
-    bottomColor: Color,
-    borderColor: Color,
-    scale: Float = 1f,
-    onLongClick: (() -> Unit)? = null,
-    onClick: () -> Unit,
-    content: @Composable () -> Unit,
-) {
-    val interaction = remember {
-        androidx.compose.foundation.interaction.MutableInteractionSource()
-    }
-    val pressed by interaction.collectIsPressedAsState()
-    val offsetY by androidx.compose.animation.core.animateDpAsState(
-        if (pressed) 4.dp else 0.dp,
-        androidx.compose.animation.core.tween(70), label = "circle3d",
-    )
-    Box(modifier.size(size + 5.dp).scale(scale)) {
-        Box(
-            Modifier.size(size).align(Alignment.BottomCenter)
-                .clip(CircleShape).background(bottomColor)
-        )
-        Box(
-            Modifier.size(size).align(Alignment.TopCenter)
-                .offset(y = offsetY)
-                .clip(CircleShape)
-                .background(
-                    androidx.compose.ui.graphics.Brush.verticalGradient(
-                        listOf(
-                            androidx.compose.ui.graphics.lerp(topColor, Color.White, 0.25f),
-                            topColor,
-                        )
-                    )
-                )
-                .border(1.5.dp, borderColor, CircleShape)
-                .then(
-                    if (onLongClick != null)
-                        Modifier.combinedClickable(
-                            interactionSource = interaction, indication = null,
-                            onLongClick = onLongClick,
-                        ) { onClick() }
-                    else Modifier.clickable(
-                        interactionSource = interaction, indication = null,
-                    ) { onClick() }
-                ),
-            contentAlignment = Alignment.Center,
-        ) { content() }
-    }
-}
-
-/** زرار الميكروفون معزول: نبض الاستماع يعيد تركيبه وحده فقط */
-@Composable
-private fun MicFab(
-    phase: ReadPhase,
-    modifier: Modifier = Modifier,
-    onStop: () -> Unit,
-    onStart: () -> Unit,
-) {
-    var micPulse by remember { mutableStateOf(1f) }
-    LaunchedEffect(phase) {
-        if (phase == ReadPhase.LISTENING || phase == ReadPhase.PREPARING) {
-            while (true) {
-                micPulse = 1.10f
-                kotlinx.coroutines.delay(650)
-                micPulse = 1f
-                kotlinx.coroutines.delay(650)
-            }
-        } else micPulse = 1f
-    }
-    Circle3DButton(
-        modifier = modifier,
-        size = 54.dp,
-        // زرار الميكروفون أحمر دائمًا في التشغيل والإيقاف (أحمد 1.0.24)
-        topColor = Color(0xFFD32F2F),
-        bottomColor = Color(0xFF7F1010),
-        borderColor = Gold.copy(alpha = 0.9f),
-        scale = if (phase == ReadPhase.IDLE) 1f else micPulse,
-        onClick = {
-            when (phase) {
-                ReadPhase.LISTENING -> onStop()
-                ReadPhase.IDLE -> onStart()
-                // أثناء التجهيز الضغطة توقف (أحمد 1.0.56): كان بلا
-                // فعل فالمايك يبان معلّق ومش شغال لو التجهيز طوّل
-                ReadPhase.PREPARING -> onStop()
-            }
-        },
-    ) {
-        when (phase) {
-            ReadPhase.PREPARING -> Icon(
-                Icons.Rounded.Mic, contentDescription = "بيجهز",
-                tint = Color.White,
-            )
-            ReadPhase.LISTENING -> Icon(
-                Icons.Rounded.Stop, contentDescription = "إيقاف", tint = Color.White,
-            )
-            ReadPhase.IDLE -> Icon(
-                Icons.Rounded.Mic, contentDescription = "ابدأ القراءة", tint = Color.White,
-            )
         }
     }
 }

@@ -41,6 +41,7 @@ data class GatePosition(
     val spanHold: Boolean = false,
     val relocatedTo: GateWord? = null,
     val withdrawn: List<GateWord> = emptyList(),
+    val candidates: List<GateCandidate> = emptyList(),
 )
 
 data class GateChecker(
@@ -104,6 +105,13 @@ class StrictReadingGate(
     // نستنى حدثًا مؤكدًا قبل تجاوز كلمات، ولا نعيد آية بشبهة واحدة.
     private var pendingEndIdx: Int = -1
     private var pendingSinceMs: Long = 0L
+    // تقدم متردد hold أكبر من كلمتين: يتعّلق لحد حدث مؤكد،
+    // وما يتحررش بالمهلة ولا عند الإيقاف (1.0.67).
+    private var pendingHeld: Boolean = false
+    // دفتر أدلة (1.0.68): أبعد كلمة ثبتت بسلسلة مديات متصلة،
+    // ومديات أمامية محفوظة للحاق بدل رميها كقفز للأبد.
+    private var provenThrough: Int = pointer - 1
+    private val forwardEvidence = mutableListOf<Pair<Int, Int>>()
     private val suspectedSinceMs = mutableMapOf<String, Long>()
     private val suspectedCountByAyah = mutableMapOf<Int, Int>()
 
@@ -153,6 +161,11 @@ class StrictReadingGate(
             val ai = boundaryCursor
             val end = ayahStartIndex[ai] + ayahs[ai].wordCount
             if (pointer < end) break
+            val blockingChecker = suspectedDue.values.any {
+                it.state == "confirmed" && it.confidence >= 0.8 &&
+                    ayahIndexOf(it.location) == ai
+            }
+            if (blockingChecker) break
             if (ai in finalized || ai in completedAwaitingReview) {
                 boundaryCursor++
                 continue
@@ -179,111 +192,87 @@ class StrictReadingGate(
     }
 
     fun onPosition(event: GatePosition): GateDecision {
-        var changed = false
-        var invalidated: List<GateAyah> = emptyList()
-
-        // قاعدة أحمد 1.0.24 النهائية: التقدم ما يرجعش لورا خالص
-        // نهائيًا بسبب دوشة أو كلام جنبه أو ضعف نت. كلمات سحبها
-        // المحرك (withdrawn) لا ترجّع المؤشر ولا تلغي إتمامًا؛
-        // المؤشر يقف عند أبعد نقطة وصلها ويكمل عادي من هناك.
-
-        val candidate = event.candidate
-        if (event.state != "locked" || candidate == null) {
-            return GateDecision(invalidated = invalidated, changed = changed)
-        }
-        // إصلاح وقوف «تنظرون» وأشباهها (1.0.33): المحرك كان يبعت
-        // الكلمة الصح ملتقطة locked لكن مع hold/spanHold (تردد
-        // نطقي في ظ/ن)، فالبوابة ترمي الحدث كله والمؤشر يقف مهما
-        // كررها صح. دلوقتي hold ما يمنعش تقدمًا صغيرًا (كلمة أو
-        // اتنين) مداه بيغطي الكلمة المطلوبة؛ القفز والغلط الواضح
-        // لسه مرفوضين بفحوص المدى وexpected والزمن تحت.
-        val held = event.hold != null || event.spanHold
-
-        val endIdx = wordIndex[candidate.word] ?: return GateDecision(
-            invalidated = invalidated, changed = changed, rejectedJump = true,
-        )
-        val spanStartIdx = wordIndex[candidate.spanStart] ?: return GateDecision(
-            invalidated = invalidated, changed = changed, rejectedJump = true,
-        )
-
-        if (endIdx < pointer) {
-            // إعادة/رجوع بلا خطأ مؤكد: لا تقدم ولا تراجع تلقائي.
-            return GateDecision(invalidated = invalidated, changed = changed)
-        }
-
-        // قلب البوابة: المدى المستمر لازم يغطي الكلمة اللي عليها الدور.
-        // قفز أول كلمة -> آخر كلمة/آية تالية يبدأ بعدها، فيُرفض كله بصفر تقدم.
-        if (spanStartIdx > pointer) {
-            return GateDecision(
-                invalidated = invalidated, changed = changed, rejectedJump = true,
-            )
-        }
-
-        // ثغرة 1.0.3 (تجربة أحمد: تخطي «وهم يوقنون» وقول الآية التالية):
-        // spanStart هو بداية المدى الملتقط كله من أول المقطع، لا بداية
-        // الكلام الجديد، فكان يغطي المؤشر دائمًا ويمرر التخطي. العلامة
-        // الحقيقية: expected يتجمد عند الكلمة المتخطاة بينما observed
-        // يقفز بعدها بمسافة. في القراءة الطبيعية expected عند الكلمة
-        // الملتقطة أو قبلها بكلمة/كلمتين على الأكثر أثناء التجميع السريع.
+        val all = (event.candidates + listOfNotNull(event.candidate)).distinct()
+        if (all.isEmpty()) return GateDecision()
+        val spans = all.mapNotNull { c ->
+            val end = wordIndex[c.word] ?: return@mapNotNull null
+            val start = wordIndex[c.spanStart] ?: return@mapNotNull null
+            Triple(start, end, c)
+        }.filter { it.second >= pointer - 1 }
+        if (spans.isEmpty()) return GateDecision(rejectedJump = true)
         val expectedIdx = event.expected?.let { wordIndex[it] }
-        if (expectedIdx != null && expectedIdx <= pointer &&
-            endIdx - expectedIdx > MAX_EXPECTED_LAG
-        ) {
-            return GateDecision(
-                invalidated = invalidated, changed = changed, rejectedJump = true,
-            )
+        fun expectedOk(end: Int): Boolean =
+            expectedIdx == null || end - expectedIdx <= MAX_EXPECTED_LAG ||
+                provenThrough >= end
+        // حفظ الأدلة وتوسيع السلسلة المتصلة من المؤشر، حتى من
+        // أحداث غير locked، بدل رميها ثم اعتبار اللحاق قفزًا.
+        spans.forEach { (start, end, _) ->
+            if (end >= pointer) forwardEvidence.add(start to end)
         }
-        // relocated يعني المحرك نقل موضعه لمكان آخر: لا تقدم منه أبدًا
-        // إلا لو النقل عند المؤشر نفسه أو قبله.
-        val relocatedIdx = event.relocatedTo?.let { wordIndex[it] }
-        if (relocatedIdx != null && relocatedIdx > pointer) {
-            return GateDecision(
-                invalidated = invalidated, changed = changed, rejectedJump = true,
-            )
-        }
-
-        val advance = endIdx + 1 - pointer
-        if (advance <= 0) return GateDecision(invalidated = invalidated, changed = changed)
-        if (held && advance > 2) {
-            return GateDecision(invalidated = invalidated, changed = changed)
-        }
-
-        // حماية إضافية من مدى مُلصق غلط يغطي آية طويلة في زمن مستحيل:
-        // القراءة السريعة الصحيحة المتجمعة تمر لأن زمن الصوت نفسه يكفيها.
-        val elapsed = (event.timeMs - (lastPositionTimeMs ?: clockBaseMs)).coerceAtLeast(0L)
-        if (advance > BURST_WORDS && elapsed < (advance - BURST_WORDS) * MIN_MS_PER_WORD) {
-            return GateDecision(
-                invalidated = invalidated, changed = changed, rejectedJump = true,
-            )
-        }
-
-        // تأكيد التقدم: قفزة متجمعة أكبر من كلمتين لا تُعتمد من حدث واحد؛
-        // الحدث التالي لو أكد نفس الموضع أو بعده نعتمد، وإلا نفضل واقفين.
-        if (advance > CONFIRM_ADVANCE_WORDS && pendingEndIdx < 0) {
-            pendingEndIdx = endIdx
-            pendingSinceMs = System.currentTimeMillis()
-            return GateDecision(invalidated = invalidated, changed = changed)
-        }
-        if (pendingEndIdx >= 0 && endIdx < pendingEndIdx) {
-            // لم يتأكد التقدم الكبير؛ ننساه ونكمل من المؤشر الحالي
-            pendingEndIdx = -1
-            if (advance > CONFIRM_ADVANCE_WORDS) {
-                pendingEndIdx = endIdx
-                pendingSinceMs = System.currentTimeMillis()
-                return GateDecision(invalidated = invalidated, changed = changed)
+        var grew = true
+        while (grew) {
+            grew = false
+            for ((start, rawEnd) in forwardEvidence.toList()) {
+                // expected متجمد عند كلمة متخطاة لا يثبت ما بعد حد التأخر
+                val cap = if (expectedIdx != null &&
+                    expectedIdx in (pointer - 2)..pointer
+                ) expectedIdx + MAX_EXPECTED_LAG else rawEnd
+                val end = minOf(rawEnd, cap)
+                if (start <= provenThrough + 1 && end > provenThrough &&
+                    end - provenThrough <= 16
+                ) {
+                    provenThrough = end
+                    grew = true
+                }
             }
         }
-        pendingEndIdx = -1
+        forwardEvidence.removeAll { it.second < pointer }
+        if (event.state != "locked") return GateDecision()
 
-        pointer = endIdx + 1
-        lastPositionTimeMs = event.timeMs
-        changed = true
-        val completed = releaseCompletions()
-        return GateDecision(
-            completed = completed,
-            invalidated = invalidated,
-            changed = changed,
-        )
+        // الأبعد الصالح أولًا، ولو رُفض نجرب اللي بعده في نفس الحدث.
+        val sorted = spans.sortedByDescending { it.second }
+        for ((spanStartIdx, endIdx, cand) in sorted) {
+            if (endIdx < pointer) continue
+            val repeatCurrent = endIdx == pointer && spanStartIdx <= pointer + 1
+            val connected = spanStartIdx <= provenThrough + 1
+            if (!repeatCurrent && !connected) continue
+            if (!repeatCurrent && !expectedOk(endIdx)) continue
+            if (cand.confidence < 0.5 || cand.per > 0.6) continue
+            val advance = endIdx + 1 - pointer
+            val held = event.hold != null || event.spanHold
+            val elapsed = (event.timeMs - (lastPositionTimeMs ?: event.timeMs))
+                .coerceAtLeast(0L)
+            val burstImpossible = advance > BURST_WORDS &&
+                lastPositionTimeMs != null &&
+                elapsed < (advance - BURST_WORDS) * MIN_MS_PER_WORD
+            // دفعة كبيرة/مترددة/مستحيلة زمنيًا: تعليق كامل بلا
+            // تقليص جزئي يصنع فخ تأخر، وتتحرر بتأكيد أو مهلة.
+            if ((advance > CONFIRM_ADVANCE_WORDS || (held && advance > 2) ||
+                    burstImpossible) && pendingEndIdx < endIdx
+            ) {
+                // حدث مؤكد لاحق وصل لنفس الموضع أو بعده يحررها فورًا
+                if (pendingEndIdx >= 0 && endIdx >= pendingEndIdx - 1 &&
+                    System.currentTimeMillis() - pendingSinceMs >= 80L
+                ) {
+                    // أكمل للاعتماد تحت
+                } else {
+                    pendingEndIdx = maxOf(pendingEndIdx, endIdx)
+                    if (pendingSinceMs == 0L ||
+                        System.currentTimeMillis() - pendingSinceMs >= PENDING_CONFIRM_TIMEOUT_MS
+                    ) pendingSinceMs = System.currentTimeMillis()
+                    return GateDecision()
+                }
+            }
+            pendingEndIdx = -1
+            pendingSinceMs = 0L
+            pendingHeld = false
+            pointer = endIdx + 1
+            provenThrough = maxOf(provenThrough, endIdx)
+            lastPositionTimeMs = event.timeMs
+            val completed = releaseCompletions()
+            return GateDecision(completed = completed, changed = true)
+        }
+        return GateDecision(rejectedJump = true)
     }
 
     fun onChecker(event: GateChecker): GateDecision {
@@ -357,7 +346,7 @@ class StrictReadingGate(
     fun tick(nowMs: Long): GateDecision {
         var changed = false
         val completed = mutableListOf<GateAyah>()
-        if (pendingEndIdx >= 0 && pendingSinceMs > 0 &&
+        if (pendingEndIdx >= 0 && !pendingHeld && pendingSinceMs > 0 &&
             nowMs - pendingSinceMs >= PENDING_CONFIRM_TIMEOUT_MS
         ) {
             val endIdx = pendingEndIdx
@@ -394,10 +383,13 @@ class StrictReadingGate(
         // كان بيترمي عند الإيقاف فالآية الأخيرة ما تكملش أبدًا ولا
         // جواهر ولا تقدم بعد الخروج والدخول. عند الإيقاف يتحسم
         // زي مهلة tick بالظبط: المدى عدّى فحوص القفز والزمن أصلًا.
-        if (pendingEndIdx >= 0 && pendingEndIdx + 1 > pointer) {
+        if (pendingEndIdx >= 0 && !pendingHeld &&
+            pendingEndIdx + 1 > pointer
+        ) {
             pointer = pendingEndIdx + 1
         }
         pendingEndIdx = -1
+        pendingHeld = false
         val completed = releaseCompletions()
         return GateDecision(completed = completed, changed = completed.isNotEmpty())
     }
@@ -414,11 +406,11 @@ class StrictReadingGate(
 
     companion object {
         private const val BURST_WORDS = 3
-        private const val MIN_MS_PER_WORD = 160L
+        private const val MIN_MS_PER_WORD = 80L
         // أقصى تأخر مسموح لـexpected وراء الكلمة الملتقطة في قراءة طبيعية
-        private const val MAX_EXPECTED_LAG = 3
-        private const val CONFIRM_ADVANCE_WORDS = 3
-        private const val PENDING_CONFIRM_TIMEOUT_MS = 700L
+        private const val MAX_EXPECTED_LAG = 6
+        private const val CONFIRM_ADVANCE_WORDS = 6
+        private const val PENDING_CONFIRM_TIMEOUT_MS = 350L
         private const val SUSPECTED_TIMEOUT_MS = 5_000L
 
         private val BLOCKING = setOf(

@@ -81,6 +81,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Offset
@@ -97,8 +98,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iqra.app.AppState
+import com.iqra.app.NetKind
 import com.iqra.app.Screen
 import com.iqra.app.data.Api
+import com.iqra.app.data.DeviceProfile
+import com.iqra.app.data.PerfTier
 import com.iqra.app.data.Quran
 import com.iqra.app.data.RECITERS
 import com.iqra.app.data.egpShort
@@ -114,17 +118,28 @@ import org.json.JSONObject
 
 // ---------------- حسابي ----------------
 
+/**
+ * عدد جسيمات زخرفة حسب قوة الجهاز (1.0.69): القوي بالعدد
+ * المعتمد كاملًا، والمتوسط وضعيف الرسم ومنه M31 أقل بنفس الشكل
+ * والألوان والحركة، فتقل مسارات الرسم كل إطار.
+ */
+@Composable
+private fun decorativeCount(full: Int): Int {
+  val context = LocalContext.current
+  val profile = remember { DeviceProfile.current(context) }
+  val factor = when {
+    profile.tier == PerfTier.LOW -> 0.4f
+    profile.weakGpuSoc -> 0.55f
+    profile.tier == PerfTier.MEDIUM -> 0.75f
+    else -> 1f
+  }
+  return (full * factor).toInt().coerceAtLeast(1)
+}
+
 /** شريط مية بيغلي تحت صورة البروفايل: نسبة وفاضل قد إيه */
 @Composable
 fun AvatarUploadBar(progress: Float, done: Boolean) {
-  val wave = androidx.compose.animation.core.rememberInfiniteTransition(label = "water")
-  val shift by wave.animateFloat(
-    initialValue = 0f, targetValue = 1f,
-    animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-      androidx.compose.animation.core.tween(900),
-      androidx.compose.animation.core.RepeatMode.Reverse,
-    ), label = "wave",
-  )
+  val shiftState = rememberDecorativePhase(1800, maxFps = 15, forceAnimated = true)
   val pct = (progress.coerceIn(0f, 1f) * 100).toInt()
   Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
     Box(
@@ -145,7 +160,9 @@ fun AvatarUploadBar(progress: Float, done: Boolean) {
       Box(
         Modifier.fillMaxWidth(progress.coerceIn(0.02f, 1f)).height(6.dp)
           .align(Alignment.TopStart)
-          .background(Color.White.copy(alpha = 0.18f + 0.22f * shift))
+          .drawBehind {
+            drawRect(Color.White.copy(alpha = 0.18f + 0.22f * shiftState.value))
+          }
       )
       Text(
         if (done) "نزلت ✓ 100%" else "$pct% • فاضل ${100 - pct}%",
@@ -164,17 +181,11 @@ fun AvatarUploadBar(progress: Float, done: Boolean) {
  */
 @Composable
 private fun ProfileAnimatedBackground(modifier: Modifier = Modifier) {
-  val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "profileGlow")
-  val phase by transition.animateFloat(
-    initialValue = 0f,
-    targetValue = 1f,
-    animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-      androidx.compose.animation.core.tween(9000, easing = androidx.compose.animation.core.LinearEasing),
-      androidx.compose.animation.core.RepeatMode.Restart,
-    ),
-    label = "profileGlowPhase",
-  )
+  val phaseState = rememberDecorativePhase(9000, maxFps = 10, animated = false)
+  val starCount = decorativeCount(22)
+  val gemCount = decorativeCount(9)
   Canvas(modifier) {
+    val phase = phaseState.value
     val w = size.width
     val h = size.height
     // هالات نور تنساب ببطء عبر البطاقة
@@ -198,7 +209,7 @@ private fun ProfileAnimatedBackground(modifier: Modifier = Modifier) {
       )
     }
     // نجوم صغيرة تلمع وتطفو
-    for (i in 0 until 22) {
+    for (i in 0 until starCount) {
       val seedX = ((i * 37) % 100) / 100f
       val seedY = ((i * 53) % 100) / 100f
       val drift = kotlin.math.sin((phase * 2f + i * 0.61f) * Math.PI.toFloat())
@@ -222,7 +233,7 @@ private fun ProfileAnimatedBackground(modifier: Modifier = Modifier) {
       drawPath(star, Color(0xFFFDE68A).copy(alpha = 0.20f + 0.45f * twinkle))
     }
     // جواهر زرقاء صغيرة تصعد بهدوء ثم تعود من أسفل البطاقة
-    for (i in 0 until 9) {
+    for (i in 0 until gemCount) {
       val rise = (phase + i * 0.17f) % 1f
       val x = w * (0.07f + ((i * 29) % 86) / 100f) +
         kotlin.math.sin((phase * 2f + i) * Math.PI.toFloat()) * 8f
@@ -248,15 +259,11 @@ private fun ProfileAnimatedBackground(modifier: Modifier = Modifier) {
  */
 @Composable
 private fun LeaderboardAnimatedBackground(dark: Boolean, modifier: Modifier = Modifier) {
-  val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "leaderboardGlow")
-  val phase by transition.animateFloat(
-    initialValue = 0f, targetValue = 1f,
-    animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-      androidx.compose.animation.core.tween(16000, easing = androidx.compose.animation.core.LinearEasing),
-      androidx.compose.animation.core.RepeatMode.Restart,
-    ), label = "leaderboardPhase",
-  )
+  val phaseState = rememberDecorativePhase(16000, maxFps = 10, animated = false)
+  val rayCount = decorativeCount(12)
+  val particleCount = decorativeCount(34)
   Canvas(modifier) {
+    val phase = phaseState.value
     val w = size.width; val h = size.height
     // هالة ملكية ذهبية/فيروزية تتنفس فوق المنصة
     val breathe = 0.75f + 0.25f * kotlin.math.sin(phase * 2f * Math.PI.toFloat())
@@ -273,8 +280,8 @@ private fun LeaderboardAnimatedBackground(dark: Boolean, modifier: Modifier = Mo
     )
     // أشعة تتأرجح ببطء كإضاءة مسرح فخمة
     val cx = w * 0.5f; val cy = h * 0.14f
-    for (i in 0 until 12) {
-      val angle = (i / 12f) * 2f * Math.PI.toFloat() +
+    for (i in 0 until rayCount) {
+      val angle = (i / rayCount.toFloat()) * 2f * Math.PI.toFloat() +
         kotlin.math.sin(phase * 2f * Math.PI.toFloat()) * 0.10f
       val len = w * 0.62f
       val spread = 0.045f
@@ -290,7 +297,7 @@ private fun LeaderboardAnimatedBackground(dark: Boolean, modifier: Modifier = Mo
     }
     // قصاصات/نجوم صغيرة تنزل بهدوء وتلف
     val colors = listOf(Color(0xFFF3D27A), Color(0xFF38BDF8), Color(0xFF35C4A5), Color(0xFFF9A8D4))
-    for (i in 0 until 34) {
+    for (i in 0 until particleCount) {
       val fall = (phase * (0.55f + (i % 5) * 0.09f) + i * 0.173f) % 1f
       val x = w * (((i * 41) % 100) / 100f) +
         kotlin.math.sin((phase * 3f + i * 0.7f) * Math.PI.toFloat()) * 12f
@@ -316,15 +323,10 @@ private fun LeaderboardAnimatedBackground(dark: Boolean, modifier: Modifier = Mo
  */
 @Composable
 private fun SettingsAnimatedBackground(dark: Boolean, modifier: Modifier = Modifier) {
-  val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "settingsGlow")
-  val phase by transition.animateFloat(
-    initialValue = 0f, targetValue = 1f,
-    animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-      androidx.compose.animation.core.tween(14000, easing = androidx.compose.animation.core.LinearEasing),
-      androidx.compose.animation.core.RepeatMode.Restart,
-    ), label = "settingsPhase",
-  )
+  val phaseState = rememberDecorativePhase(14000, maxFps = 10, animated = false)
+  val pointCount = decorativeCount(24)
   Canvas(modifier) {
+    val phase = phaseState.value
     val w = size.width; val h = size.height
     // هالات لونية تنساب عكس بعضها
     for (i in 0 until 3) {
@@ -392,7 +394,7 @@ private fun SettingsAnimatedBackground(dark: Boolean, modifier: Modifier = Modif
       )
     }
     // نقاط نور تطفو لفوق
-    for (i in 0 until 24) {
+    for (i in 0 until pointCount) {
       val rise = (phase + i * 0.137f) % 1f
       val x = w * (((i * 47) % 100) / 100f) +
         kotlin.math.sin((phase * 3f + i) * Math.PI.toFloat()) * 9f
@@ -408,58 +410,7 @@ private fun SettingsAnimatedBackground(dark: Boolean, modifier: Modifier = Modif
 /** فرقعة شماريخ كاملة للأول فقط عند دخول الترتيب — بصرية فقط */
 @Composable
 private fun ChampionFireworks(trigger: Int) {
-  if (trigger <= 0) return
-  val progress = remember(trigger) {
-    androidx.compose.animation.core.Animatable(0f)
-  }
-  LaunchedEffect(trigger) {
-    progress.snapTo(0f)
-    progress.animateTo(1f, androidx.compose.animation.core.tween(2400))
-  }
-  val p = progress.value
-  if (p >= 1f) return
-  val colors = listOf(
-    Color(0xFFF59E0B), Color(0xFF22D3EE), Color(0xFFEC4899),
-    Color(0xFF34D399), Color(0xFFFDE68A), Color(0xFFA78BFA),
-  )
-  Canvas(Modifier.fillMaxSize()) {
-    val bursts = listOf(
-      Triple(0.50f, 0.24f, 0.00f),
-      Triple(0.20f, 0.36f, 0.18f),
-      Triple(0.80f, 0.34f, 0.34f),
-      Triple(0.38f, 0.52f, 0.52f),
-      Triple(0.66f, 0.56f, 0.66f),
-    )
-    bursts.forEachIndexed { burstIndex, (fx, fy, start) ->
-      val local = ((p - start) / (1f - start)).coerceIn(0f, 1f)
-      if (local <= 0f) return@forEachIndexed
-      val cx = size.width * fx; val cy = size.height * fy
-      for (i in 0 until 46) {
-        val angle = i * 2.39996f + burstIndex * 0.7f
-        val speed = 0.32f + (i % 7) * 0.10f
-        val dist = local * speed * size.width * 0.42f
-        val x = cx + kotlin.math.cos(angle) * dist
-        val y = cy + kotlin.math.sin(angle) * dist +
-          local * local * size.height * 0.16f
-        val alpha = (1f - local).coerceIn(0f, 1f)
-        drawCircle(
-          colors[(i + burstIndex) % colors.size].copy(alpha = alpha),
-          radius = (3.2f + (i % 4)) * (1f - local * 0.45f),
-          center = Offset(x, y),
-        )
-        if (i % 5 == 0) {
-          drawLine(
-            colors[(i + burstIndex) % colors.size].copy(alpha = alpha * 0.55f),
-            Offset(cx + kotlin.math.cos(angle) * dist * 0.72f,
-              cy + kotlin.math.sin(angle) * dist * 0.72f +
-                local * local * size.height * 0.16f),
-            Offset(x, y),
-            strokeWidth = 2.2f,
-          )
-        }
-      }
-    }
-  }
+  // 1.0.70: شماريخ الأول اتوقفت بطلب أحمد؛ الترتيب ثابت بنفس الشكل.
 }
 
 @Composable
@@ -835,6 +786,8 @@ fun AccountScreen(state: AppState) {
           )
         }
         Spacer(Modifier.height(14.dp))
+        TajweedAccountCard(state)
+        Spacer(Modifier.height(14.dp))
         GlassCard(Modifier.fillMaxWidth()) {
           Column(Modifier.padding(16.dp)) {
             Text("إزاي بتتحسب؟", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
@@ -866,6 +819,192 @@ fun AccountScreen(state: AppState) {
       }
       1 -> WithdrawTab(state)
       else -> ProofsTab(state)
+    }
+  }
+}
+
+
+@Composable
+fun TajweedAccountCard(state: AppState) {
+  val report = state.tajweedReport
+  val categories = listOf(
+    "ghunna" to "الغنة",
+    "madd" to "المدود",
+    "qalqalah" to "القلقلة",
+    "tafkheem" to "التفخيم",
+    "short_vowel" to "الحركات القصيرة",
+    "shadda" to "الشدة",
+    "vowel_length" to "طول الحركة",
+  )
+  val categoryLabels = categories.toMap()
+  GlassCard(Modifier.fillMaxWidth()) {
+    Column(Modifier.padding(16.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+          Text("نسبة التجويد", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+          Text(
+            "ملاحظات تقريبية من محرك التلاوة، للتعلم بس. ما تمنعش تقدمك ولا تمس جواهرك.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 13.sp,
+            lineHeight = 20.sp,
+          )
+        }
+        val score = report?.takeIf { it.has("score") && !it.isNull("score") }
+          ?.optInt("score", -1)?.takeIf { it >= 0 }
+        Box(
+          Modifier.size(72.dp).clip(CircleShape)
+            .background(Brush.linearGradient(
+              listOf(Color(0xFF0B7A67), Color(0xFF06222B))))
+            .border(2.dp, Color(0xFFF3D27A), CircleShape),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            if (score != null) "${fmt(score)}٪" else "—",
+            color = Color(0xFFF3D27A),
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 20.sp,
+          )
+        }
+      }
+      Spacer(Modifier.height(10.dp))
+      if (report == null || report.optInt("ayahs", 0) <= 0) {
+        Text(
+          "لسه مفيش قياس تجويد. اقرأ آية بالمايك وهتلاقي هنا نسبتك وملاحظات الغنة والمدود والقلقلة والتفخيم وآخر آيات قريتها.",
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          fontSize = 14.sp,
+          lineHeight = 22.sp,
+        )
+        return@Column
+      }
+      Text(
+        "اتقاس على ${fmt(report.optInt("ayahs", 0))} آية • " +
+          "${fmt(report.optInt("words", 0))} كلمة • " +
+          "${fmt(report.optInt("notes", 0))} ملاحظة",
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Spacer(Modifier.height(12.dp))
+      val cats = report.optJSONObject("categories")
+      categories.forEach { (key, label) ->
+        val item = cats?.optJSONObject(key)
+        val catScore = item?.takeIf { it.has("score") && !it.isNull("score") }
+          ?.optInt("score", -1)?.takeIf { it >= 0 }
+        val notes = item?.optInt("notes", 0) ?: 0
+        val opportunities = item?.optInt("opportunities", 0) ?: 0
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Text(label, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+            modifier = Modifier.width(118.dp))
+          Box(
+            Modifier.weight(1f).height(10.dp).clip(RoundedCornerShape(50))
+              .background(MaterialTheme.colorScheme.surfaceVariant)
+          ) {
+            if (catScore != null) {
+              Box(
+                Modifier.fillMaxWidth((catScore / 100f).coerceIn(0.02f, 1f))
+                  .height(10.dp).clip(RoundedCornerShape(50))
+                  .background(Brush.horizontalGradient(
+                    listOf(Color(0xFF0B7A67), Color(0xFFF3D27A))))
+              )
+            }
+          }
+          Spacer(Modifier.width(8.dp))
+          Text(
+            if (catScore != null) "${fmt(catScore)}٪" else "—",
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 13.sp,
+            modifier = Modifier.width(48.dp),
+          )
+        }
+        Text(
+          if (opportunities > 0) {
+            "${fmt(notes)} ملاحظة من ${fmt(opportunities)} فرصة في الآيات اللي اتقاست"
+          } else if (notes > 0) {
+            "${fmt(notes)} ملاحظة"
+          } else {
+            "من غير ملاحظات لحد دلوقتي"
+          },
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          fontSize = 12.sp,
+          modifier = Modifier.padding(start = 118.dp, top = 2.dp, bottom = 8.dp),
+        )
+      }
+      Spacer(Modifier.height(4.dp))
+      Text("آخر آيات اتقاست", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+      Spacer(Modifier.height(8.dp))
+      val recent = report.optJSONArray("recent")
+      if (recent == null || recent.length() == 0) {
+        Text("لسه مفيش آيات في التقرير.",
+          color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+      } else {
+        for (i in 0 until minOf(10, recent.length())) {
+          val item = recent.optJSONObject(i) ?: continue
+          val itemScore = item.takeIf { it.has("score") && !it.isNull("score") }
+            ?.optInt("score", -1)?.takeIf { it >= 0 }
+          val surahName = item.optString("surah_name")
+            .ifBlank { Quran.surah(item.optInt("surah", 1)).name }
+          val whenText = relativeTime(item.optLong("finished_at_ms", 0L).toString())
+          val engineText = when (item.optString("engine")) {
+            "full" -> "النموذج الكامل"
+            "asr" -> "البديل الاحتياطي"
+            else -> "النموذج الخفيف"
+          }
+          Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+              .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+              .padding(horizontal = 12.dp, vertical = 10.dp)
+          ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Text(
+                "سورة $surahName • آية ${fmt(item.optInt("ayah", 0))}",
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                modifier = Modifier.weight(1f),
+              )
+              Text(
+                if (itemScore != null) "${fmt(itemScore)}٪" else "بلا قياس",
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.primary,
+                fontSize = 14.sp,
+              )
+            }
+            Text(
+              listOf(whenText, engineText, "${fmt(item.optInt("notes_count", 0))} ملاحظة")
+                .filter { it.isNotBlank() }.joinToString(" • "),
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              fontSize = 12.sp,
+            )
+            val words = item.optJSONArray("words")
+            if (words == null || words.length() == 0) {
+              Text(
+                if (itemScore == null) {
+                  "البديل الاحتياطي ما بيقيسش التجويد، فمفيش نسبة مخترعة."
+                } else {
+                  "من غير ملاحظات تجويد في الآية دي."
+                },
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            } else {
+              for (j in 0 until minOf(3, words.length())) {
+                val word = words.optJSONObject(j) ?: continue
+                val catsText = word.optJSONArray("categories")?.let { arr ->
+                  List(arr.length()) { arr.optString(it) }
+                    .mapNotNull { categoryLabels[it] }
+                    .joinToString("، ")
+                }.orEmpty()
+                Text(
+                  "كلمة «${word.optString("word")}» ${fmt(word.optInt("score", 0))}٪" +
+                    if (catsText.isNotBlank()) " • $catsText" else "",
+                  fontSize = 13.sp,
+                  fontWeight = FontWeight.SemiBold,
+                )
+              }
+            }
+          }
+          Spacer(Modifier.height(8.dp))
+        }
+      }
     }
   }
 }
@@ -1326,7 +1465,12 @@ fun LeaderboardScreen(state: AppState) {
           Spacer(Modifier.height(8.dp))
         }
         // باقي القائمة منزلقة، وصف «أنت» باسمه وترتيبه زي ما هو
-        items(items.drop(3).withIndex().toList()) { (i, u) ->
+        items(
+          items.drop(3).withIndex().toList(),
+          key = { (i, u) ->
+            u.strOf("username", "user").ifBlank { "row$i" }
+          },
+        ) { (i, u) ->
           val index = i + 3
           val username = u.strOf("username", "user")
           val displayName = u.strOf("display_name").ifBlank { username.substringBefore("@") }
@@ -1819,6 +1963,265 @@ fun SettingsScreen(state: AppState) {
           )
         }
       }
+    }
+
+
+    Spacer(Modifier.height(16.dp))
+    Text("محرك القراءة", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+    Text(
+      "الخفيف مضمّن جوه التطبيق وهو الافتراضي، فالمايك يجهز من غير تنزيل. الكامل اختياري وينزّل حوالي ٦٥ ميجا لو عايز تجرّبه. ولو محرك وقع على جهازك، البديل الاحتياطي يشتغل لوحده.",
+      fontSize = 13.sp,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      lineHeight = 20.sp,
+    )
+    Spacer(Modifier.height(10.dp))
+    var modelChoice by remember { mutableStateOf(state.tilawa.modelChoice) }
+    var modelBusy by remember { mutableStateOf(false) }
+    var modelError by remember { mutableStateOf("") }
+    var fullProgress by remember { mutableStateOf(state.tilawa.fullDownloadProgress) }
+    var fullDownloading by remember { mutableStateOf(state.tilawa.fullDownloading) }
+    var fullDownloaded by remember { mutableStateOf(state.tilawa.fullDownloaded) }
+    var downloadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var confirmMeteredDownload by remember { mutableStateOf(false) }
+    LaunchedEffect(fullDownloading) {
+      while (fullDownloading) {
+        fullProgress = state.tilawa.fullDownloadProgress
+        fullDownloaded = state.tilawa.fullDownloaded
+        kotlinx.coroutines.delay(250L)
+        fullDownloading = state.tilawa.fullDownloading
+      }
+      fullProgress = state.tilawa.fullDownloadProgress
+      fullDownloaded = state.tilawa.fullDownloaded
+    }
+    fun chooseModel(tier: String) {
+      if (modelBusy) return
+      modelBusy = true
+      modelError = ""
+      scope.launch {
+        val ok = runCatching { state.tilawa.setModelChoice(tier) }
+          .getOrDefault(false)
+        modelChoice = state.tilawa.modelChoice
+        fullDownloaded = state.tilawa.fullDownloaded
+        if (!ok) {
+          modelError = if (tier == "full") {
+            "النموذج الكامل لسه مش منزّل وسليم، نزّله الأول وبعدين اختاره"
+          } else {
+            "معرفناش نبدّل المحرك دلوقتي، حاول تاني"
+          }
+        }
+        modelBusy = false
+      }
+    }
+    fun startFullDownload() {
+      if (fullDownloading || fullDownloaded) return
+      if (state.netKind() == NetKind.OFFLINE) {
+        modelError = "مفيش نت دلوقتي، وصّل نت وحاول تاني"
+        return
+      }
+      modelError = ""
+      fullDownloading = true
+      downloadJob = scope.launch {
+        try {
+          val ok = state.tilawa.downloadFull { pct -> fullProgress = pct }
+          fullDownloaded = state.tilawa.fullDownloaded
+          if (ok) {
+            chooseModel("full")
+          } else {
+            modelError = state.tilawa.fullDownloadError
+              .ifBlank { "معرفناش ننزّل النموذج الكامل، حاول تاني" }
+          }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+          // إيقاف مقصود، والجزئي محفوظ للاستئناف.
+        } finally {
+          fullDownloading = false
+          fullProgress = state.tilawa.fullDownloadProgress
+          fullDownloaded = state.tilawa.fullDownloaded
+        }
+      }
+    }
+    GlassCard(Modifier.fillMaxWidth()) {
+      Column(Modifier.padding(16.dp)) {
+        listOf(
+          "lite" to ("النموذج الخفيف المضمون" to "مضمّن جوه التطبيق وافتراضي، أخف على الموبايلات الضعيفة"),
+          "full" to ("النموذج الكامل الاختياري" to "تنزيل حوالي ٦٥ ميجا، ويتحقق منه قبل ما يشتغل"),
+          "asr" to ("البديل الاحتياطي" to "تعرف أندرويد على الكلام على الجهاز نفسه، بيشتغل لوحده لو الأساسي وقع، والقبول من النتيجة النهائية بس"),
+        ).forEach { (tier, texts) ->
+          val selected = modelChoice == tier
+          Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+              .background(
+                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                else Color.Transparent
+              )
+              .border(
+                1.dp,
+                if (selected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.surfaceVariant,
+                RoundedCornerShape(14.dp),
+              )
+              .clickable(enabled = !modelBusy) {
+                if (tier == "full" && !fullDownloaded) {
+                  modelError = "نزّل النموذج الكامل الأول من الزرار اللي تحت"
+                } else {
+                  chooseModel(tier)
+                }
+              }
+              .padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(
+              if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.MenuBook,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+              Text(texts.first, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+              Text(
+                texts.second,
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                lineHeight = 18.sp,
+              )
+            }
+            if (selected) {
+              Text("شغال", fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.primary, fontSize = 13.sp)
+            }
+          }
+          Spacer(Modifier.height(8.dp))
+        }
+        if (fullDownloading || fullProgress in 1..99) {
+          Spacer(Modifier.height(4.dp))
+          Box(
+            Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(50))
+              .background(MaterialTheme.colorScheme.surfaceVariant)
+          ) {
+            Box(
+              Modifier.fillMaxWidth((fullProgress / 100f).coerceIn(0.02f, 1f))
+                .height(12.dp).clip(RoundedCornerShape(50))
+                .background(Brush.horizontalGradient(
+                  listOf(Color(0xFF0B7A67), Color(0xFFF3D27A))))
+            )
+          }
+          Text(
+            "تنزيل النموذج الكامل: ${fmt(fullProgress)}٪ من حوالي ٦٥ ميجا",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 6.dp),
+          )
+        }
+        Spacer(Modifier.height(6.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          Button(
+            onClick = {
+              when {
+                fullDownloading -> {
+                  downloadJob?.cancel()
+                  fullDownloading = false
+                }
+                fullDownloaded -> Unit
+                // تحذير باقة (1.0.69): بيانات موبايل أو شبكة محسوبة
+                // تسأل نعم/لا الأول، وواي فاي عادية تنزّل مباشرة.
+                state.netKind() == NetKind.METERED ->
+                  confirmMeteredDownload = true
+                state.netKind() == NetKind.OFFLINE ->
+                  modelError = "مفيش نت دلوقتي، وصّل نت وحاول تاني"
+                else -> startFullDownload()
+              }
+            },
+            enabled = !modelBusy,
+            modifier = Modifier.weight(1f).height(50.dp),
+            shape = RoundedCornerShape(14.dp),
+          ) {
+            Text(
+              when {
+                fullDownloading -> "أوقف التنزيل"
+                fullDownloaded -> "النموذج الكامل منزّل"
+                state.tilawa.fullPartBytes > 0 -> "كمّل تنزيل الكامل"
+                else -> "نزّل النموذج الكامل"
+              },
+              fontWeight = FontWeight.Bold,
+            )
+          }
+          if (fullDownloaded || state.tilawa.fullPartBytes > 0) {
+            OutlinedButton(
+              onClick = {
+                scope.launch {
+                  state.tilawa.deleteFullModel()
+                  modelChoice = state.tilawa.modelChoice
+                  fullDownloaded = false
+                  fullProgress = 0
+                }
+              },
+              enabled = !modelBusy && !fullDownloading,
+              modifier = Modifier.height(50.dp),
+              shape = RoundedCornerShape(14.dp),
+            ) {
+              Text("احذفه", fontWeight = FontWeight.Bold)
+            }
+          }
+        }
+        if (modelBusy) {
+          Text(
+            "بنبدّل المحرك…",
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+          )
+        }
+        if (modelError.isNotBlank()) {
+          Text(
+            modelError,
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.error,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 8.dp),
+          )
+        }
+        Text(
+          "المحرك الشغال دلوقتي: " + when (state.tilawa.engineName) {
+            "full" -> "النموذج الكامل"
+            "asr" -> "البديل الاحتياطي"
+            else -> "النموذج الخفيف المضمون"
+          },
+          fontSize = 12.sp,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(top = 8.dp),
+        )
+      }
+    }
+    if (confirmMeteredDownload) {
+      val remainingMb =
+        ((state.tilawa.fullRemainingBytes + 1_048_575L) / 1_048_576L)
+          .coerceAtLeast(1L)
+      AlertDialog(
+        onDismissRequest = { confirmMeteredDownload = false },
+        title = { Text("تنزيل على بيانات الموبايل؟") },
+        text = {
+          Text(
+            "انت شغال دلوقتي ببيانات موبايل أو شبكة محسوبة " +
+              "بالاستهلاك. اللي فاضل تنزيله من النموذج الكامل " +
+              "حوالي ${fmt(remainingMb)} ميجا وهيتخصم من باقتك. " +
+              "النموذج الخفيف شغال أصلًا من غير التنزيل ده. " +
+              "تكمل ولا تستنى واي فاي؟"
+          )
+        },
+        confirmButton = {
+          TextButton(onClick = {
+            confirmMeteredDownload = false
+            startFullDownload()
+          }) {
+            Text("نعم، نزّل دلوقتي", fontWeight = FontWeight.Bold)
+          }
+        },
+        dismissButton = {
+          TextButton(onClick = { confirmMeteredDownload = false }) {
+            Text("لا، هستنى واي فاي")
+          }
+        },
+      )
     }
 
     Spacer(Modifier.height(16.dp))

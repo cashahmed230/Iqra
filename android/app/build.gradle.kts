@@ -20,9 +20,11 @@ android {
         applicationId = "com.iqra.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 60
-        versionName = "1.0.60"
-        ndk { abiFilters += "arm64-v8a" }
+        versionCode = 72
+        versionName = "1.0.72"
+        // 32 و64 في نفس التطبيق (أحمد 1.0.61): التليفون يختار اللي
+        // تناسبه وقت التثبيت، وأندرويد 7 وطالع زي ما هو
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     signingConfigs {

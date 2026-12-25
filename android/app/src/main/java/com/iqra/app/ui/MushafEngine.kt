@@ -70,7 +70,6 @@ private fun fetchPageFile(context: Context, pageNo: Int, ext: String): ByteArray
             conn.setRequestProperty("User-Agent", "Iqra-Android/1.0")
             if (conn.responseCode !in 200..299) { conn.disconnect(); return@runCatching null }
             val data = conn.inputStream.use { it.readBytes() }
-            conn.disconnect()
             if (data.size < 1000) null else data
         }.getOrNull()
         if (bytes != null) {
@@ -110,8 +109,15 @@ private object PreparedPages {
     }
 }
 
-/** تحميل + تحليل صفحة وربط حروفها — يُستدعى من خيط خلفي فقط */
-private fun preparePage(context: Context, pageNo: Int): QvpPage? {
+private val PreparePageLock = Any()
+
+/** تحميل + تحليل صفحة وربط حروفها — يُستدعى من خيط خلفي فقط.
+ *  قفل واحد (1.0.62): تحضير الحالية والجيران ما يحلّلوش نفس
+ *  الصفحة بالتوازي ولا يقفلوا نسخة معروضة فعلًا. */
+private fun preparePage(context: Context, pageNo: Int): QvpPage? =
+  synchronized(PreparePageLock) { preparePageLocked(context, pageNo) }
+
+private fun preparePageLocked(context: Context, pageNo: Int): QvpPage? {
     // لو الإقلاع اللي فات مات جوه تحليل QVP، المرة دي نص احتياطي
     // والكاش اتمسح في SafeBoot؛ لا حلقة قفل على طول.
     if (SafeBoot.qvpDisabled) return null
@@ -395,9 +401,14 @@ fun MushafEnginePage(
             // تحضير السابقة والتالية محلّلة في الخلفية لقلب لحظي
             launch(Dispatchers.IO) {
                 // الجيران بعد استقرار الصفحة الحالية، لا 3 تحليلات
-                // Native متزامنة مع إقلاع الرجوع
-                kotlinx.coroutines.delay(3_000)
-                if (pageNo > 1) preparePage(context, pageNo - 1)
+                // Native متزامنة مع إقلاع الرجوع. الضعيف: التالية بس
+                // وبعد مهلة أطول فما تنافسش نواتي القراءة؛ قلب
+                // الصفحة نفسه يجهزها عند الحاجة زي ما هو.
+                val profile = com.iqra.app.data.DeviceProfile
+                  .current(context)
+                val light = profile.isLow || profile.weakGpuSoc
+                kotlinx.coroutines.delay(if (light) 8_000 else 3_000)
+                if (!light && pageNo > 1) preparePage(context, pageNo - 1)
                 if (pageNo < 604) preparePage(context, pageNo + 1)
             }
         } else {

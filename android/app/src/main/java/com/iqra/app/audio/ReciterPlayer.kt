@@ -24,7 +24,8 @@ import kotlin.coroutines.resume
  *   والكاش المحلي يتملى بالتوازي لمرة الجاية وتوفير النت.
  * - تجهيز مسبق للآية الحالية والتالية (prefetch) أثناء القراءة.
  * - سلسلة بدائل لنفس الآية عند فشل المصدر: EveryAyah خفيف ←
- *   EveryAyah عالٍ ← مرآة verses.quran.com ← Islamic Network 64.
+ *   EveryAyah عالٍ ← مرآة The-Quran-Project لخمسة قراء (نفس
+ *   تسجيلات EveryAyah) ← مرآة verses.quran.com ← Islamic 64.
  * كل الروابط محسوبة محليًا بلا أي طلب API قبل السماع.
  *
  * الخادم بيحفظ القارئ بمعرّف قصير (alafasy) والتطبيق باسم مجلد؛
@@ -77,6 +78,13 @@ class ReciterPlayer(private val context: Context) {
     val code = "%03d%03d".format(surah, ayah)
     val urls = mutableListOf("https://everyayah.com/data/${reciter.folder}/$code.mp3")
     reciter.hq?.let { urls.add("https://everyayah.com/data/$it/$code.mp3") }
+    // مرآة احتياطية بس لو EveryAyah وقع؛ الرابط محسوب محليًا
+    // بلا طلب Quran API، والكاش نفسه فلا إعادة تحميل لآية محفوظة.
+    reciter.quranProject?.let { n ->
+      urls.add(
+        "https://the-quran-project.github.io/Quran-Audio/Data/$n/${surah}_$ayah.mp3"
+      )
+    }
     reciter.mirror?.let { urls.add("https://verses.quran.com/$it/mp3/$code.mp3") }
     reciter.islamic?.let { id ->
       // رقم الآية العالمي 1..6236 من أعداد آيات السور المحملة محليًا
@@ -101,7 +109,6 @@ class ReciterPlayer(private val context: Context) {
     if (conn.responseCode !in 200..299) { conn.disconnect(); return false }
     val tmp = File(file.parentFile, file.name + ".part")
     conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
-    conn.disconnect()
     if (tmp.length() < 1000) { tmp.delete(); false }
     else {
       if (file.exists()) file.delete()

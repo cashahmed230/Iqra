@@ -20,6 +20,14 @@ object Quran {
   @Volatile var isLoaded: Boolean = false
     private set
 
+  /** عند ضغط الذاكرة نفرغ التحليلات المشتقة بس؛ نص القرآن
+   *  والتجويد الأساسيين يفضلوا فالقراءة ما تتكسرش. */
+  fun trimDerivedCaches() {
+    tajweedCache.clear()
+    pageAyahsCache.clear()
+    wordsCache.clear()
+  }
+
   fun load(context: Context) {
     if (surahs.isNotEmpty()) return
     val text = context.assets.open("quran.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -194,7 +202,9 @@ object Quran {
  * قارئ صوت آية-بآية. folder هي النسخة الخفيفة الأسرع (64/40kbps حيث
  * وُجدت وتُحقّق منها فعليًا بأول وآخر آية، دراسة 04)، وhq نسخة أعلى
  * على EveryAyah، وmirror مسار مرآة verses.quran.com، وislamic معرّف
- * Islamic Network 64kbps — كلها بدائل لنفس الآية عند فشل المصدر الأول.
+ * Islamic Network 64kbps، وquranProject رقم مرآة The-Quran-Project
+ * لخمسة قراء فقط (نفس تسجيلات EveryAyah أصلًا) — كلها بدائل لنفس
+ * الآية عند فشل المصدر الأول، وبلا أي طلب API قبل السماع.
  */
 data class Reciter(
   val folder: String,
@@ -203,11 +213,13 @@ data class Reciter(
   val hq: String? = null,
   val mirror: String? = null,
   val islamic: String? = null,
+  val quranProject: Int? = null,
 )
 
 val RECITERS = listOf(
   Reciter("Alafasy_64kbps", "مشاري راشد العفاسي", "alafasy",
-    hq = "Alafasy_128kbps", mirror = "Alafasy", islamic = "ar.alafasy"),
+    hq = "Alafasy_128kbps", mirror = "Alafasy", islamic = "ar.alafasy",
+    quranProject = 1),
   Reciter("Husary_64kbps", "محمود خليل الحصري", "husary",
     hq = "Husary_128kbps", islamic = "ar.husary"),
   Reciter("Minshawy_Murattal_128kbps", "محمد صديق المنشاوي", "minshawy"),
@@ -215,13 +227,16 @@ val RECITERS = listOf(
     hq = "Abdurrahmaan_As-Sudais_192kbps", mirror = "Sudais"),
   Reciter("Abu_Bakr_Ash-Shaatree_64kbps", "أبو بكر الشاطري", "shatri",
     hq = "Abu_Bakr_Ash-Shaatree_128kbps", mirror = "Shatri",
-    islamic = "ar.shaatree"),
+    islamic = "ar.shaatree", quranProject = 2),
   Reciter("Ghamadi_40kbps", "سعد الغامدي", "ghamdi"),
   Reciter("Maher_AlMuaiqly_64kbps", "ماهر المعيقلي", "maher",
     islamic = "ar.mahermuaiqly"),
-  Reciter("Yasser_Ad-Dussary_128kbps", "ياسر الدوسري", "dossary"),
-  Reciter("Nasser_Alqatami_128kbps", "ناصر القطامي", "qatami"),
-  Reciter("Hani_Rifai_192kbps", "هاني الرفاعي", "rifai"),
+  Reciter("Yasser_Ad-Dussary_128kbps", "ياسر الدوسري", "dossary",
+    quranProject = 4),
+  Reciter("Nasser_Alqatami_128kbps", "ناصر القطامي", "qatami",
+    quranProject = 3),
+  Reciter("Hani_Rifai_192kbps", "هاني الرفاعي", "rifai",
+    quranProject = 5),
   Reciter("Abdul_Basit_Murattal_192kbps", "عبد الباسط عبد الصمد", "abdulbasit",
     islamic = "ar.abdulbasitmurattal"),
   Reciter("Saood_ash-Shuraym_128kbps", "سعود الشريم", "shuraym",

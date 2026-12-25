@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -76,6 +77,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -108,6 +110,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.iqra.app.data.Api
+import com.iqra.app.data.DeviceProfile
+import com.iqra.app.data.PerfTier
 import com.iqra.app.ui.AccountScreen
 import com.iqra.app.ui.FixedAdBanner
 import com.iqra.app.ui.VideoAdGate
@@ -187,10 +191,17 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  override fun onStart() {
+    super.onStart()
+    if (::state.isInitialized) runCatching { state.onForeground() }
+  }
+
   override fun onStop() {
+    if (::state.isInitialized) runCatching { state.onBackground() }
     // الخروج من التطبيق يقفل الميكروفون والجلسة تمامًا (أحمد 1.0.28)
     // فلا يفضل شغال لوحده في الخلفية أبدًا.
     if (::state.isInitialized) {
+      runCatching { state.store.flushWordProgress() }
       runCatching { state.tilawa.stopSession() }
       runCatching { state.reciterPlayer.stop() }
       state.readingActive = false
@@ -199,6 +210,16 @@ class MainActivity : ComponentActivity() {
       if (state.tourStep >= 0) state.cancelTour()
     }
     super.onStop()
+  }
+
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    // ضغط ذاكرة: صور وتحليلات مشتقة تتفرغ، والمصحف والبوابة
+    // والجواهر والمحرك ما يتلمسوش
+    runCatching { com.iqra.app.ui.trimNetImageCache(level) }
+    if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
+      runCatching { com.iqra.app.data.Quran.trimDerivedCaches() }
+    }
   }
 
   override fun onDestroy() {
@@ -270,15 +291,7 @@ fun IqraRoot(state: AppState) {
 @Composable
 fun BootLoadingScreen(state: AppState) {
   LaunchedEffect(Unit) { state.startBootPreparation() }
-  val transition = rememberInfiniteTransition(label = "bootBoil")
-  val phase by transition.animateFloat(
-    initialValue = 0f,
-    targetValue = 1f,
-    animationSpec = infiniteRepeatable(
-      tween(2400, easing = LinearEasing), RepeatMode.Restart,
-    ),
-    label = "bootBoilPhase",
-  )
+  val phase by com.iqra.app.ui.rememberDecorativePhase(2400, maxFps = 15, forceAnimated = true)
   val animatedProgress by animateFloatAsState(
     state.bootProgress.coerceIn(0, 100) / 100f,
     tween(420), label = "bootProgress",
@@ -770,11 +783,14 @@ fun MainScaffold(state: AppState) {
   // ومستحيل يظهر داخل جلسة الميكروفون/القراءة حتى لو الساعة جت.
   val adContext = LocalContext.current
   var showVideoAd by remember { mutableStateOf(false) }
+  var showExitConfirm by remember { mutableStateOf(false) }
   var lastScreen by remember { mutableStateOf(state.screen) }
   LaunchedEffect(state.screen) {
     val navigated = state.screen != lastScreen
     lastScreen = state.screen
-    if (navigated && state.screen != Screen.BROADCASTS && state.tourStep < 0 && !state.readingActive &&
+    val suppressAd = state.suppressNextVideoAd
+    if (navigated) state.suppressNextVideoAd = false
+    if (navigated && !suppressAd && state.screen != Screen.BROADCASTS && state.tourStep < 0 && !state.readingActive &&
       state.featureEnabled("ads_enabled") &&
       VideoAdGate.due(adContext, me?.username ?: "")) {
       VideoAdGate.markShown(adContext, me?.username ?: "")
@@ -783,6 +799,19 @@ fun MainScaffold(state: AppState) {
   }
   LaunchedEffect(state.readingActive) {
     if (state.readingActive) showVideoAd = false
+  }
+  // البنر يختفي بصريًا فور ضغطة المايك، لكن تدمير WebView
+  // يتأجل لحد ما جلسة المحرك تستقر. تدميره في نفس لحظة
+  // تخصيص Tilawa كان مرشح خروج على M31 في 1.0.65. لو
+  // الجلسة وقفت بسرعة، البنر يرجع من غير تدمير وإعادة تحميل.
+  var bannerMounted by remember { mutableStateOf(true) }
+  LaunchedEffect(state.readingActive) {
+    if (state.readingActive) {
+      kotlinx.coroutines.delay(6_000L)
+      if (state.readingActive) bannerMounted = false
+    } else {
+      bannerMounted = true
+    }
   }
   // البنر والتنقل يختفوا وقت جلسة القراءة ويرجعوا فورًا بعدها
   val showBottomBar = !state.readingActive
@@ -799,9 +828,19 @@ fun MainScaffold(state: AppState) {
   LaunchedEffect(Unit) {
     if (!state.onboardingSeen && state.tourStep < 0) state.startTour()
   }
-  // زر الرجوع يرجع لشاشة القراءة بدل الخروج من التطبيق
-  BackHandler(enabled = state.tourStep >= 0 || state.screen != Screen.READING) {
-    if (state.tourStep >= 0) state.cancelTour() else state.screen = Screen.READING
+  // زر الرجوع (أحمد 1.0.62): جوه الجولة يلغيها، والإعلان يقفله،
+  // والخانات الفرعية ترجع لشاشة القراءة زي ما هي، ولو الرجوع
+  // هيخرج من البرنامج خالص — ومنه أثناء جلسة قراءة — يظهر تأكيد
+  // خروج الأول فما يخرجش بالغلط. الحوارات والقوائم الداخلية
+  // بتقفل نفسها بالرجوع قبل ما يوصل هنا.
+  BackHandler {
+    when {
+      showExitConfirm -> showExitConfirm = false
+      state.tourStep >= 0 -> state.cancelTour()
+      showVideoAd -> showVideoAd = false
+      state.screen != Screen.READING -> state.screen = Screen.READING
+      else -> showExitConfirm = true
+    }
   }
   Scaffold(
     containerColor = Color.Transparent,
@@ -862,10 +901,15 @@ fun MainScaffold(state: AppState) {
       }
     },
     bottomBar = {
-      if (showBottomBar && !state.readingActive) Column {
-        // البنر في كل الخانات ومنها إقرأ، وبيختفي مع التنقل
-        // أول ما جلسة الميكروفون تبدأ (readingActive)
-        if (!landscapeReading) FixedAdBanner(visible = state.featureEnabled("ads_enabled"), refreshKey = state.screen.name)
+      Column {
+        if (bannerMounted) {
+          FixedAdBanner(
+            visible = state.featureEnabled("ads_enabled") &&
+              !state.readingActive && !landscapeReading,
+            refreshKey = state.screen.name,
+          )
+        }
+        if (showBottomBar && !state.readingActive) {
         NavigationBar(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)) {
           NavigationBarItem(
             selected = state.screen == Screen.READING,
@@ -908,6 +952,7 @@ fun MainScaffold(state: AppState) {
             label = { Text("الإعدادات") },
           )
         }
+        }
       }
     },
   ) { padding ->
@@ -927,6 +972,61 @@ fun MainScaffold(state: AppState) {
       }
       }
     }
+  }
+  if (showExitConfirm) {
+    AlertDialog(
+      onDismissRequest = { showExitConfirm = false },
+      shape = RoundedCornerShape(26.dp),
+      containerColor = MaterialTheme.colorScheme.surface,
+      icon = {
+        Box(
+          Modifier.size(58.dp).clip(CircleShape)
+            .background(Color(0xFF0B7A67))
+            .border(1.5.dp, Color(0xFFC9A227), CircleShape),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            Icons.Rounded.MenuBook, contentDescription = null,
+            tint = Color.White, modifier = Modifier.size(30.dp),
+          )
+        }
+      },
+      title = {
+        Text(
+          "أنت عايز تخرج من البرنامج؟",
+          fontWeight = FontWeight.ExtraBold, fontSize = 20.sp,
+          textAlign = TextAlign.Center,
+          modifier = Modifier.fillMaxWidth(),
+        )
+      },
+      text = {
+        Text(
+          "جواهرك وموضعك في القراءة محفوظين زي ما هما.",
+          textAlign = TextAlign.Center,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.fillMaxWidth(),
+        )
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            showExitConfirm = false
+            (adContext as? ComponentActivity)?.finish()
+          },
+          shape = RoundedCornerShape(14.dp),
+          colors = ButtonDefaults.buttonColors(
+            containerColor = Color(0xFF0B7A67),
+            contentColor = Color.White,
+          ),
+        ) { Text("موافق", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+      },
+      dismissButton = {
+        OutlinedButton(
+          onClick = { showExitConfirm = false },
+          shape = RoundedCornerShape(14.dp),
+        ) { Text("لا", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+      },
+    )
   }
   if (state.tourStep >= 0) TourOverlay(state)
   if (showVideoAd && state.tourStep < 0 && !state.readingActive) {
@@ -1027,27 +1127,14 @@ private fun TourOverlay(state: AppState) {
 /** أيقونة تنقل سفلي تتفاعل: تكبر بنطّة ناعمة لما تبقى مختارة */
 @Composable
 private fun NavIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean) {
-  val scale by animateFloatAsState(
-    if (selected) 1.22f else 1f,
-    spring(dampingRatio = 0.45f, stiffness = 420f), label = "navIcon",
-  )
-  Icon(icon, contentDescription = null, modifier = Modifier.scale(scale))
+  // 1.0.70: أيقونة التنقل ثابتة بلا نطة أو تكبير متحرك.
+  Icon(icon, contentDescription = null)
 }
 
-/** دخول شاشة ناعم: انزلاق خفيف وشفافية، خفيف ولا يعلق */
+/** دخول شاشة ثابت فوري (1.0.70) بلا انزلاق أو شفافية متحركة. */
 @Composable
 private fun ScreenEnter(content: @Composable () -> Unit) {
-  val progress = remember { androidx.compose.animation.core.Animatable(0f) }
-  LaunchedEffect(Unit) {
-    progress.animateTo(1f, androidx.compose.animation.core.tween(320))
-  }
-  Box(
-    Modifier.fillMaxSize()
-      .alpha(0.35f + 0.65f * progress.value)
-      .offset(
-        y = ((1f - progress.value) * 14).dp
-      )
-  ) { content() }
+  Box(Modifier.fillMaxSize()) { content() }
 }
 
 /**

@@ -105,11 +105,27 @@ fun parseServerMillis(raw: String): Long {
   val iso = raw.trim()
   if (iso.isBlank() || iso == "null") return 0L
   iso.toLongOrNull()?.let { return if (it < 100_000_000_000L) it * 1000 else it }
-  runCatching { return java.time.OffsetDateTime.parse(iso).toInstant().toEpochMilli() }
-  runCatching { return java.time.Instant.parse(iso).toEpochMilli() }
-  runCatching {
-    return java.time.LocalDateTime.parse(iso.replace(' ', 'T'))
-      .toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+  // أندرويد 7/8 ما عندوش java.time من غير desugaring، فالتحليل
+  // الأساسي SimpleDateFormat المتاح على كل النسخ المدعومة
+  val normalized = iso.replace(' ', 'T')
+  val patterns = listOf(
+    "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+    "yyyy-MM-dd'T'HH:mm:ssXXX",
+    "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+    "yyyy-MM-dd'T'HH:mm:ss'Z'",
+    "yyyy-MM-dd'T'HH:mm:ss.SSS",
+    "yyyy-MM-dd'T'HH:mm:ss",
+  )
+  for (pattern in patterns) {
+    val parsed = runCatching {
+      java.text.SimpleDateFormat(pattern, Locale.US).apply {
+        isLenient = false
+        if (!pattern.contains("XXX")) {
+          timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
+      }.parse(normalized)?.time
+    }.getOrNull()
+    if (parsed != null && parsed > 0L) return parsed
   }
   return 0L
 }
@@ -177,14 +193,18 @@ fun remainingTime(iso: String): String {
 fun exactClock(iso: String): String {
   val millis = parseServerMillis(iso)
   if (millis <= 0L) return ""
-  val t = java.time.Instant.ofEpochMilli(millis)
-    .atZone(java.time.ZoneId.of("Africa/Cairo"))
-  val h12 = if (t.hour % 12 == 0) 12 else t.hour % 12
+  val cal = java.util.Calendar.getInstance(
+    java.util.TimeZone.getTimeZone("Africa/Cairo"),
+  ).apply { timeInMillis = millis }
+  val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+  val minute = cal.get(java.util.Calendar.MINUTE)
+  val second = cal.get(java.util.Calendar.SECOND)
+  val h12 = if (hour % 12 == 0) 12 else hour % 12
   val period = when {
-    t.hour == 0 -> "بالليل"; t.hour < 12 -> "صباحًا"
-    t.hour == 12 -> "الضهر"; else -> "مساءً"
+    hour == 0 -> "بالليل"; hour < 12 -> "صباحًا"
+    hour == 12 -> "الضهر"; else -> "مساءً"
   }
-  return "%d:%02d:%02d %s".format(h12, t.minute, t.second, period)
+  return "%d:%02d:%02d %s".format(h12, minute, second, period)
 }
 
 /** مدة مفهومة: يوم وكام ساعة وكام دقيقة وكام ثانية، مش 1400 دقيقة */

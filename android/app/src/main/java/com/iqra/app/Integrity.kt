@@ -16,9 +16,8 @@ import java.security.MessageDigest
  * ومفيش حماية مطلقة؛ الخادم طبقة تانية بيرفض بصمة مش أصلية.
  */
 object Integrity {
-  // حط بصمة شهادة توقيعك هنا (SHA-256) بعد ما تعمل مفتاحك.
-  // فاضية = نسخة مفتوحة المصدر بتتبني وتشتغل على طول من غير قفل توقيع.
-  const val ORIGINAL_CERT_SHA256 = ""
+  const val ORIGINAL_CERT_SHA256 =
+    ""
 
   @Volatile private var certDigest: String? = null
   @Volatile private var verdict: Boolean? = null
@@ -63,15 +62,13 @@ object Integrity {
   }
 
   private fun check(context: Context): Boolean {
-    if (ORIGINAL_CERT_SHA256.isNotBlank()) {
-      if (context.packageName != "com.iqra.app") return false
-      // التوقيع لازم يكون شهادتك الأصلية وحدها؛ أي إعادة توقيع
-      // بعد تعديل أو حقن بتغير البصمة فتتقفل النسخة.
-      if (certDigest != ORIGINAL_CERT_SHA256) return false
-      // نسخة قابلة للديبج = معدلة أو مبنية بره الإصدار الرسمي
-      if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
-        return false
-      }
+    if (context.packageName != "com.iqra.app") return false
+    // التوقيع لازم يكون شهادتنا الأصلية وحدها؛ أي إعادة توقيع
+    // بعد تعديل أو حقن بتغير البصمة فتتقفل النسخة.
+    if (certDigest != ORIGINAL_CERT_SHA256) return false
+    // نسخة قابلة للديبج = معدلة أو مبنية بره الإصدار الرسمي
+    if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+      return false
     }
     if (Debug.isDebuggerConnected() || Debug.waitingForDebugger()) return false
     if (tracerAttached()) return false
