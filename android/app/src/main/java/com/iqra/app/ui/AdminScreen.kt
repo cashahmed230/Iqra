@@ -5,6 +5,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -33,10 +38,13 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -49,8 +57,10 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -91,6 +101,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -115,6 +126,7 @@ import com.iqra.app.data.relativeTime
 import com.iqra.app.data.remainingTime
 import com.iqra.app.data.strOf
 import kotlinx.coroutines.launch
+import java.io.ByteArrayOutputStream
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -129,13 +141,20 @@ private data class AdminTab(val label: String, val icon: ImageVector, val perm: 
 
 private val ADMIN_TABS = listOf(
   AdminTab("نظرة عامة", Icons.Rounded.SpaceDashboard, "stats"),
+  AdminTab("المصاريف", Icons.Rounded.ReceiptLong, "expenses"),
   AdminTab("طلبات السحب", Icons.Rounded.Payments, "withdrawals"),
   AdminTab("المستخدمين", Icons.Rounded.People, "users"),
   AdminTab("المحظورين", Icons.Rounded.Block, "ban"),
+  AdminTab("الترتيب", Icons.Rounded.EmojiEvents, "leaderboard"),
+  AdminTab("التبرع", Icons.Rounded.Favorite, "donations"),
+  AdminTab("المهام", Icons.Rounded.Checklist, "settings"),
+  AdminTab("حفظ ومراجعة", Icons.Rounded.AutoStories, "memorization"),
   AdminTab("الإذاعة", Icons.Rounded.Campaign, "broadcast"),
   AdminTab("التحكم", Icons.Rounded.Tune, "settings"),
   AdminTab("الكلمات", Icons.Rounded.TextFields, "words"),
   AdminTab("تحليل الاستخدام", Icons.Rounded.Warning, "usage"),
+  AdminTab("وردي اليومي", Icons.Rounded.NightsStay, "settings"),
+  AdminTab("لوحة القفل", Icons.Rounded.Lock, "settings"),
 )
 
 @Composable
@@ -157,7 +176,7 @@ fun AdminScreen(state: AppState) {
           text = "${fmt(state.adminPendingWithdrawals)} طلب مستني",
           container = Color(0xFFC2410C),
           content = Color.White,
-          modifier = Modifier.clickable { open(1) },
+          modifier = Modifier.clickable { open(2) },
         )
       }
       Spacer(Modifier.height(10.dp))
@@ -186,9 +205,13 @@ fun AdminScreen(state: AppState) {
         AdminTabTile(
           tab = adminTab,
           selected = tab == index,
-          badge = if (index == 1) state.adminPendingWithdrawals else 0,
+          badge = when (index) {
+            2 -> state.adminPendingWithdrawals
+            6 -> state.adminPendingDonations
+            else -> 0
+          },
           onClick = { open(index) },
-          modifier = Modifier.width(108.dp),
+          modifier = Modifier.width(if (adminTab.label.length > 9) 126.dp else 108.dp),
         )
       }
     }
@@ -199,13 +222,24 @@ fun AdminScreen(state: AppState) {
       if (0 in visited) AdminSection(visible = tab == 0) {
         AdminStats(state, onOpenTab = ::open)
       }
-      if (1 in visited) AdminSection(visible = tab == 1) { AdminWithdrawals(state) }
-      if (2 in visited) AdminSection(visible = tab == 2) { AdminUsers(state) }
-      if (3 in visited) AdminSection(visible = tab == 3) { AdminBanned(state) }
-      if (4 in visited) AdminSection(visible = tab == 4) { AdminBroadcasts(state) }
-      if (5 in visited) AdminSection(visible = tab == 5) { AdminControl(state) }
-      if (6 in visited) AdminSection(visible = tab == 6) { AdminTexts(state) }
-      if (7 in visited) AdminSection(visible = tab == 7) { AdminUsageAnalysis(state) }
+      if (1 in visited) AdminSection(visible = tab == 1) { AdminExpenses(state) }
+      if (2 in visited) AdminSection(visible = tab == 2) { AdminWithdrawals(state) }
+      if (3 in visited) AdminSection(visible = tab == 3) { AdminUsers(state) }
+      if (4 in visited) AdminSection(visible = tab == 4) { AdminBanned(state) }
+      if (5 in visited) AdminSection(visible = tab == 5) { AdminLeaderboard(state) }
+      if (6 in visited) AdminSection(visible = tab == 6) { AdminDonations(state) }
+      if (7 in visited) AdminSection(visible = tab == 7) { AdminDailyTasks(state) }
+      if (8 in visited) AdminSection(visible = tab == 8) {
+        Column(
+          Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+        ) { AdminMemorizationPanel(state) }
+      }
+      if (9 in visited) AdminSection(visible = tab == 9) { AdminBroadcasts(state) }
+      if (10 in visited) AdminSection(visible = tab == 10) { AdminControl(state) }
+      if (11 in visited) AdminSection(visible = tab == 11) { AdminTexts(state) }
+      if (12 in visited) AdminSection(visible = tab == 12) { AdminUsageAnalysis(state) }
+      if (13 in visited) AdminSection(visible = tab == 13) { AdminWirdi(state) }
+      if (14 in visited) AdminSection(visible = tab == 14) { AdminChildLock(state) }
     }
   }
 }
@@ -279,7 +313,7 @@ private fun AdminSection(visible: Boolean, content: @Composable () -> Unit) {
 // ---------- عناصر مشتركة داخل اللوحة ----------
 
 @Composable
-private fun AdminPanel(
+internal fun AdminPanel(
   modifier: Modifier = Modifier,
   content: @Composable () -> Unit,
 ) {
@@ -295,7 +329,7 @@ private fun AdminPanel(
 }
 
 @Composable
-private fun AdminSectionHeader(
+internal fun AdminSectionHeader(
   icon: ImageVector,
   title: String,
   subtitle: String,
@@ -322,7 +356,7 @@ private fun AdminSectionHeader(
 }
 
 @Composable
-private fun AdminPill(
+internal fun AdminPill(
   text: String,
   container: Color,
   content: Color,
@@ -347,7 +381,7 @@ private fun AdminCountPill(count: Int, label: String) {
 }
 
 @Composable
-private fun AdminEmpty(icon: ImageVector, text: String) {
+internal fun AdminEmpty(icon: ImageVector, text: String) {
   AdminPanel {
     Column(
       Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 30.dp),
@@ -371,7 +405,7 @@ private fun AdminEmpty(icon: ImageVector, text: String) {
 
 /** تأكيد موحّد قبل أي إجراء حساس — نفس «أنت متأكد؟» كما هي */
 @Composable
-private fun AdminConfirm(
+internal fun AdminConfirm(
   text: String,
   confirmLabel: String,
   dismissLabel: String = "لا",
@@ -394,6 +428,54 @@ private fun AdminConfirm(
   )
 }
 
+/** حظر مستخدم مع رسالة/سبب اختياري يظهر له في شاشة الحظر. */
+@Composable
+private fun AdminBanConfirm(
+  username: String,
+  onDismiss: () -> Unit,
+  onConfirm: (String) -> Unit,
+) {
+  var reason by remember(username) { mutableStateOf("") }
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("حظر مستخدم", fontWeight = FontWeight.ExtraBold) },
+    text = {
+      Column {
+        Text(
+          "متأكد إنك عايز تحظر $username؟ أول ما يفتح البرنامج " +
+            "هتظهر له شاشة «أنت محظور».")
+        Spacer(Modifier.height(14.dp))
+        OutlinedTextField(
+          value = reason,
+          onValueChange = { reason = it.take(500) },
+          label = { Text("سبب الحظر (اختياري)") },
+          placeholder = { Text("اكتب رسالة تظهر للمستخدم لو حابب") },
+          minLines = 2,
+          maxLines = 5,
+          modifier = Modifier.fillMaxWidth(),
+          shape = RoundedCornerShape(14.dp),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+          "${fmt(reason.length)}/500",
+          fontSize = 11.5.sp,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    },
+    confirmButton = {
+      TextButton(
+        onClick = { onConfirm(reason.trim()) },
+        colors = ButtonDefaults.textButtonColors(
+          contentColor = MaterialTheme.colorScheme.error),
+      ) { Text("نعم، احظر", fontWeight = FontWeight.Bold) }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text("لا") }
+    },
+  )
+}
+
 // ---------- نظرة عامة / إحصائيات (المحتوى كما هو، تنظيم أوضح) ----------
 
 @Composable
@@ -403,6 +485,7 @@ private fun AdminStatTile(
   accent: Color,
   modifier: Modifier = Modifier,
   onClick: (() -> Unit)? = null,
+  subValue: String? = null,
 ) {
   Box(
     modifier.clip(RoundedCornerShape(16.dp))
@@ -414,13 +497,22 @@ private fun AdminStatTile(
       Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(accent))
         Spacer(Modifier.width(7.dp))
-        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold,
+        Text(label, fontSize = if (label.length > 18) 10.5.sp else 12.5.sp,
+          fontWeight = FontWeight.SemiBold,
           color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
           overflow = TextOverflow.Ellipsis)
       }
       Spacer(Modifier.height(5.dp))
-      Text(value, fontWeight = FontWeight.ExtraBold, fontSize = 16.5.sp,
-        color = MaterialTheme.colorScheme.onSurface)
+      Text(value, fontWeight = FontWeight.ExtraBold,
+        fontSize = autoNumberSp(value, 16.5f, min = 6f).sp,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1, softWrap = false)
+      if (!subValue.isNullOrBlank()) {
+        Text(subValue, fontWeight = FontWeight.ExtraBold,
+          fontSize = autoNumberSp(subValue, 13f, min = 6f).sp,
+          color = MaterialTheme.colorScheme.primary,
+          maxLines = 1, softWrap = false)
+      }
     }
   }
 }
@@ -466,8 +558,73 @@ fun AdminStats(state: AppState, onOpenTab: (Int) -> Unit = {}) {
           Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             AdminStatTile("الشهر ده", "${fmt(gems("gems_issued_month"))} جوهرة",
               blue, Modifier.weight(1f))
-            AdminStatTile("الإجمالي", "${fmt(gems("gems_issued_total"))} جوهرة",
-              violet, Modifier.weight(1f))
+            val availableKey = listOf(
+              "available_with_users_gems", "users_available_gems",
+              "current_balances_gems", "balances_total_gems",
+            ).firstOrNull { s.has(it) }
+            val availableGems = availableKey?.let { gems(it) }
+            AdminStatTile(
+              "المتاح مع الناس دلوقتي",
+              if (availableGems == null) "—"
+              else "${fmt(availableGems)} جوهرة",
+              violet, Modifier.weight(1f),
+              subValue = if (availableGems == null) {
+                "= هيظهر بعد تحديث الخادم"
+              } else {
+                "= ${egpText(availableGems, state.gemsPerEgp)}"
+              },
+            )
+          }
+        }
+      }
+    }
+    item {
+      val donationKey = listOf(
+        "program_donations_total_gems",
+        "donations_total_gems",
+        "program_donation_gems",
+        "donation_gems_total",
+      ).firstOrNull { s.has(it) }
+      val donationGems = donationKey?.let { gems(it) }
+      val pendingPersonKey = listOf(
+        "pending_person_donations_gems",
+        "person_donations_pending_gems",
+        "pending_donations_gems",
+      ).firstOrNull { s.has(it) }
+      val pendingPersonGems = pendingPersonKey?.let { gems(it) }
+      AdminPanel {
+        Column(Modifier.padding(16.dp)) {
+          AdminSectionHeader(
+            Icons.Rounded.Favorite,
+            "تبرعات البرنامج",
+            "إجمالي الجواهر اللي الناس اتبرعت بيها للبرنامج",
+          )
+          Spacer(Modifier.height(14.dp))
+          Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AdminStatTile(
+              "إجمالي التبرعات",
+              if (donationGems == null) "—"
+              else "${fmt(donationGems)} جوهرة",
+              Color(0xFFF97316),
+              Modifier.weight(1f),
+              subValue = if (donationGems == null) {
+                "= هيظهر بعد تحديث الخادم"
+              } else {
+                "= ${egpText(donationGems, state.gemsPerEgp)}"
+              },
+            )
+            AdminStatTile(
+              "معلق لناس لسه بيقروا",
+              if (pendingPersonGems == null) "—"
+              else "${fmt(pendingPersonGems)} جوهرة",
+              Color(0xFFC2410C),
+              Modifier.weight(1f),
+              subValue = if (pendingPersonGems == null) {
+                "= هيظهر بعد تحديث الخادم"
+              } else {
+                "= ${egpText(pendingPersonGems, state.gemsPerEgp)}"
+              },
+            )
           }
         }
       }
@@ -497,7 +654,7 @@ fun AdminStats(state: AppState, onOpenTab: (Int) -> Unit = {}) {
               blue, Modifier.weight(1f))
             AdminStatTile("طلبات مستنية", fmt(pending),
               if (pending > 0) MaterialTheme.colorScheme.error else violet,
-              Modifier.weight(1f), onClick = { onOpenTab(1) })
+              Modifier.weight(1f), onClick = { onOpenTab(2) })
           }
         }
       }
@@ -506,23 +663,39 @@ fun AdminStats(state: AppState, onOpenTab: (Int) -> Unit = {}) {
       AdminPanel {
         Column(Modifier.padding(16.dp)) {
           AdminSectionHeader(Icons.Rounded.People, "الناس",
-            "المستخدمين والجدد والمحظورين")
+            "النشط يعني فتح البرنامج أو قرأ في آخر 24 ساعة بساعة الخادم")
           Spacer(Modifier.height(14.dp))
           Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             AdminStatTile("كل المستخدمين", fmt(s.longOf("users_total")),
-              teal, Modifier.weight(1f), onClick = { onOpenTab(2) })
+              teal, Modifier.weight(1f), onClick = { onOpenTab(3) })
             AdminStatTile("جدد النهاردة", fmt(s.longOf("users_new_today")),
-              gold, Modifier.weight(1f), onClick = { onOpenTab(2) })
+              gold, Modifier.weight(1f), onClick = { onOpenTab(3) })
           }
           Spacer(Modifier.height(10.dp))
           Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             AdminStatTile("المحظورين", fmt(s.longOf("users_banned")),
               MaterialTheme.colorScheme.error, Modifier.weight(1f),
-              onClick = { onOpenTab(3) })
-            Spacer(Modifier.weight(1f))
+              onClick = { onOpenTab(4) })
+            val activeKey = listOf(
+              "active_users_24h", "users_active_24h",
+              "active_last_24h", "active_24h_count",
+            ).firstOrNull { s.has(it) }
+            AdminStatTile(
+              "النشطين آخر 24 ساعة",
+              if (activeKey == null) "—" else fmt(s.longOf(activeKey)),
+              Color(0xFF16A34A), Modifier.weight(1f),
+              subValue = if (activeKey == null) {
+                "= هيظهر بعد تحديث الخادم"
+              } else {
+                "فتح البرنامج أو قرأ"
+              },
+            )
           }
         }
       }
+    }
+    if (state.me?.hasPerm("distribution") == true) {
+      item { AdminGemDistribution(state) }
     }
   }
 }
@@ -539,6 +712,7 @@ fun AdminWithdrawals(state: AppState) {
   var approveTarget by remember { mutableStateOf<JSONObject?>(null) }
   var detailUser by remember { mutableStateOf<JSONObject?>(null) }
   var banTarget by remember { mutableStateOf<String?>(null) }
+  var breakdownTarget by remember { mutableStateOf<JSONObject?>(null) }
   var confirmDeleteAll by remember { mutableStateOf(false) }
 
   fun statusOf(w: JSONObject) = w.strOf("status").lowercase()
@@ -633,6 +807,22 @@ fun AdminWithdrawals(state: AppState) {
                   }
                 }
               }
+              Spacer(Modifier.height(10.dp))
+              val trust = w.longOf("trust_percent")
+              Text(
+                "نسبة الثقة $trust٪ — " + w.strOf("trust_label"),
+                fontWeight = FontWeight.ExtraBold, fontSize = 14.sp,
+                color = if (trust >= 85) Color(0xFF15803D)
+                  else if (trust >= 60) Color(0xFFB45309)
+                  else MaterialTheme.colorScheme.error)
+              w.optJSONObject("gem_breakdown")?.let { b ->
+                Text(
+                  "جمع من القراءة ${fmt(b.longOf("reading_gems"))} • " +
+                    "من المهام ${fmt(b.longOf("tasks_gems"))} • " +
+                    "باقي معاه دلوقتي ${fmt(b.longOf("balance_gems"))} جوهرة",
+                  fontSize = 12.5.sp,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
               Spacer(Modifier.height(12.dp))
               // كود تحويل فودافون كاش جاهز للنسخ أو الاتصال
               Box(
@@ -697,17 +887,11 @@ fun AdminWithdrawals(state: AppState) {
                   modifier = Modifier.weight(1f).height(44.dp),
                   shape = RoundedCornerShape(13.dp),
                 ) { Text("تفاصيل المستخدم", fontSize = 13.sp) }
-                if (pending) {
-                  OutlinedButton(onClick = { banTarget = username },
-                    modifier = Modifier.weight(1f).height(44.dp),
-                    shape = RoundedCornerShape(13.dp)) {
-                    Icon(Icons.Rounded.Block, contentDescription = null,
-                      tint = MaterialTheme.colorScheme.error,
-                      modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("حظر", color = MaterialTheme.colorScheme.error,
-                      fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                  }
+                OutlinedButton(onClick = { breakdownTarget = w },
+                  modifier = Modifier.weight(1f).height(44.dp),
+                  shape = RoundedCornerShape(13.dp)) {
+                  Text("جمع جواهره منين؟", fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold)
                 }
               }
             }
@@ -739,15 +923,19 @@ fun AdminWithdrawals(state: AppState) {
     )
   }
   banTarget?.let { username ->
-    AdminConfirm(
-      text = "متأكد إنك عايز تحظر $username؟ مش هيقدر يستخدم التطبيق.",
-      confirmLabel = "نعم، احظر", destructive = true,
+    AdminBanConfirm(
+      username = username,
       onDismiss = { banTarget = null },
-      onConfirm = {
+      onConfirm = { reason ->
         banTarget = null
         scope.launch {
           try {
-            Api.adminBan(username, true)
+            val res = Api.adminBan(username, true, reason)
+            state.applyAdminUserResult(
+              res.optJSONObject("user") ?: JSONObject()
+                .put("username", username)
+                .put("banned", true)
+                .put("ban_reason", reason))
             state.showToast("اتحظر $username")
             state.refreshAdminUsers()
           } catch (e: Exception) { state.showToast(e.message ?: "معرفناش نحظر") }
@@ -801,6 +989,50 @@ fun AdminWithdrawals(state: AppState) {
             state.showToast(e.message ?: "معرفناش نلغي")
           }
         }
+      },
+    )
+  }
+  breakdownTarget?.let { w ->
+    val b = w.optJSONObject("gem_breakdown")
+    AlertDialog(
+      onDismissRequest = { breakdownTarget = null },
+      title = { Text("جواهر ${w.strOf("username", "user")}",
+        fontWeight = FontWeight.ExtraBold) },
+      text = {
+        Column {
+          Text("نسبة الثقة ${w.longOf("trust_percent")}٪ — " +
+            w.strOf("trust_label"),
+            fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+          w.optJSONArray("trust_reasons")?.let { reasons ->
+            for (i in 0 until reasons.length()) {
+              Text("• ${reasons.optString(i)}", fontSize = 12.5.sp)
+            }
+          }
+          Spacer(Modifier.height(10.dp))
+          if (b == null) Text("التفصيل لسه بيجهز، حدّث الصفحة")
+          else {
+            Text("جمع من القراءة: ${fmt(b.longOf("reading_gems"))} جوهرة")
+            Text("جمع من المهام: ${fmt(b.longOf("tasks_gems"))} جوهرة")
+            Text("مكافآت وتوزيع: ${fmt(b.longOf("rewards_gems"))} جوهرة")
+            Text("من مصادر تانية: ${fmt(b.longOf("other_gems"))} جوهرة")
+            Text("إجمالي اللي جمعه: ${fmt(b.longOf("collected_gems"))} جوهرة",
+              fontWeight = FontWeight.Bold)
+            Text("طلب السحب ده: ${fmt(w.longOf("amount_gems"))} جوهرة")
+            Text("باقي معاه دلوقتي: ${fmt(b.longOf("balance_gems"))} جوهرة",
+              fontWeight = FontWeight.ExtraBold)
+            Text("سحب إجمالي واتحوله: ${b.optDouble("withdrawn_egp")} جنيه " +
+              "(${fmt(b.longOf("withdrawn_gems"))} جوهرة في " +
+              "${fmt(b.longOf("withdrawn_count"))} طلب)",
+              fontWeight = FontWeight.ExtraBold)
+          }
+          Spacer(Modifier.height(8.dp))
+          Text("الحظر موجود جوه تفاصيل المستخدم لو احتجته",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { breakdownTarget = null }) { Text("اقفل") }
       },
     )
   }
@@ -936,10 +1168,21 @@ fun AdminUsers(state: AppState) {
                   Text(
                     "${fmt(u.longOf("gems"))} • ليفل " +
                       fmt(if (u.has("level")) u.longOf("level")
-                        else u.longOf("total_gems", default = u.longOf("gems")) /
+                        else u.longOf("reading_xp_gems", "xp_gems") /
                           state.levelGems),
                     fontSize = 12.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                if (banned) {
+                  Text(
+                    "سبب الحظر: " + u.strOf("ban_reason", "reason").trim()
+                      .ifBlank { "مش مكتوب" },
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                   )
                 }
               }
@@ -974,20 +1217,106 @@ fun AdminUsers(state: AppState) {
 @Composable
 fun AdminBanned(state: AppState) {
   val scope = rememberCoroutineScope()
+  var query by remember { mutableStateOf("") }
+  var searchResults by remember { mutableStateOf<List<JSONObject>?>(null) }
   var unbanTarget by remember { mutableStateOf<JSONObject?>(null) }
-  val users = state.adminBannedUsers
+  var selected by remember { mutableStateOf<JSONObject?>(null) }
+
+  fun matches(u: JSONObject): Boolean {
+    val q = query.trim().lowercase()
+    if (q.isBlank()) return true
+    val id = u.longOf("user_id").toString()
+    return id == q || id.contains(q) ||
+      u.strOf("username", "user").lowercase().contains(q) ||
+      u.strOf("email").lowercase().contains(q) ||
+      u.strOf("display_name", "name").lowercase().contains(q) ||
+      u.strOf("ban_reason", "reason").lowercase().contains(q)
+  }
+
+  // البحث المحلي فوري، وزر البحث يسأل الخادم بـq + banned=true
+  // عشان يلاقي محظور مش موجود في القائمة المحفوظة.
+  val users = (searchResults ?: state.adminBannedUsers).filter(::matches)
+
+  suspend fun load() {
+    if (query.isBlank()) {
+      searchResults = null
+      state.refreshAdminUsers()
+    } else {
+      runCatching { Api.adminUsers(query.trim(), banned = true).items("users") }
+        .onSuccess { searchResults = it.filter { u -> u.optBoolean("banned") } }
+        .onFailure { state.showToast(it.message ?: "معرفناش نبحث في المحظورين") }
+    }
+  }
 
   Column {
+    AdminPanel {
+      Row(
+        Modifier.padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+      ) {
+        OutlinedTextField(
+          value = query,
+          onValueChange = { query = it },
+          label = { Text("ابحث بالـID أو البريد") },
+          leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+          trailingIcon = if (query.isNotBlank()) {
+            { IconButton(onClick = { query = ""; searchResults = null }) {
+              Icon(Icons.Rounded.Close, contentDescription = "امسح البحث") } }
+          } else null,
+          singleLine = true,
+          modifier = Modifier.weight(1f),
+          shape = RoundedCornerShape(14.dp),
+        )
+        Button(
+          onClick = { scope.launch { load() } },
+          modifier = Modifier.height(56.dp),
+          shape = RoundedCornerShape(14.dp),
+        ) {
+          Text("ابحث", fontWeight = FontWeight.Bold)
+        }
+      }
+    }
+    if (searchResults != null) {
+      Spacer(Modifier.height(6.dp))
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+          "نتائج البحث في المحظورين عن «$query»",
+          fontSize = 12.5.sp,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = { query = ""; searchResults = null }) {
+          Text("عرض الكل")
+        }
+      }
+    }
+    Spacer(Modifier.height(12.dp))
     when {
-      users.isEmpty() -> AdminEmpty(Icons.Rounded.Block,
-        "مفيش ناس محظورة دلوقتي")
+      users.isEmpty() -> AdminEmpty(
+        Icons.Rounded.Block,
+        if (query.isBlank()) "مفيش ناس محظورة دلوقتي"
+        else "مفيش مستخدم محظور بالـID أو البريد ده",
+      )
       else -> LazyColumn(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 20.dp),
       ) {
         items(users) { u ->
           val username = u.strOf("username", "user")
+          val email = u.strOf("email").ifBlank { username }
+          val reason = u.strOf("ban_reason", "reason").trim()
           Card(
+            onClick = {
+              selected = u
+              scope.launch {
+                runCatching { Api.adminUser(username) }.onSuccess { fresh ->
+                  if (selected?.strOf("username", "user") == username) {
+                    selected = fresh
+                  }
+                }
+              }
+            },
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(
@@ -996,30 +1325,69 @@ fun AdminBanned(state: AppState) {
               1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
           ) {
-            Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-              verticalAlignment = Alignment.CenterVertically) {
-              FramedAvatar(username.ifBlank { "؟" },
-                u.strOf("avatar_url").ifBlank { null }, 0, 46)
-              Spacer(Modifier.width(12.dp))
-              Column(Modifier.weight(1f)) {
-                Text(username, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp,
-                  maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(3.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                  AdminPill("محظور",
-                    MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
-                    MaterialTheme.colorScheme.error)
-                  Spacer(Modifier.width(8.dp))
-                  GemIcon(Modifier.size(15.dp))
-                  Spacer(Modifier.width(4.dp))
-                  Text(fmt(u.longOf("gems")), fontSize = 12.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                FramedAvatar(
+                  u.strOf("display_name", "name").ifBlank { username }
+                    .ifBlank { "؟" },
+                  u.strOf("avatar_url").ifBlank { null }, 0, 46)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                  Text(
+                    u.strOf("display_name", "name").ifBlank { username },
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Spacer(Modifier.height(2.dp))
+                  Text(
+                    "ID ${fmt(u.longOf("user_id"))} • $email",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Spacer(Modifier.height(3.dp))
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                    AdminPill(
+                      "محظور",
+                      MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                      MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.width(8.dp))
+                    GemIcon(Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                      fmt(u.longOf("gems")),
+                      fontSize = 12.5.sp,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  }
+                }
+                Button(
+                  onClick = { unbanTarget = u },
+                  modifier = Modifier.height(46.dp),
+                  shape = RoundedCornerShape(13.dp),
+                ) {
+                  Text("فك الحظر", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
               }
-              Button(onClick = { unbanTarget = u },
-                modifier = Modifier.height(46.dp),
-                shape = RoundedCornerShape(13.dp)) {
-                Text("إلغاء الحظر", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+              Spacer(Modifier.height(10.dp))
+              Box(
+                Modifier.fillMaxWidth()
+                  .clip(RoundedCornerShape(13.dp))
+                  .background(
+                    MaterialTheme.colorScheme.error.copy(alpha = 0.08f))
+                  .padding(horizontal = 12.dp, vertical = 9.dp),
+              ) {
+                Text(
+                  if (reason.isBlank()) "سبب الحظر: مش مكتوب"
+                  else "سبب الحظر: $reason",
+                  fontSize = 13.sp,
+                  lineHeight = 20.sp,
+                  color = if (reason.isBlank()) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                  } else MaterialTheme.colorScheme.onSurface,
+                )
               }
             }
           }
@@ -1028,21 +1396,634 @@ fun AdminBanned(state: AppState) {
     }
   }
 
+  selected?.let { raw ->
+    AdminUserDialog(
+      state,
+      raw.optJSONObject("user") ?: raw,
+      onClose = { selected = null },
+      onChanged = {
+        searchResults = null
+        state.refreshAdminUsers()
+      },
+    )
+  }
+
   unbanTarget?.let { u ->
     val username = u.strOf("username", "user")
     AdminConfirm(
-      text = "متأكد إنك عايز تلغي حظر $username؟ هيرجع يقدر يستخدم التطبيق.",
-      confirmLabel = "نعم، إلغاء الحظر",
+      text = "متأكد إنك عايز تفك حظر $username؟ هيرجع يقدر يستخدم التطبيق، وسبب الحظر هيتمسح.",
+      confirmLabel = "نعم، فك الحظر",
       onDismiss = { unbanTarget = null },
       onConfirm = {
         unbanTarget = null
+        // فك فوري في الواجهة، ولو الخادم رفض نرجع الحالة زي ما كانت.
+        val optimistic = JSONObject(u.toString())
+          .put("banned", false).put("ban_reason", "").put("reason", "")
+        state.applyAdminUserResult(optimistic)
+        searchResults = searchResults?.filter {
+          it.strOf("username", "user") != username
+        }
+        state.showToast("اتفك حظر $username")
         scope.launch {
           try {
-            Api.adminBan(username, false)
-            state.showToast("اتفك حظر $username")
+            val res = Api.adminBan(username, false)
+            state.applyAdminUserResult(res.optJSONObject("user"))
             state.refreshAdminUsers()
-          } catch (e: Exception) { state.showToast(e.message ?: "معرفناش نلغي الحظر") }
+          } catch (e: Exception) {
+            state.applyAdminUserResult(u)
+            searchResults = null
+            state.showToast(e.message ?: "معرفناش نفك الحظر")
+          }
         }
+      },
+    )
+  }
+}
+
+/* ---------- تعدد الحسابات في تفاصيل المستخدم ---------- */
+
+private fun multiAccountLimit(u: JSONObject): Int? {
+  if (!u.has("multi_account_limit") || u.isNull("multi_account_limit")) {
+    return if (u.optBoolean("multi_account_enabled")) null else 1
+  }
+  return u.longOf("multi_account_limit", "device_account_limit")
+    .toInt().coerceIn(1, 1_000)
+}
+
+private fun multiAccountEnabled(u: JSONObject): Boolean =
+  u.optBoolean("multi_account_enabled") ||
+    (multiAccountLimit(u)?.let { it > 1 } ?: true)
+
+private fun multiAccountUsed(u: JSONObject): Long =
+  u.longOf("device_accounts_count", "multi_account_used")
+    .coerceAtLeast(0)
+
+/**
+ * مفتاح تعدد الحسابات في تفاصيل أي مستخدم، جنب تعديل الرصيد.
+ * فتح المفتاح يظهر خانة العدد: رقم يعني حد، وفاضية يعني بلا حد.
+ * التفعيل والحفظ والتعطيل كلهم بتأكيد نعم/لا قبل طلب الخادم.
+ */
+@Composable
+private fun AdminMultiAccountSection(
+  state: AppState,
+  u: JSONObject,
+  username: String,
+  email: String,
+  onChanged: () -> Unit,
+) {
+  val scope = rememberCoroutineScope()
+  val userId = u.longOf("user_id")
+  var savedEnabled by remember(u) { mutableStateOf(multiAccountEnabled(u)) }
+  var savedLimit by remember(u) { mutableStateOf(multiAccountLimit(u)) }
+  var switchOn by remember(u) { mutableStateOf(multiAccountEnabled(u)) }
+  var limitText by remember(u) {
+    mutableStateOf(
+      if (multiAccountEnabled(u)) {
+        multiAccountLimit(u)?.toString() ?: ""
+      } else ""
+    )
+  }
+  var busy by remember(u) { mutableStateOf(false) }
+  var confirmEnable by remember(u) { mutableStateOf(false) }
+  var confirmDisable by remember(u) { mutableStateOf(false) }
+  val used = multiAccountUsed(u)
+
+  fun normalizedDigits(): String = limitText
+    .replace('٠', '0').replace('١', '1').replace('٢', '2')
+    .replace('٣', '3').replace('٤', '4').replace('٥', '5')
+    .replace('٦', '6').replace('٧', '7').replace('٨', '8')
+    .replace('٩', '9').filter { it.isDigit() }
+
+  fun parsedLimit(): Int? =
+    if (normalizedDigits().isBlank()) null
+    else normalizedDigits().toIntOrNull()
+
+  fun limitValid(): Boolean =
+    normalizedDigits().isBlank() ||
+      (parsedLimit()?.let { it in 2..1_000 } == true)
+
+  fun save(enable: Boolean) {
+    if (busy) return
+    val limit = if (enable) parsedLimit() else 1
+    busy = true
+    scope.launch {
+      try {
+        val res = Api.adminSetMultiAccount(
+          username = username,
+          expectedUserId = userId,
+          enabled = enable,
+          limit = limit,
+        )
+        val updated = res.optJSONObject("user")
+          ?: JSONObject(u.toString())
+            .put("multi_account_enabled", enable)
+            .put(
+              "multi_account_limit",
+              if (!enable) 1 else limit ?: JSONObject.NULL,
+            )
+        u.put("multi_account_enabled", enable)
+        if (!enable) {
+          u.put("multi_account_limit", 1)
+        } else if (limit == null) {
+          u.put("multi_account_limit", JSONObject.NULL)
+        } else {
+          u.put("multi_account_limit", limit)
+        }
+        savedEnabled = enable
+        savedLimit = if (enable) limit else 1
+        switchOn = enable
+        if (!enable) limitText = ""
+        state.applyAdminUserResult(updated)
+        state.showToast(
+          when {
+            !enable -> "اتعطّل تعدد الحسابات عن $email"
+            limit == null -> "اتفعّل تعدد الحسابات لـ$email بلا حد"
+            else -> "اتفعّل تعدد الحسابات لـ$email لحد ${fmt(limit)} حسابات"
+          }
+        )
+        onChanged()
+      } catch (e: Exception) {
+        switchOn = savedEnabled
+        state.showToast(e.message ?: "معرفناش نحفظ تعدد الحسابات")
+      } finally {
+        busy = false
+      }
+    }
+  }
+
+  Spacer(Modifier.height(16.dp))
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    Icon(
+      Icons.Rounded.PersonAdd,
+      contentDescription = null,
+      tint = MaterialTheme.colorScheme.primary,
+      modifier = Modifier.size(20.dp),
+    )
+    Spacer(Modifier.width(7.dp))
+    Text(
+      "تعدد الحسابات على نفس الجهاز",
+      fontWeight = FontWeight.ExtraBold,
+      fontSize = 15.sp,
+      modifier = Modifier.weight(1f),
+    )
+    Switch(
+      checked = switchOn,
+      enabled = !busy,
+      onCheckedChange = { checked ->
+        when {
+          checked -> switchOn = true
+          savedEnabled -> confirmDisable = true
+          else -> switchOn = false
+        }
+      },
+    )
+  }
+  Text(
+    when {
+      savedEnabled && savedLimit == null ->
+        "مفعّلة بلا حد" + if (used > 0) " • الموجود ${fmt(used)} حساب" else ""
+      savedEnabled ->
+        "مفعّلة لحد ${fmt(savedLimit ?: 1)} حسابات" +
+          if (used > 0) " • الموجود ${fmt(used)}" else ""
+      else -> "مش مفعّلة • حساب واحد بس على الجهاز"
+    },
+    fontSize = 12.5.sp,
+    fontWeight = FontWeight.Bold,
+    color = if (savedEnabled) Color(0xFF15803D)
+      else MaterialTheme.colorScheme.onSurfaceVariant,
+  )
+  if (switchOn) {
+    Spacer(Modifier.height(10.dp))
+    OutlinedTextField(
+      value = limitText,
+      onValueChange = { raw ->
+        limitText = raw
+          .replace('٠', '0').replace('١', '1').replace('٢', '2')
+          .replace('٣', '3').replace('٤', '4').replace('٥', '5')
+          .replace('٦', '6').replace('٧', '7').replace('٨', '8')
+          .replace('٩', '9').filter { it.isDigit() }.take(4)
+      },
+      label = { Text("عدد الحسابات") },
+      placeholder = { Text("سيبها فاضية لو بلا حد") },
+      supportingText = {
+        Text(
+          if (normalizedDigits().isBlank()) {
+            "فاضية يعني بلا حد"
+          } else {
+            "الحد هيبقى ${fmt(parsedLimit() ?: 0)} حسابات"
+          }
+        )
+      },
+      singleLine = true,
+      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+      modifier = Modifier.fillMaxWidth(),
+      shape = RoundedCornerShape(13.dp),
+    )
+    val dirty = !savedEnabled || parsedLimit() != savedLimit
+    if (dirty) {
+      Spacer(Modifier.height(10.dp))
+      Button(
+        onClick = {
+          if (!limitValid()) {
+            state.showToast("اكتب رقم من ٢ لحد ١٠٠٠، أو سيبها فاضية لبلا حد")
+          } else {
+            confirmEnable = true
+          }
+        },
+        enabled = !busy,
+        modifier = Modifier.fillMaxWidth().height(50.dp),
+        shape = RoundedCornerShape(13.dp),
+      ) {
+        Text(
+          if (busy) "بيحفظ…" else if (savedEnabled) "حفظ عدد الحسابات"
+          else "تفعيل تعدد الحسابات",
+          fontWeight = FontWeight.Bold,
+        )
+      }
+    }
+  }
+
+  if (confirmEnable) {
+    val limit = parsedLimit()
+    AdminConfirm(
+      text = if (limit == null) {
+        "تفعّل تعدد الحسابات لـ$email على جهازه الحالي بلا حد؟"
+      } else {
+        "تفعّل تعدد الحسابات لـ$email على جهازه الحالي " +
+          "لحد ${fmt(limit)} حسابات بس؟ الحساب اللي بعد الرقم ده هيتمنع."
+      },
+      confirmLabel = "نعم",
+      dismissLabel = "لا",
+      onDismiss = { confirmEnable = false },
+      onConfirm = {
+        confirmEnable = false
+        save(enable = true)
+      },
+    )
+  }
+  if (confirmDisable) {
+    AdminConfirm(
+      text = "تعطّل تعدد الحسابات عن $email؟ مش هيقدر يعمل " +
+        "حسابات جديدة على الجهاز، والحسابات الإضافية اللي فوق " +
+        "حساب واحد هتتوقف على الجهاز ده، وحسابه الأساسي يفضل شغال.",
+      confirmLabel = "نعم",
+      dismissLabel = "لا",
+      destructive = true,
+      onDismiss = { confirmDisable = false },
+      onConfirm = {
+        confirmDisable = false
+        save(enable = false)
+      },
+    )
+  }
+}
+
+/* ---------- الحسابات العائلية في تفاصيل المستخدم ---------- */
+
+private fun familyProfilesEnabled(u: JSONObject): Boolean =
+  u.optBoolean("family_profile_enabled") ||
+    u.optJSONObject("family_profiles")?.optBoolean("enabled") == true
+
+private fun familyProfilesLimit(u: JSONObject): Int {
+  val nested = u.optJSONObject("family_profiles")
+  val raw = when {
+    u.has("family_profile_limit") &&
+      !u.isNull("family_profile_limit") ->
+      u.longOf("family_profile_limit")
+    nested != null && nested.has("limit") && !nested.isNull("limit") ->
+      nested.longOf("limit")
+    else -> 2L
+  }
+  return raw.toInt().coerceIn(2, 100000)
+}
+
+private fun familyProfilesCount(u: JSONObject): Long {
+  val nested = u.optJSONObject("family_profiles")
+  return when {
+    u.has("family_profiles_count") ->
+      u.longOf("family_profiles_count")
+    nested?.has("accounts") == true ->
+      (nested.optJSONArray("accounts")?.length() ?: 0).toLong()
+    nested?.has("profiles") == true ->
+      (nested.optJSONArray("profiles")?.length() ?: 0).toLong()
+    nested != null && nested.has("count") -> nested.longOf("count")
+    else -> 0L
+  }.coerceAtLeast(0)
+}
+
+/**
+ * صلاحية الحسابات العائلية بنفس الجيميل في تفاصيل أي مستخدم:
+ * تفعيل/تعطيل وحد برقم حر يكتبه الأدمن من ٢ لـ١٠٠٬٠٠٠ حساب (الأساسي داخل العدد).
+ * الحفظ والتعطيل بتأكيد نعم/لا قبل طلب الخادم، زي تعدد
+ * الحسابات بالظبط. التعطيل ما يمسحش حسابات موجودة، بيمنع
+ * إضافة جديد بس والتبديل بين الموجود يفضل شغال عند الخادم.
+ */
+@Composable
+private fun AdminFamilyProfilesSection(
+  state: AppState,
+  u: JSONObject,
+  username: String,
+  email: String,
+  onChanged: () -> Unit,
+) {
+  val scope = rememberCoroutineScope()
+  var savedEnabled by remember(u) {
+    mutableStateOf(familyProfilesEnabled(u))
+  }
+  var savedLimit by remember(u) {
+    mutableStateOf(familyProfilesLimit(u))
+  }
+  var switchOn by remember(u) {
+    mutableStateOf(familyProfilesEnabled(u))
+  }
+  var limit by remember(u) { mutableStateOf(familyProfilesLimit(u)) }
+  var limitText by remember(u) {
+    mutableStateOf(familyProfilesLimit(u).toString())
+  }
+  var busy by remember(u) { mutableStateOf(false) }
+  var confirmSave by remember(u) { mutableStateOf(false) }
+  var confirmDisable by remember(u) { mutableStateOf(false) }
+  var familyDetail by remember(u) { mutableStateOf<JSONObject?>(null) }
+  var familyDelete by remember(u) { mutableStateOf<JSONObject?>(null) }
+  val count = familyProfilesCount(u)
+  val familyAccounts = u.optJSONObject("family_profiles")
+    ?.optJSONArray("accounts")?.let { arr ->
+      (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+    } ?: emptyList()
+
+  fun save(enable: Boolean) {
+    if (busy) return
+    busy = true
+    scope.launch {
+      try {
+        val res = Api.adminSetFamilyProfiles(
+          username = username, enabled = enable, limit = limit,
+          expectedUserId = u.longOf("user_id"))
+        val updated = res.optJSONObject("user")
+          ?: JSONObject(u.toString())
+            .put("family_profile_enabled", enable)
+            .put("family_profile_limit", limit)
+        u.put("family_profile_enabled", enable)
+        u.put("family_profile_limit", limit)
+        savedEnabled = enable
+        savedLimit = limit
+        switchOn = enable
+        state.applyAdminUserResult(updated)
+        state.showToast(
+          if (enable) {
+            "اتفعّلت الحسابات العائلية لـ$email " +
+              "لحد ${fmt(limit)} حسابات على نفس الجيميل"
+          } else {
+            "اتعطّلت الحسابات العائلية عن $email"
+          }
+        )
+        onChanged()
+      } catch (e: Exception) {
+        switchOn = savedEnabled
+        limit = savedLimit
+        limitText = savedLimit.toString()
+        state.showToast(
+          e.message ?: "معرفناش نحفظ الحسابات العائلية")
+      } finally {
+        busy = false
+      }
+    }
+  }
+
+  Spacer(Modifier.height(16.dp))
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    Icon(
+      Icons.Rounded.People,
+      contentDescription = null,
+      tint = MaterialTheme.colorScheme.primary,
+      modifier = Modifier.size(20.dp),
+    )
+    Spacer(Modifier.width(7.dp))
+    Text(
+      "الحسابات العائلية بنفس الجيميل",
+      fontWeight = FontWeight.ExtraBold,
+      fontSize = 15.sp,
+      modifier = Modifier.weight(1f),
+    )
+    Switch(
+      checked = switchOn,
+      enabled = !busy,
+      onCheckedChange = { checked ->
+        when {
+          checked -> switchOn = true
+          savedEnabled -> confirmDisable = true
+          else -> switchOn = false
+        }
+      },
+    )
+  }
+  Text(
+    when {
+      savedEnabled ->
+        "مفعّلة لحد ${fmt(savedLimit)} حسابات على نفس الجيميل" +
+          if (count > 0) " • الموجود ${fmt(count)}" else ""
+      count > 1 ->
+        "مش مفعّلة • عنده ${fmt(count)} حسابات موجودة فعلًا"
+      else -> "مش مفعّلة • حسابه الأساسي بس"
+    },
+    fontSize = 12.5.sp,
+    fontWeight = FontWeight.Bold,
+    color = if (savedEnabled) Color(0xFF15803D)
+      else MaterialTheme.colorScheme.onSurfaceVariant,
+  )
+  Text(
+    "يقدر يضيف أشخاص عيلته من الإعدادات ويبدّل بينهم من غير " +
+      "تسجيل خروج جوجل، وكل حساب بجواهره وموضعه وترتيبه لوحده. " +
+      "العدد شامل حسابه الأساسي.",
+    fontSize = 12.sp,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.padding(top = 4.dp),
+  )
+  if (familyAccounts.isNotEmpty()) {
+    Spacer(Modifier.height(10.dp))
+    Text(
+      "عنده ${fmt(familyAccounts.size)} حسابات عائلية بالرئيسي. " +
+        "اضغط أي حساب تشوف تفاصيله ولوجه كاملة كأنه حساب لوحده.",
+      fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
+    )
+    Spacer(Modifier.height(7.dp))
+    familyAccounts.forEach { acc ->
+      val accId = acc.longOf("user_id")
+      val accName = acc.strOf("display_name", "name")
+        .ifBlank { "حساب عائلي" }
+      val isMain = acc.optBoolean("is_main")
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+          .clip(RoundedCornerShape(13.dp))
+          .background(MaterialTheme.colorScheme.surfaceVariant
+            .copy(alpha = 0.45f))
+          .clickable(enabled = !busy) {
+            scope.launch {
+              try {
+                familyDetail = Api.adminUser(accId.toString())
+              } catch (e: Exception) {
+                state.showToast(
+                  e.message ?: "معرفناش نجيب تفاصيل الحساب")
+              }
+            }
+          }
+          .padding(horizontal = 12.dp, vertical = 10.dp),
+      ) {
+        Column(Modifier.weight(1f)) {
+          Text(
+            accName + if (isMain) " (الرئيسي)" else " (إضافي)",
+            fontWeight = FontWeight.ExtraBold, fontSize = 14.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+          )
+          Text(
+            "ID ${fmt(accId)} • ${fmt(acc.longOf("gems"))} جوهرة" +
+              " • ليفل ${fmt(acc.longOf("level"))}",
+            fontSize = 12.5.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Text("التفاصيل", color = MaterialTheme.colorScheme.primary,
+          fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        if (!isMain) {
+          IconButton(
+            onClick = { familyDelete = acc },
+            enabled = !busy,
+          ) {
+            Icon(Icons.Rounded.Delete, contentDescription = "حذف الحساب",
+              tint = MaterialTheme.colorScheme.error)
+          }
+        }
+      }
+      Spacer(Modifier.height(7.dp))
+    }
+  }
+  familyDetail?.let { detail ->
+    AdminUserDialog(
+      state, detail.optJSONObject("user") ?: detail,
+      onClose = { familyDetail = null },
+      onChanged = { familyDetail = null; onChanged() },
+    )
+  }
+  familyDelete?.let { acc ->
+    val accId = acc.longOf("user_id")
+    val accName = acc.strOf("display_name", "name")
+      .ifBlank { "الحساب الإضافي" }
+    AdminConfirm(
+      text = "تحذف حساب $accName (ID ${fmt(accId)}) نهائيًا؟ " +
+        "هيتمسح بكل جواهره ولوجه وبياناته، والحساب الرئيسي " +
+        "وباقي العيلة يفضلوا زي ما هم. مفيش رجوع بعد الحذف.",
+      confirmLabel = "نعم، احذف نهائيًا",
+      dismissLabel = "لا، خليه",
+      destructive = true,
+      onDismiss = { familyDelete = null },
+      onConfirm = {
+        familyDelete = null
+        busy = true
+        scope.launch {
+          try {
+            Api.adminDeleteFamilyUser(accId, email)
+            state.showToast("اتحذف حساب $accName خالص")
+            onChanged()
+          } catch (e: Exception) {
+            state.showToast(e.message ?: "معرفناش نحذف الحساب")
+          } finally { busy = false }
+        }
+      },
+    )
+  }
+  if (switchOn) {
+    Spacer(Modifier.height(10.dp))
+    Text(
+      "أقصى عدد حسابات",
+      fontSize = 13.sp, fontWeight = FontWeight.Bold,
+    )
+    Spacer(Modifier.height(7.dp))
+    OutlinedTextField(
+      value = limitText,
+      onValueChange = { raw ->
+        limitText = raw
+          .replace('٠', '0').replace('١', '1').replace('٢', '2')
+          .replace('٣', '3').replace('٤', '4').replace('٥', '5')
+          .replace('٦', '6').replace('٧', '7').replace('٨', '8')
+          .replace('٩', '9').filter { it.isDigit() }.take(6)
+        limitText.toIntOrNull()?.let { limit = it }
+      },
+      label = { Text("عدد الحسابات") },
+      placeholder = { Text("اكتب أي رقم براحتك") },
+      supportingText = {
+        Text(
+          "اكتب أي رقم من ٢ لـ١٠٠٬٠٠٠، شامل حسابه الأساسي. " +
+            "الحساب اللي بعد الرقم ده هيتمنع."
+        )
+      },
+      singleLine = true,
+      keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+      modifier = Modifier.fillMaxWidth(),
+      shape = RoundedCornerShape(13.dp),
+    )
+    if (count > limit) {
+      Text(
+        "الموجود فعلًا ${fmt(count)} حسابات، أكبر من الحد " +
+          "المختار. الخادم ممكن يرفض تقليل الحد لحد ما العدد ينقص.",
+        fontSize = 12.sp, fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.padding(top = 7.dp),
+      )
+    }
+    val dirty = !savedEnabled || limitText.toIntOrNull() != savedLimit
+    if (dirty) {
+      Spacer(Modifier.height(10.dp))
+      Button(
+        onClick = {
+          val parsed = limitText.toIntOrNull()
+          if (parsed == null || parsed !in 2..100000) {
+            state.showToast("اكتب رقم من ٢ لـ١٠٠٬٠٠٠ حسابات")
+          } else {
+            limit = parsed
+            confirmSave = true
+          }
+        },
+        enabled = !busy,
+        modifier = Modifier.fillMaxWidth().height(50.dp),
+        shape = RoundedCornerShape(13.dp),
+      ) {
+        Text(
+          if (busy) "بيحفظ…"
+          else if (savedEnabled) "حفظ عدد الحسابات العائلية"
+          else "تفعيل الحسابات العائلية",
+          fontWeight = FontWeight.Bold,
+        )
+      }
+    }
+  }
+
+  if (confirmSave) {
+    AdminConfirm(
+      text = "تفعّل الحسابات العائلية لـ$email لحد " +
+        "${fmt(limit)} حسابات على نفس الجيميل؟ هيقدر يضيف " +
+        "أشخاص ويبدّل بينهم من الإعدادات على طول.",
+      confirmLabel = "نعم",
+      dismissLabel = "لا",
+      onDismiss = { confirmSave = false },
+      onConfirm = {
+        confirmSave = false
+        save(enable = true)
+      },
+    )
+  }
+  if (confirmDisable) {
+    AdminConfirm(
+      text = "تعطّل الحسابات العائلية عن $email؟ مش هيقدر يضيف " +
+        "أشخاص جداد، والحسابات الموجودة والتبديل بينها يفضلوا " +
+        "زي ما هم من غير حذف.",
+      confirmLabel = "نعم",
+      dismissLabel = "لا",
+      destructive = true,
+      onDismiss = { confirmDisable = false },
+      onConfirm = {
+        confirmDisable = false
+        save(enable = false)
       },
     )
   }
@@ -1076,11 +2057,106 @@ fun AdminUserDialog(
   val pos = u.optJSONObject("position")
   val surah = pos?.optInt("surah", u.optInt("surah", 1)) ?: u.optInt("surah", 1)
   val ayah = pos?.optInt("ayah", u.optInt("ayah", 1)) ?: u.optInt("ayah", 1)
-  val total = u.longOf("total_gems", default = u.longOf("gems"))
+  // «كل اللي جمعه» من دفتر القراءة الفعلية عند الخادم، مش عدّاد
+  // مخزن ممكن يكون اتنفخ (1.0.74)
+  val total = if (u.has("reading_total_gems")) u.longOf("reading_total_gems")
+    else u.longOf("total_gems", default = u.longOf("gems"))
   val banned = u.optBoolean("banned")
   val email = u.strOf("email").ifBlank { username }
   val detailContext = LocalContext.current
   var emailCopied by remember(u) { mutableStateOf(false) }
+  var profileName by remember(u) {
+    mutableStateOf(u.strOf("display_name").ifBlank { username.substringBefore("@") })
+  }
+  var profileSaving by remember { mutableStateOf(false) }
+  var profileError by remember { mutableStateOf("") }
+  var avatarPreview by remember(u) {
+    mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null)
+  }
+  var avatarProgress by remember { mutableStateOf(-1f) }
+  var avatarDone by remember { mutableStateOf(false) }
+  val avatarPicker = rememberLauncherForActivityResult(
+    ActivityResultContracts.GetContent()
+  ) { uri ->
+    if (uri == null || state.me?.isAdmin != true) return@rememberLauncherForActivityResult
+    avatarDone = false
+    avatarProgress = 0.03f
+    profileError = ""
+    scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+      suspend fun show(p: Float) =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+          avatarProgress = p
+        }
+      runCatching {
+        val bytes = detailContext.contentResolver.openInputStream(uri)?.use { input ->
+          val out = ByteArrayOutputStream()
+          val buf = ByteArray(65_536)
+          var total = 0L
+          while (true) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            out.write(buf, 0, n); total += n
+            show(0.03f + 0.27f * minOf(1f, total / 4_000_000f))
+          }
+          out.toByteArray()
+        } ?: error("معرفناش نقرأ الصورة، جرّب صورة تانية")
+        show(0.35f)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        require(bounds.outWidth > 0 && bounds.outHeight > 0) {
+          "الصورة دي مش سليمة، جرّب صورة تانية"
+        }
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= 512 &&
+          bounds.outHeight / (sample * 2) >= 512) sample *= 2
+        val src = BitmapFactory.decodeByteArray(
+          bytes, 0, bytes.size,
+          BitmapFactory.Options().apply { inSampleSize = sample },
+        ) ?: error("الصورة دي مش سليمة، جرّب صورة تانية")
+        show(0.45f)
+        val side = minOf(src.width, src.height)
+        val cropped = Bitmap.createBitmap(
+          src, (src.width - side) / 2, (src.height - side) / 2, side, side)
+        val scaled = Bitmap.createScaledBitmap(cropped, 256, 256, true)
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 84, out)
+        val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+          avatarPreview = scaled.asImageBitmap()
+          avatarProgress = 0.5f
+        }
+        val res = Api.adminUploadUserAvatar(username, b64) { p ->
+          scope.launch(kotlinx.coroutines.Dispatchers.Main) {
+            avatarProgress = 0.5f + 0.48f * p
+          }
+        }
+        val url = res.strOf("avatar_url")
+          .ifBlank { res.optJSONObject("user")?.strOf("avatar_url") ?: "" }
+        require(url.isNotBlank()) { "معرفناش نرفع الصورة، حاول تاني" }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+          u.put("avatar_url", url)
+          state.applyAdminUserResult(
+            res.optJSONObject("user") ?: JSONObject(u.toString()))
+          avatarProgress = 1f
+          avatarDone = true
+          state.showToast("اتغيرت صورة $profileName")
+          onChanged()
+        }
+        kotlinx.coroutines.delay(1_600)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+          avatarProgress = -1f
+          avatarDone = false
+        }
+      }.onFailure { e ->
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+          avatarPreview = null
+          avatarProgress = -1f
+          avatarDone = false
+          profileError = e.message ?: "معرفناش نرفع الصورة، حاول تاني"
+        }
+      }
+    }
+  }
 
   AlertDialog(
     onDismissRequest = onClose,
@@ -1137,13 +2213,26 @@ fun AdminUserDialog(
             DetailRow("رقم الـID", fmt(u.longOf("user_id")))
             DetailRow("الجواهر الحالية",
               "${fmt(u.longOf("gems"))} (${egpText(u.longOf("gems"), state.gemsPerEgp)})")
-            DetailRow("كل اللي جمعه", fmt(total))
-            DetailRow("الليفل", fmt(u.longOf("level", default = total / state.levelGems)))
+            DetailRow("كل اللي جمعه من القراءة الفعلية",
+              "${fmt(total)} جوهرة في ${fmt(u.longOf("reading_ayahs_total"))} آية")
+            if (u.optBoolean("gems_mismatch")) {
+              DetailRow("تنبيه أرقام",
+                "العدّاد القديم المخزن كان ${fmt(u.longOf("stored_total_gems"))} " +
+                  "ورصيد الدفتر ${fmt(u.longOf("ledger_balance_gems"))}، " +
+                  "والمعروض فوق هو الصح من دفتر القيود")
+            }
+            DetailRow("الليفل", fmt(u.longOf("level", default = u.longOf("reading_xp_gems", "xp_gems") / state.levelGems)))
             DetailRow("واقف عند",
               "سورة ${Quran.surah(surah.coerceIn(1, 114)).name} • آية ${fmt(ayah)}")
             DetailRow("الختمة",
               fmt(pos?.optInt("khatma", u.optInt("khatma", 1)) ?: 1))
             DetailRow("الحالة", if (banned) "محظور" else "شغال")
+            if (banned) {
+              DetailRow(
+                "سبب الحظر",
+                u.strOf("ban_reason", "reason").trim()
+                  .ifBlank { "مش مكتوب" })
+            }
             u.strOf("created_at").takeIf { it.isNotBlank() }?.let {
               DetailRow("سجل", relativeTime(it).ifBlank { "منذ وقت قريب" })
             }
@@ -1154,6 +2243,88 @@ fun AdminUserDialog(
               DetailRow("الجهاز", it.take(18) + "…")
             }
           }
+        }
+        if (state.me?.isAdmin == true && u.has("child_lock_pin")) {
+          AdminUserChildLockSection(state, username, u, onChanged)
+        }
+        if (state.me?.isAdmin == true) {
+          Spacer(Modifier.height(16.dp))
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Person, contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(7.dp))
+            Text("الاسم والصورة (للأدمن بس)",
+              fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+          }
+          Spacer(Modifier.height(10.dp))
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            if (avatarPreview != null) {
+              Image(bitmap = avatarPreview!!, contentDescription = "صورة المستخدم",
+                modifier = Modifier.size(64.dp).clip(CircleShape))
+            } else {
+              FramedAvatar(profileName.ifBlank { "؟" },
+                u.strOf("avatar_url").ifBlank { null }, 0, 64)
+            }
+            Spacer(Modifier.width(12.dp))
+            OutlinedButton(
+              onClick = { avatarPicker.launch("image/*") },
+              enabled = !busy && avatarProgress < 0f,
+              modifier = Modifier.weight(1f).height(50.dp),
+              shape = RoundedCornerShape(13.dp),
+            ) {
+              Icon(Icons.Rounded.Image, contentDescription = null,
+                modifier = Modifier.size(19.dp))
+              Spacer(Modifier.width(7.dp))
+              Text("غيّر صورته", fontWeight = FontWeight.Bold)
+            }
+          }
+          if (avatarProgress >= 0f) {
+            Spacer(Modifier.height(8.dp))
+            AvatarUploadBar(avatarProgress, avatarDone)
+          }
+          Spacer(Modifier.height(10.dp))
+          OutlinedTextField(
+            value = profileName,
+            onValueChange = { if (it.length <= 40) profileName = it },
+            label = { Text("اسمه اللي الناس تشوفه") },
+            supportingText = { Text("${profileName.length}/40") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(13.dp),
+          )
+          if (profileError.isNotBlank()) {
+            Text(profileError, color = MaterialTheme.colorScheme.error,
+              fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+          }
+          Spacer(Modifier.height(9.dp))
+          Button(
+            onClick = {
+              val newName = profileName.trim()
+              profileSaving = true
+              profileError = ""
+              scope.launch {
+                runCatching { Api.adminUpdateUserName(username, newName) }
+                  .onSuccess { res ->
+                    val saved = res.strOf("display_name", "name")
+                      .ifBlank { res.optJSONObject("user")?.strOf("display_name") ?: "" }
+                      .ifBlank { newName }
+                    profileName = saved
+                    u.put("display_name", saved)
+                    state.applyAdminUserResult(
+                      res.optJSONObject("user") ?: JSONObject(u.toString()))
+                    state.showToast("اتغير اسمه إلى $saved")
+                    onChanged()
+                  }
+                  .onFailure {
+                    profileError = it.message ?: "معرفناش نحفظ الاسم، حاول تاني"
+                  }
+                profileSaving = false
+              }
+            },
+            enabled = !busy && !profileSaving && profileName.trim().length >= 2,
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = RoundedCornerShape(13.dp),
+          ) { Text("احفظ اسمه", fontWeight = FontWeight.Bold) }
         }
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1191,9 +2362,16 @@ fun AdminUserDialog(
           modifier = Modifier.fillMaxWidth().height(50.dp),
           shape = RoundedCornerShape(13.dp),
         ) { Text("نفّذ تعديل الجواهر", fontWeight = FontWeight.Bold) }
-        Text("جواهر الأدمن رصيد بس، ما بتزوّدش الليفل",
+        Text("جواهر الأدمن رصيد بس، ما بتزوّدش خبرة ولا ليفل ولا ترتيب قراءة",
           fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.padding(top = 6.dp))
+        if (state.me?.hasPerm("multi_accounts") == true) {
+          AdminMultiAccountSection(state, u, username, email, onChanged)
+        }
+        if (state.me?.isAdmin == true) {
+          AdminFamilyProfilesSection(
+            state, u, username, email, onChanged)
+        }
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
           Icon(Icons.Rounded.Star, contentDescription = null,
@@ -1284,11 +2462,27 @@ fun AdminUserDialog(
               busy = true
               scope.launch {
               try {
+                val privateSignature = listOf(
+                  username.lowercase(), privateTitle.trim(),
+                  privateBody.trim(),
+                ).joinToString("|")
                 Api.adminCreateBroadcast(JSONObject()
                   .put("title", privateTitle.trim())
                   .put("body", privateBody.trim())
-                  .put("duration", "month")
-                  .put("target_username", username.lowercase()))
+                  .put("duration", "day")
+                  .put("ttl_hours", 24)
+                  .put("target_username", username.lowercase())
+                  .put(
+                    "idempotency_key",
+                    state.store.pendingIdempotencyKey(
+                      state.me?.username.orEmpty(),
+                      "admin_private_message", privateSignature,
+                    ),
+                  ))
+                state.store.clearPendingIdempotencyKey(
+                  state.me?.username.orEmpty(),
+                  "admin_private_message", privateSignature,
+                )
                 state.showToast("الرسالة اتبعتت لـ$username بس")
                 privateTitle = ""; privateBody = ""
                 state.refreshAdminBroadcasts()
@@ -1399,28 +2593,40 @@ fun AdminUserDialog(
   }
 
   confirmBan?.let { target ->
-    AdminConfirm(
-      text = if (target) "متأكد إنك عايز تحظر $username؟ مش هيقدر يستخدم التطبيق."
-      else "متأكد إنك عايز تفك الحظر عن $username؟",
-      confirmLabel = "نعم، نفّذ", destructive = target,
-      onDismiss = { confirmBan = null },
-      onConfirm = {
-        confirmBan = null
-        state.applyAdminUserResult(
-          JSONObject(u.toString()).put("banned", target))
-        state.showToast(if (target) "اتحظر $username" else "اتفك حظر $username")
-        onChanged(); onClose()
-        scope.launch {
-          try {
-            Api.adminBan(username, target)
-          } catch (e: Exception) {
-            state.applyAdminUserResult(
-              JSONObject(u.toString()).put("banned", !target))
-            state.showToast(e.message ?: "معرفناش ننفذ")
-          }
+    fun execute(banReason: String) {
+      confirmBan = null
+      state.applyAdminUserResult(
+        JSONObject(u.toString())
+          .put("banned", target)
+          .put("ban_reason", if (target) banReason else "")
+          .put("reason", if (target) banReason else ""))
+      state.showToast(if (target) "اتحظر $username" else "اتفك حظر $username")
+      onChanged(); onClose()
+      scope.launch {
+        try {
+          val res = Api.adminBan(username, target, banReason)
+          state.applyAdminUserResult(res.optJSONObject("user"))
+          state.refreshAdminUsers()
+        } catch (e: Exception) {
+          state.applyAdminUserResult(JSONObject(u.toString()))
+          state.showToast(e.message ?: "معرفناش ننفذ")
         }
-      },
-    )
+      }
+    }
+    if (target) {
+      AdminBanConfirm(
+        username = username,
+        onDismiss = { confirmBan = null },
+        onConfirm = { execute(it) },
+      )
+    } else {
+      AdminConfirm(
+        text = "متأكد إنك عايز تفك الحظر عن $username؟ سبب الحظر هيتمسح.",
+        confirmLabel = "نعم، فك الحظر",
+        onDismiss = { confirmBan = null },
+        onConfirm = { execute("") },
+      )
+    }
   }
 
   confirmGems?.let { delta ->
@@ -1435,9 +2641,16 @@ fun AdminUserDialog(
           .put("gems", (u.longOf("gems") + delta).coerceAtLeast(0)))
         state.showToast("تم تعديل جواهر $username")
         onChanged(); onClose()
+        val gemsSignature = "$username|$delta|${reason.trim()}"
+        val gemsKey = state.store.pendingIdempotencyKey(
+          state.me?.username.orEmpty(), "admin_gems", gemsSignature,
+        )
         scope.launch {
           try {
-            val res = Api.adminGems(username, delta, reason)
+            val res = Api.adminGems(username, delta, reason, gemsKey)
+            state.store.clearPendingIdempotencyKey(
+              state.me?.username.orEmpty(), "admin_gems", gemsSignature,
+            )
             state.applyAdminUserResult(res.optJSONObject("user"))
             scope.launch { state.pollOnce() }
           } catch (e: Exception) {
@@ -1463,9 +2676,17 @@ fun AdminUserDialog(
           .put("level", (u.longOf("level") + delta).coerceAtLeast(0)))
         state.showToast("اتعدل ليفل $username")
         onChanged(); onClose()
+        val levelSignature = "$username|$delta"
+        val levelKey = state.store.pendingIdempotencyKey(
+          state.me?.username.orEmpty(), "admin_level", levelSignature,
+        )
         scope.launch {
           try {
-            val res = Api.adminLevel(username, delta)
+            val res = Api.adminLevel(username, delta, levelKey)
+            state.store.clearPendingIdempotencyKey(
+              state.me?.username.orEmpty(), "admin_level",
+              levelSignature,
+            )
             state.applyAdminUserResult(res.optJSONObject("user"))
             scope.launch { state.pollOnce() }
           } catch (e: Exception) {
@@ -1563,7 +2784,7 @@ fun AdminBroadcasts(state: AppState) {
           }
           Spacer(Modifier.height(8.dp))
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("ساعة", "يوم", "شهر", "دايمًا").forEach { d ->
+            listOf("ساعة", "يوم", "شهر").forEach { d ->
               FilterChip(selected = duration == d, onClick = { duration = d },
                 label = { Text(d, fontSize = 13.sp) })
             }
@@ -1614,8 +2835,12 @@ fun AdminBroadcasts(state: AppState) {
                 try {
                   val durationKey = when (duration) {
                     "ساعة" -> "hour"; "يوم" -> "day"; "شهر" -> "month"
-                    else -> "forever"
+                    else -> "month"
                   }
+                  val broadcastSignature = listOf(
+                    title.trim(), body.trim(), imageUrl.trim(),
+                    link.trim(), durationKey,
+                  ).joinToString("|")
                   val payload = JSONObject()
                     .put("title", title.trim())
                     .put("body", body.trim())
@@ -1623,7 +2848,18 @@ fun AdminBroadcasts(state: AppState) {
                     .put("link_url", link.trim())
                     .put("duration", durationKey)
                     .put("target_username", "")
+                    .put(
+                      "idempotency_key",
+                      state.store.pendingIdempotencyKey(
+                        state.me?.username.orEmpty(),
+                        "admin_broadcast", broadcastSignature,
+                      ),
+                    )
                   Api.adminCreateBroadcast(payload)
+                  state.store.clearPendingIdempotencyKey(
+                    state.me?.username.orEmpty(),
+                    "admin_broadcast", broadcastSignature,
+                  )
                   state.showToast("الإذاعة اتبعتت لكل المستخدمين")
                   title = ""; body = ""; imageUrl = ""; link = ""
                   load()
@@ -1641,9 +2877,9 @@ fun AdminBroadcasts(state: AppState) {
     item {
       AdminPanel {
         Column(Modifier.padding(16.dp)) {
-          Text("حذف الرسائل", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+          Text("حذف كل الرسائل من الداتا", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
           Spacer(Modifier.height(6.dp))
-          Text("اختار تحذف الكل ولا اللي فات عليها أكتر من يوم أو شهر",
+          Text("زرار حذف الكل يمسح كل رسائل الإذاعة والخاصة والمجدولة من قاعدة البيانات كلها عشان ما تتراكمش وتاخد مساحة. أو اختار اللي فات عليها أكتر من يوم أو شهر.",
             fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
           Spacer(Modifier.height(12.dp))
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1731,7 +2967,7 @@ fun AdminBroadcasts(state: AppState) {
 
   deleteScope?.let { scopeKey ->
     val scopeLabel = when (scopeKey) {
-      "all" -> "كل رسائل الإذاعة"
+      "all" -> "كل الرسائل الموجودة في الداتا كلها (إذاعة وخاصة ومجدولة)"
       "older_day" -> "رسائل الإذاعة اللي فات عليها أكتر من يوم"
       else -> "رسائل الإذاعة اللي فات عليها أكتر من شهر"
     }
@@ -1744,9 +2980,10 @@ fun AdminBroadcasts(state: AppState) {
         scope.launch {
           try {
             val res = Api.adminDeleteBroadcasts(scopeKey)
+            if (scopeKey == "all") state.clearAllBroadcastMessagesLocal()
             state.showToast("اتحذف ${fmt(res.longOf("deleted"))} رسالة")
             load()
-            state.refreshBroadcasts(notify = true)
+            state.refreshBroadcasts(notify = false)
           } catch (e: Exception) {
             state.showToast(e.message ?: "معرفناش نحذف الرسائل")
           }
@@ -1765,9 +3002,10 @@ fun AdminBroadcasts(state: AppState) {
         scope.launch {
           try {
             Api.adminDeleteBroadcast(id)
-            state.showToast("اتحذفت الإذاعة")
+            state.deleteBroadcastMine(id)
+            state.showToast("اتحذفت الرسالة من الداتا")
             load()
-            state.refreshBroadcasts(notify = true)
+            state.refreshBroadcasts(notify = false)
           } catch (e: Exception) { state.showToast(e.message ?: "معرفناش نحذف") }
         }
       },
@@ -1809,6 +3047,18 @@ private val FLAG_GROUPS = listOf(
   FlagGroup(listOf("maintenance_mode", "maintenance"), "وضع الصيانة",
     "يوقف التطبيق مؤقتًا عن المستخدمين", Icons.Rounded.Shield,
     defaultOn = false),
+  FlagGroup(listOf("donations_enabled", "donation_enabled"), "التبرع كله",
+    "المفتاح الرئيسي: لو قفلته، التبرع كله يقف عند الناس",
+    Icons.Rounded.Favorite),
+  FlagGroup(listOf("program_donations_enabled"), "تبرع البرنامج",
+    "الناس تقدر تتبرع بجواهرها لدعم البرنامج نفسه",
+    Icons.Rounded.Favorite),
+  FlagGroup(listOf("person_donations_enabled"), "تبرع الأشخاص",
+    "شخص يقدر يتبرع لشخص تاني بشرط يقرأ صفحات",
+    Icons.Rounded.Favorite),
+  FlagGroup(listOf("ledger_compaction_enabled"), "توفير مساحة دفتر القيود",
+    "القيود القديمة تتلخص كل شهر وتتمسح تفاصيلها، ورصيد كل واحد يفضل زي ما هو",
+    Icons.Rounded.ReceiptLong),
 )
 
 private class SchedTaskDraft(
@@ -1885,6 +3135,7 @@ fun AdminControl(state: AppState) {
   var dailyWithdrawLimit by remember { mutableStateOf("") }
   var maintenanceMessage by remember { mutableStateOf("") }
   var supportWhatsapp by remember { mutableStateOf("") }
+  var ledgerDetailMonths by remember { mutableStateOf("3") }
   val schedTasks = remember { mutableStateListOf<SchedTaskDraft>() }
   var confirmSave by remember { mutableStateOf(false) }
   var pendingTaskDelete by remember { mutableStateOf<SchedTaskDraft?>(null) }
@@ -1902,7 +3153,9 @@ fun AdminControl(state: AppState) {
       dailyWithdrawLimit =
         settings.longOf("daily_withdraw_egp_limit", default = 50).toString()
       maintenanceMessage = settings.strOf("maintenance_message")
-      supportWhatsapp = settings.strOf("support_whatsapp").ifBlank { "01000000000" }
+      supportWhatsapp = settings.strOf("support_whatsapp").ifBlank { "01xxxxxxxxx" }
+      ledgerDetailMonths =
+        settings.longOf("ledger_detail_months", default = 3).toString()
       schedTasks.clear()
       val taskArr = settings.optJSONArray("scheduled_tasks")
       if (taskArr != null) {
@@ -1957,7 +3210,13 @@ fun AdminControl(state: AppState) {
         group.keys.first() in listOf(
           "reading_enabled", "earning_enabled", "withdraw_enabled", "ads_enabled",
           "leaderboard_enabled", "registration_enabled", "maintenance_mode")
-    } + extraKeys.map { FlagGroup(listOf(it), it, "", Icons.Rounded.Tune) }
+    } + extraKeys.map {
+      FlagGroup(
+        listOf(it), "مفتاح إضافي من الخادم",
+        "تحكم إضافي وصل من الخادم؛ شغّله أو عطّله من هنا",
+        Icons.Rounded.Tune,
+      )
+    }
 
     LazyColumn(
       verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -2059,6 +3318,16 @@ fun AdminControl(state: AppState) {
             OutlinedTextField(
               levelGems, { levelGems = it.filter { c -> c.isDigit() }; dirty = true },
               label = { Text("جواهر الليفل الواحد") },
+              singleLine = true,
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+              modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(13.dp),
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+              ledgerDetailMonths,
+              { ledgerDetailMonths = it.filter { c -> c.isDigit() }; dirty = true },
+              label = { Text("شهور دفتر القيود بالتفصيل") },
+              supportingText = { Text("الأحدث يفضل بالتفصيل، والأقدم يتلخص شهريًا لتوفير المساحة من غير ما رصيد حد ينقص. أقل حاجة شهرين والافتراضي 3 شهور") },
               singleLine = true,
               keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
               modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(13.dp),
@@ -2253,7 +3522,7 @@ fun AdminControl(state: AppState) {
             Spacer(Modifier.height(14.dp))
             Button(
               onClick = {
-                if (schedTasks.size < 50) {
+                if (schedTasks.size < 500) {
                   schedTasks.add(SchedTaskDraft(
                     id = java.util.UUID.randomUUID().toString(),
                     title = "", body = "",
@@ -2273,7 +3542,7 @@ fun AdminControl(state: AppState) {
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
               OutlinedButton(
                 onClick = {
-                  if (schedTasks.size < 50) {
+                  if (schedTasks.size < 500) {
                     schedTasks.add(SchedTaskDraft(
                       id = java.util.UUID.randomUUID().toString(),
                       title = "صلاة الضحى",
@@ -2293,7 +3562,7 @@ fun AdminControl(state: AppState) {
               }
               OutlinedButton(
                 onClick = {
-                  if (schedTasks.size < 50) {
+                  if (schedTasks.size < 500) {
                     schedTasks.add(SchedTaskDraft(
                       id = java.util.UUID.randomUUID().toString(),
                       title = "قيام الليل",
@@ -2384,9 +3653,10 @@ fun AdminControl(state: AppState) {
       onDismiss = { confirmSave = false },
       onConfirm = {
         confirmSave = false
-        if (listOf(gemsPerEgp, minWithdraw, levelGems, dailyWithdrawLimit)
-            .any { (it.toLongOrNull() ?: 0) <= 0 }) {
-          state.showToast("فيه خانة رقمية فاضية أو صفر — اكتب رقم أكبر من صفر الأول، وحد جواهر اليوم بس اللي فاضي يعني بلا حد")
+        if (listOf(gemsPerEgp, minWithdraw, levelGems)
+            .any { (it.toLongOrNull() ?: 0) <= 0 } ||
+            (dailyWithdrawLimit.toLongOrNull() ?: -1) < 0) {
+          state.showToast("فيه خانة رقمية فاضية أو غلط — حد السحب اليومي صفر يعني بلا حد")
           return@AdminConfirm
         }
         if (schedTasks.any { it.enabled && it.title.isBlank() }) {
@@ -2410,8 +3680,8 @@ fun AdminControl(state: AppState) {
                 schedTasks.forEach { task ->
                   arr.put(JSONObject()
                     .put("id", task.id)
-                    .put("title", task.title.trim().take(80))
-                    .put("body", task.body.trim().take(300))
+                    .put("title", task.title.trim().take(200))
+                    .put("body", task.body.trim().take(2000))
                     .put("start_hour", task.startHour)
                     .put("end_hour", task.endHour)
                     .put("enabled", task.enabled))
@@ -2423,7 +3693,29 @@ fun AdminControl(state: AppState) {
               ?.let { payload.put("min_withdraw_gems", it) }
             levelGems.toLongOrNull()?.takeIf { it > 0 }
               ?.let { payload.put("level_gems", it) }
-            // رد الخادم نفسه يتطبق فورًا، فاللي ظاهر هو المحفوظ فعلًا
+            ledgerDetailMonths.toLongOrNull()?.takeIf { it in 2..120 }
+              ?.let { payload.put("ledger_detail_months", it) }
+            // تحكمات الترتيب ليها خانة وحفظ لوحدها؛ نعيد إرسال
+            // قيمها الحالية هنا عشان حفظ التحكم ما يرجعهاش لقديم.
+            val rewardJson = state.leaderboardRewardConfig.toJson()
+            val rewardKeys = rewardJson.keys()
+            while (rewardKeys.hasNext()) {
+              val key = rewardKeys.next()
+              payload.put(key, rewardJson.opt(key))
+            }
+            payload.put(
+              "boot_phrase_notifications_enabled",
+              state.store.bootPhraseNotificationsEnabled,
+            )
+            payload.put(
+              "boot_phrase_notification_interval_hours",
+              state.store.bootPhraseNotificationIntervalHours,
+            )
+            val donationKeys = state.donationConfig.toJson().keys()
+            while (donationKeys.hasNext()) {
+              val key = donationKeys.next()
+              payload.put(key, state.donationConfig.toJson().opt(key))
+            }
             state.applyAdminSettings(Api.adminSaveSettings(payload))
             dirty = false
             state.refreshAdminSettings(force = true)
@@ -2453,6 +3745,16 @@ private fun AdminBootPhrases(state: AppState) {
   var confirmDelete by remember { mutableStateOf<Int?>(null) }
   var busy by remember { mutableStateOf(false) }
   var localError by remember { mutableStateOf("") }
+  var notificationsEnabled by remember {
+    mutableStateOf(state.store.bootPhraseNotificationsEnabled)
+  }
+  var notificationIntervalText by remember {
+    mutableStateOf(
+      state.store.bootPhraseNotificationIntervalHours
+        .let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() })
+  }
+  var notificationDirty by remember { mutableStateOf(false) }
+  var confirmSaveNotifications by remember { mutableStateOf(false) }
 
   fun applyItems(obj: JSONObject) {
     val arr = obj.optJSONArray("items")
@@ -2488,6 +3790,74 @@ private fun AdminBootPhrases(state: AppState) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         fontSize = 13.sp, lineHeight = 21.sp,
       )
+      Spacer(Modifier.height(14.dp))
+      Row(
+        Modifier.fillMaxWidth()
+          .clip(RoundedCornerShape(16.dp))
+          .background(
+            if (notificationsEnabled) {
+              MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+            } else {
+              MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+            })
+          .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(Modifier.weight(1f)) {
+          Text(
+            "إشعارات عبارات التدبر",
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 15.sp,
+          )
+          Text(
+            if (notificationsEnabled) {
+              "شغالة: عبارة عشوائية توصل الناس كل مدة تختارها، من غير تكرار نفس العبارة ورا بعض"
+            } else {
+              "متعطلة: مفيش إشعارات عبارات تدبر هتوصل للناس"
+            },
+            fontSize = 12.5.sp,
+            lineHeight = 19.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Spacer(Modifier.width(10.dp))
+        Switch(
+          checked = notificationsEnabled,
+          onCheckedChange = {
+            notificationsEnabled = it
+            notificationDirty = true
+          },
+        )
+      }
+      Spacer(Modifier.height(10.dp))
+      Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        OutlinedTextField(
+          value = notificationIntervalText,
+          onValueChange = {
+            notificationIntervalText = it.replace(',', '.')
+              .filter { c -> c.isDigit() || c == '.' }
+              .take(8)
+            notificationDirty = true
+          },
+          label = { Text("كل كام ساعة؟") },
+          supportingText = { Text("الافتراضي 6 ساعات، من ساعة ل720 ساعة") },
+          singleLine = true,
+          keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+          modifier = Modifier.weight(1f),
+          shape = RoundedCornerShape(13.dp),
+        )
+        Button(
+          onClick = { confirmSaveNotifications = true },
+          enabled = !busy && notificationDirty,
+          modifier = Modifier.height(56.dp),
+          shape = RoundedCornerShape(13.dp),
+        ) {
+          Text("احفظ", fontWeight = FontWeight.Bold)
+        }
+      }
       Spacer(Modifier.height(10.dp))
       phrases.forEachIndexed { index, phrase ->
         Row(
@@ -2537,6 +3907,61 @@ private fun AdminBootPhrases(state: AppState) {
     }
   }
 
+  if (confirmSaveNotifications) {
+    val interval = notificationIntervalText.toDoubleOrNull()
+    AdminConfirm(
+      text = if (interval == null || interval < 1.0 || interval > 720.0) {
+        "اكتب مدة صح من ساعة واحدة ل720 ساعة الأول."
+      } else if (notificationsEnabled) {
+        "متأكد؟ عبارات التدبر هتوصل الناس إشعارات عشوائية كل " +
+          "$notificationIntervalText ساعة، من غير تكرار نفس العبارة ورا بعض."
+      } else {
+        "متأكد إنك عايز تعطّل إشعارات عبارات التدبر عند الناس؟"
+      },
+      confirmLabel = "نعم، احفظ",
+      destructive = !notificationsEnabled,
+      onDismiss = { confirmSaveNotifications = false },
+      onConfirm = {
+        confirmSaveNotifications = false
+        if (interval == null || interval < 1.0 || interval > 720.0) {
+          localError = "المدة لازم تكون من ساعة واحدة ل720 ساعة"
+          return@AdminConfirm
+        }
+        busy = true
+        scope.launch {
+          try {
+            val payload = JSONObject()
+              .put("boot_phrase_notifications_enabled", notificationsEnabled)
+              .put(
+                "boot_phrase_notification_interval_hours",
+                interval,
+              )
+            state.applyAdminSettings(Api.adminSaveSettings(payload))
+            // خادم قديم ممكن يتجاهل المفاتيح؛ تحكم الأدمن يفضل
+            // محفوظًا محليًا ويتزامن عند دعم الخادم للنشر.
+            state.store.bootPhraseNotificationsEnabled =
+              notificationsEnabled
+            state.store.bootPhraseNotificationIntervalHours = interval
+            state.store.bootPhraseNotificationNextMs =
+              System.currentTimeMillis() +
+                com.iqra.app.Reminder.bootPhraseIntervalMs(interval)
+            com.iqra.app.Reminder.scheduleBootPhrase(state.appContext)
+            notificationDirty = false
+            localError = ""
+            state.refreshConfig()
+            state.showToast(
+              if (notificationsEnabled) {
+                "اتحفظت إشعارات عبارات التدبر ✓"
+              } else {
+                "اتعطلت إشعارات عبارات التدبر ✓"
+              })
+          } catch (e: Exception) {
+            localError = e.message ?: "معرفناش نحفظ إشعارات عبارات التدبر"
+          } finally { busy = false }
+        }
+      },
+    )
+  }
   if (confirmAdd) {
     AdminConfirm(
       text = "هل أنت متأكد؟ العبارة هتظهر في صفحة التحميل عند الكل.",
@@ -3145,18 +4570,83 @@ private fun AdminUsageAnalysis(state: AppState) {
               color = if (suspicious) Color(0xFFFFE4E4)
               else MaterialTheme.colorScheme.onSurfaceVariant,
               maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+              "نسبة الثقة ${r.longOf("trust_percent")}٪ — " +
+                r.strOf("trust_label"),
+              fontSize = 13.sp, fontWeight = FontWeight.ExtraBold,
+              color = if (suspicious) Color.White
+                else if (r.longOf("trust_percent") >= 85) Color(0xFF15803D)
+                else if (r.longOf("trust_percent") >= 60) Color(0xFFB45309)
+                else MaterialTheme.colorScheme.error)
+            r.optJSONArray("trust_reasons")?.let { reasons ->
+              for (i in 0 until reasons.length()) {
+                Text("• ${reasons.optString(i)}", fontSize = 12.sp,
+                  color = if (suspicious) Color(0xFFFFE4E4)
+                  else MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+            }
+            r.optJSONObject("gem_breakdown")?.let { b ->
+              Text(
+                "جمع من القراءة ${fmt(b.longOf("reading_gems"))} • " +
+                  "من المهام ${fmt(b.longOf("tasks_gems"))} • " +
+                  "باقي معاه ${fmt(b.longOf("balance_gems"))} جوهرة • " +
+                  "سحب إجمالي ${b.optDouble("withdrawn_egp")} جنيه",
+                fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
+                color = if (suspicious) Color.White
+                else MaterialTheme.colorScheme.onSurface)
+            }
             Spacer(Modifier.height(8.dp))
             listOf(
               Triple("النهاردة", "gems_today", "seconds_today"),
-              Triple("الأسبوع", "gems_week", "seconds_week"),
-              Triple("الشهر", "gems_month", "seconds_month"),
+              Triple("آخر 7 أيام", "gems_week", "seconds_week"),
+              Triple("آخر 30 يوم", "gems_month", "seconds_month"),
             ).forEach { (label, gemsKey, secsKey) ->
+              val ayahsKey = gemsKey.replace("gems_", "ayahs_")
               Text(
-                "$label: جمع ${fmt(r.longOf(gemsKey))} جوهرة • قرأ " +
+                "$label: قرأ ${fmt(r.longOf(ayahsKey))} آية • جمع " +
+                  "${fmt(r.longOf(gemsKey))} جوهرة • قعد " +
                   humanDuration(r.longOf(secsKey)),
                 fontSize = 13.sp,
                 color = if (suspicious) Color(0xFFFFE4E4)
                 else MaterialTheme.colorScheme.onSurface)
+            }
+            // أحدث 10 أيام قراءة فعلية يوم بيوم بتوقيت مصر؛ اليوم
+            // الصفر ظاهر بصفره عشان يبان مين قرأ ومين لأ بالظبط
+            val recentDays = r.items("recent_days")
+            if (recentDays.isNotEmpty()) {
+              Spacer(Modifier.height(8.dp))
+              Text("قراءته أحدث 10 أيام:",
+                fontSize = 13.sp, fontWeight = FontWeight.ExtraBold,
+                color = if (suspicious) Color.White
+                else MaterialTheme.colorScheme.onSurface)
+              if (recentDays.all { it.longOf("ayahs") <= 0L }) {
+                Text("ما قرأش أي آية في أحدث 10 أيام",
+                  fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
+                  color = if (suspicious) Color(0xFFFFE4E4)
+                  else MaterialTheme.colorScheme.error)
+              }
+              recentDays.forEachIndexed { index, day ->
+                val dateLabel = when (index) {
+                  0 -> "النهاردة"
+                  1 -> "امبارح"
+                  else -> day.strOf("date").let { d ->
+                    if (d.length == 10) "${d.substring(8, 10)}/${d.substring(5, 7)}" else d
+                  }
+                }
+                val dayAyahs = day.longOf("ayahs")
+                Text(
+                  if (dayAyahs > 0) {
+                    "$dateLabel: ${fmt(dayAyahs)} آية • " +
+                      "${fmt(day.longOf("gems"))} جوهرة • " +
+                      humanDuration(day.longOf("seconds")) +
+                      " • من ${exactClock(day.strOf("first_at"))} " +
+                      "لـ${exactClock(day.strOf("last_at"))}"
+                  } else "$dateLabel: ما قرأش",
+                  fontSize = 12.5.sp,
+                  color = if (suspicious) Color(0xFFFFE4E4)
+                  else if (dayAyahs > 0) MaterialTheme.colorScheme.onSurface
+                  else MaterialTheme.colorScheme.onSurfaceVariant)
+              }
             }
             Spacer(Modifier.height(6.dp))
             val firstAt = r.strOf("first_at")
@@ -3168,12 +4658,33 @@ private fun AdminUsageAnalysis(state: AppState) {
               fontSize = 12.5.sp,
               color = if (suspicious) Color(0xFFFFE4E4)
               else MaterialTheme.colorScheme.onSurfaceVariant)
-            if (lastActivity.isNotBlank()) Text(
-              "آخر نشاط ${relativeTime(lastActivity)} • " +
-                "الساعة ${exactClock(lastActivity)}",
+            // آخر قراءة غير آخر دخول: الظهور في الأدمن أو فتح
+            // التطبيق مش قراءة، والترتيب من القراءة الفعلية بس
+            val lastReading = r.strOf("last_reading_at").ifBlank { lastAt }
+            val lastSeen = r.strOf("last_seen_at")
+            if (lastReading.isNotBlank()) Text(
+              "آخر قراءة فعلية ${relativeTime(lastReading)} • " +
+                "الساعة ${exactClock(lastReading)}",
               fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
               color = if (suspicious) Color.White
               else MaterialTheme.colorScheme.primary)
+            else Text(
+              "ما قرأش أي آية في آخر 30 يوم",
+              fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
+              color = if (suspicious) Color(0xFFFFE4E4)
+              else MaterialTheme.colorScheme.error)
+            if (lastSeen.isNotBlank()) Text(
+              "آخر مرة فتح التطبيق ${relativeTime(lastSeen)} • " +
+                "الساعة ${exactClock(lastSeen)}",
+              fontSize = 12.5.sp,
+              color = if (suspicious) Color(0xFFFFE4E4)
+              else MaterialTheme.colorScheme.onSurfaceVariant)
+            else if (lastActivity.isNotBlank() && lastReading.isBlank()) Text(
+              "آخر نشاط ${relativeTime(lastActivity)} • " +
+                "الساعة ${exactClock(lastActivity)}",
+              fontSize = 12.5.sp,
+              color = if (suspicious) Color(0xFFFFE4E4)
+              else MaterialTheme.colorScheme.onSurfaceVariant)
             if (r.optBoolean("script_suspect")) {
               Spacer(Modifier.height(8.dp))
               Box(
@@ -3271,7 +4782,12 @@ private val MODERATOR_PERM_LABELS = listOf(
   "users" to "شوف المستخدمين وتفاصيلهم",
   "withdrawals" to "طلبات السحب والدفع",
   "ban" to "حظر وإلغاء حظر",
+  "multi_accounts" to "تعدد الحسابات على جهاز واحد",
+  "leaderboard" to "الترتيب ومكافآته",
+  "donations" to "التبرع وسجل تبرعات الأشخاص",
   "balance" to "تعديل رصيد الجواهر",
+  "distribution" to "توزيع جواهر جماعي",
+  "expenses" to "المصاريف اليدوية وإحصائياتها",
   "level" to "تعديل الليفل",
   "log" to "اللوج وسحب المستخدم",
   "usage" to "تحليل الاستخدام",
@@ -3279,6 +4795,7 @@ private val MODERATOR_PERM_LABELS = listOf(
   "message" to "رسالة خاصة",
   "words" to "الكلمات وعبارات التحميل",
   "settings" to "التحكم والإعدادات",
+  "memorization" to "حفظ ومراجعة ولوجها",
 )
 
 /** صلاحية مشرف يديها الأدمن بس بصلاحيات محددة (أحمد 1.0.25) */
@@ -3324,5 +4841,274 @@ private fun AdminModeratorSection(state: AppState, username: String, u: JSONObje
           })
       }
     }
+  }
+}
+
+/**
+ * لوحة القفل في تفاصيل أي مستخدم (أحمد 2026-12-28): الأدمن
+ * الحقيقي بس يشوف كلمة السر الحالية أو فاضية لو المستخدم ما
+ * كتبهاش، ويقفل التطبيق على المستخدم من عنده ويفتحه في أي
+ * وقت، ويغيّر كلمة السر، ويعطّل القفل لشخص محدد أو يشيله من
+ * عنده خالص. الأمر يوصل تليفونه مع الاستطلاع وهو فاتح التطبيق.
+ */
+@Composable
+private fun AdminUserChildLockSection(
+  state: AppState,
+  username: String,
+  u: JSONObject,
+  onChanged: () -> Unit,
+) {
+  val scope = rememberCoroutineScope()
+  var pin by remember(u) { mutableStateOf(u.strOf("child_lock_pin")) }
+  var disabled by remember(u) {
+    mutableStateOf(u.optBoolean("child_lock_disabled"))
+  }
+  var deviceLocked by remember(u) {
+    mutableStateOf(u.optBoolean("child_lock_device_locked"))
+  }
+  var busy by remember { mutableStateOf(false) }
+  var confirmAction by remember { mutableStateOf<String?>(null) }
+  var newPin by remember { mutableStateOf("") }
+  var newPinConfirm by remember { mutableStateOf("") }
+  var pinError by remember { mutableStateOf("") }
+
+  fun run(action: String, pinValue: String = "") {
+    if (busy) return
+    busy = true
+    scope.launch {
+      try {
+        val res = Api.adminChildLock(username, action, pinValue)
+        pin = res.strOf("child_lock_pin")
+        disabled = res.optBoolean("child_lock_disabled")
+        deviceLocked = res.optBoolean("child_lock_device_locked")
+        u.put("child_lock_pin", pin)
+        u.put("child_lock_disabled", disabled)
+        state.showToast(when (action) {
+          "lock" -> "اتبعت أمر القفل، هيتقفل على تليفونه وهو فاتح التطبيق"
+          "unlock" -> "اتبعت أمر الفتح، هيتفتح على تليفونه وهو فاتح التطبيق"
+          "set_pin" -> "اتغيرت كلمة سر القفل وهتوصل تليفونه"
+          "disable" -> "اتعطل القفل عند المستخدم ده واتفتح لو كان مقفول"
+          "enable" -> "اتشال تعطيل القفل عند المستخدم ده"
+          "remove" -> "اتشال القفل خالص من عند المستخدم وكلمة السر اتمسحت"
+          else -> "تمام"
+        })
+        onChanged()
+      } catch (e: Exception) {
+        state.showToast(e.message ?: "معرفناش ننفذ، حاول تاني")
+      } finally { busy = false }
+    }
+  }
+
+  Spacer(Modifier.height(16.dp))
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    Icon(Icons.Rounded.Lock, contentDescription = null,
+      tint = MaterialTheme.colorScheme.primary,
+      modifier = Modifier.size(20.dp))
+    Spacer(Modifier.width(7.dp))
+    Text("لوحة القفل", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+  }
+  Spacer(Modifier.height(4.dp))
+  Text(
+    "قفل الأطفال عند المستخدم ده: شوف كلمة سره، اقفل عليه أو " +
+      "افتحله في أي وقت، غيّر كلمة السر، عطّل القفل عنده أو " +
+      "شيله خالص. الأمر يوصل تليفونه وهو فاتح التطبيق.",
+    fontSize = 12.5.sp,
+    color = MaterialTheme.colorScheme.onSurfaceVariant)
+  Spacer(Modifier.height(10.dp))
+  Box(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+      .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+      .padding(horizontal = 14.dp, vertical = 10.dp),
+  ) {
+    Column {
+      DetailRow("كلمة السر الحالية",
+        pin.ifBlank { "فاضية — المستخدم ما كتبهاش لسه" })
+      DetailRow("حالة القفل على تليفونه",
+        when {
+          disabled -> "معطّل من عندك"
+          deviceLocked -> "مقفول دلوقتي"
+          else -> "مش مقفول"
+        })
+      u.strOf("child_lock_device_reported_at")
+        .takeIf { it.isNotBlank() }?.let {
+          DetailRow("آخر بلاغ من تليفونه",
+            relativeTime(it).ifBlank { "منذ وقت قريب" })
+        }
+    }
+  }
+  Spacer(Modifier.height(10.dp))
+  Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Button(
+      onClick = { confirmAction = "lock" },
+      enabled = !busy,
+      modifier = Modifier.weight(1f).height(50.dp),
+      shape = RoundedCornerShape(14.dp),
+    ) { Text("اقفل عليه", fontWeight = FontWeight.Bold) }
+    OutlinedButton(
+      onClick = { confirmAction = "unlock" },
+      enabled = !busy,
+      modifier = Modifier.weight(1f).height(50.dp),
+      shape = RoundedCornerShape(14.dp),
+    ) { Text("افتح له", fontWeight = FontWeight.Bold) }
+  }
+  Spacer(Modifier.height(12.dp))
+  Text("تغيير كلمة السر", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+  Spacer(Modifier.height(6.dp))
+  OutlinedTextField(
+    value = newPin,
+    onValueChange = { newPin = it.filter { c -> c.isDigit() }.take(6) },
+    label = { Text("كلمة السر الجديدة 6 أرقام") },
+    singleLine = true, modifier = Modifier.fillMaxWidth(),
+    keyboardOptions = KeyboardOptions(
+      keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword),
+  )
+  Spacer(Modifier.height(8.dp))
+  OutlinedTextField(
+    value = newPinConfirm,
+    onValueChange = {
+      newPinConfirm = it.filter { c -> c.isDigit() }.take(6)
+    },
+    label = { Text("اكتبها تاني للتأكيد") },
+    singleLine = true, modifier = Modifier.fillMaxWidth(),
+    keyboardOptions = KeyboardOptions(
+      keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword),
+  )
+  if (pinError.isNotBlank()) {
+    Spacer(Modifier.height(6.dp))
+    Text(pinError, color = MaterialTheme.colorScheme.error,
+      fontSize = 13.sp, fontWeight = FontWeight.Bold)
+  }
+  Spacer(Modifier.height(8.dp))
+  Button(
+    onClick = {
+      pinError = when {
+        newPin.length != 6 -> "كلمة السر لازم 6 أرقام"
+        newPin != newPinConfirm -> "كلمتين السر مش زي بعض"
+        else -> ""
+      }
+      if (pinError.isBlank()) {
+        run("set_pin", newPin)
+        newPin = ""; newPinConfirm = ""
+      }
+    },
+    enabled = !busy,
+    modifier = Modifier.fillMaxWidth().height(50.dp),
+    shape = RoundedCornerShape(14.dp),
+  ) { Text("غيّر كلمة السر", fontWeight = FontWeight.Bold) }
+  Spacer(Modifier.height(10.dp))
+  Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    OutlinedButton(
+      onClick = { confirmAction = if (disabled) "enable" else "disable" },
+      enabled = !busy,
+      modifier = Modifier.weight(1f).height(50.dp),
+      shape = RoundedCornerShape(14.dp),
+    ) {
+      Text(if (disabled) "شغّل القفل عنده" else "عطّل القفل عنده",
+        fontWeight = FontWeight.Bold)
+    }
+    OutlinedButton(
+      onClick = { confirmAction = "remove" },
+      enabled = !busy,
+      modifier = Modifier.weight(1f).height(50.dp),
+      shape = RoundedCornerShape(14.dp),
+      colors = ButtonDefaults.outlinedButtonColors(
+        contentColor = MaterialTheme.colorScheme.error),
+    ) { Text("شيل القفل خالص", fontWeight = FontWeight.Bold) }
+  }
+
+  confirmAction?.let { action ->
+    AlertDialog(
+      onDismissRequest = { confirmAction = null },
+      title = {
+        Text(when (action) {
+          "lock" -> "تقفل التطبيق على المستخدم؟"
+          "unlock" -> "تفتح القفل للمستخدم؟"
+          "disable" -> "تعطّل القفل عند المستخدم؟"
+          "enable" -> "تشغّل القفل عند المستخدم؟"
+          else -> "تشيل القفل خالص؟"
+        }, fontWeight = FontWeight.Bold)
+      },
+      text = {
+        Text(when (action) {
+          "lock" -> if (pin.isBlank())
+            "المستخدم ما عندوش كلمة سر لسه، فالقفل هيتفتح من عندك " +
+              "بس أو بعد ما تعيّن له كلمة سر من هنا. هيتقفل على " +
+              "تليفونه وهو فاتح التطبيق."
+          else
+            "هيتقفل على تليفونه وهو فاتح التطبيق، وفك القفل بكلمة " +
+              "السر اللي فوق أو من عندك هنا في أي وقت."
+          "unlock" -> "القفل هيتفك على تليفونه وهو فاتح التطبيق."
+          "disable" -> "أيقونة القفل هتختفي عنده والقفل هيتفك لو " +
+            "كان مقفول، ومش هيقدر يفعّله لحد ما تشغّله من هنا."
+          "enable" -> "أيقونة القفل هترجع عنده ويقدر يستعمله براحته."
+          else -> "كلمة السر هتتمسح والقفل هيتفك، والمستخدم يقدر " +
+            "يعيّن كلمة سر جديدة بعدين لو عايز."
+        }, fontSize = 14.sp)
+      },
+      confirmButton = {
+        TextButton(onClick = {
+          confirmAction = null
+          run(action)
+        }) { Text("نعم", fontWeight = FontWeight.Bold) }
+      },
+      dismissButton = {
+        TextButton(onClick = { confirmAction = null }) { Text("لا") }
+      },
+    )
+  }
+}
+
+/** لوحة القفل: تشغيل/تعطيل أيقونة القفل وتغيير باسورده (أحمد 2026-12-28) */
+@Composable
+fun AdminChildLock(state: AppState) {
+  val context = androidx.compose.ui.platform.LocalContext.current
+  var dialog by remember { mutableStateOf<ChildLockMode?>(null) }
+  LaunchedEffect(Unit) { ChildLock.load(context) }
+  Column(
+    Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+  ) {
+    AdminSectionHeader(Icons.Rounded.Lock, "لوحة القفل",
+      "قفل الأطفال جنب الصوت في صف الميكروفون وكلمة سره 6 أرقام")
+    Spacer(Modifier.height(12.dp))
+    GlassCard(Modifier.fillMaxWidth()) {
+      Column(Modifier.padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Column(Modifier.weight(1f)) {
+            Text("أيقونة القفل", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text(if (ChildLock.iconEnabled) "ظاهرة جنب الصوت في صف الميكروفون" else "مخفية من شاشة القراءة",
+              fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+          Switch(checked = ChildLock.iconEnabled,
+            onCheckedChange = { ChildLock.setIconEnabled(context, it) })
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+          if (ChildLock.hasPin) "كلمة السر متعيّنة. تغييرها لازم بكلمة السر الحالية، والجديدة تتكتب مرتين للتأكيد."
+          else "لسه ما فيش كلمة سر. عيّنها مرتين للتأكيد، والتفعيل براحتك بعدين.",
+          fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(10.dp))
+        Button(
+          onClick = {
+            dialog = if (ChildLock.hasPin) ChildLockMode.CHANGE
+              else ChildLockMode.SET_ONLY
+          },
+          modifier = Modifier.fillMaxWidth().height(50.dp),
+          shape = RoundedCornerShape(14.dp),
+        ) {
+          Text(if (ChildLock.hasPin) "تغيير كلمة سر القفل"
+            else "تعيين كلمة سر القفل", fontWeight = FontWeight.Bold)
+        }
+        ChildLockBiometricToggle(state.me?.email ?: "",
+          state.me?.userId ?: 0)
+        Spacer(Modifier.height(10.dp))
+        Text("قفل الأطفال معمول عشان الطفل ما يخرجش من التطبيق، وكلمة سره من التطبيق نفسه مش كلمة سر التليفون عشان ما يفتحش التليفون كله. الضغط على أيقونة القفل بيطلع اختيارات براحته: تعيين كلمة سر أو تفعيل، والتفعيل قبله تأكيد نعم/لا عشان ما يتفعلش بالغلط. وكل مستخدم يقدر يفعّل فك القفل بالبصمة أو الوجه اختياريًا من اختيارات القفل بعد تعيين كلمة سره، وكلمة السر 6 أرقام هي الأساس وتفضل موجودة دايمًا، ولو مفيش بصمة/وجه على تليفونه هيظهر له تواصل مع الدعم. وقت القفل أزرار التنقل تحت تفضل موجودة والتحكم في البرنامج كله عادي، والقفل بيمنع الخروج بس: لا خلفية ولا ستارة إشعارات ولا واي فاي وداتا. ولو مستخدم نسي كلمة سره، هيظهر له رقم واتسابك المباشر 01xxxxxxxxx وبريده والID بتاعه عشان يتواصل من تليفون تاني، وكلمة سره هتلاقيها في تفاصيله عندك في الأدمن تقولهاله.",
+          fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+    }
+  }
+  dialog?.let { mode ->
+    ChildLockDialog(mode = mode, context = context,
+      email = state.me?.email ?: "", userId = state.me?.userId ?: 0,
+      onDismiss = { dialog = null }, onDone = { dialog = null })
   }
 }

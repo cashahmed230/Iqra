@@ -17,7 +17,7 @@ import java.security.MessageDigest
  */
 object Integrity {
   const val ORIGINAL_CERT_SHA256 =
-    ""
+    ""  // حط بصمة شهادة توقيعك SHA-256 هنا، فاضية = قفل التوقيع مفتوح
 
   @Volatile private var certDigest: String? = null
   @Volatile private var verdict: Boolean? = null

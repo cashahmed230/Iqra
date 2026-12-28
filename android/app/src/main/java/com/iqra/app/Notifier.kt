@@ -29,7 +29,8 @@ object Notifier {
     }
   }
 
-  fun show(context: Context, title: String, body: String, id: Int): Boolean {
+  fun show(context: Context, title: String, body: String, id: Int,
+    timeoutMs: Long = 0L): Boolean {
    return runCatching {
     ensureChannel(context)
     val intent = Intent(context, MainActivity::class.java).apply {
@@ -50,11 +51,19 @@ object Notifier {
       .setAutoCancel(true)
       .setVibrate(null)
       .setContentIntent(pending)
+      .apply { if (timeoutMs > 0) setTimeoutAfter(timeoutMs) }
       .build()
     if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
     NotificationManagerCompat.from(context).notify(id, notification)
     true
    }.getOrDefault(false)
+  }
+
+  fun cancelIds(context: Context, ids: Collection<Int>) {
+    runCatching {
+      val nm = NotificationManagerCompat.from(context)
+      ids.forEach { nm.cancel(it) }
+    }
   }
 
   /** مسح إشعارات رسائل بعينها من الستارة (أحمد 1.0.53: فتح الجرس

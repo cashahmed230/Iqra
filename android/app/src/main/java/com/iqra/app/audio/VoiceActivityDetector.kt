@@ -28,6 +28,7 @@ class VoiceActivityDetector {
     private set
 
   fun reset(resumeWarmup: Boolean = false) {
+    noiseFloorDb = -62.0
     hangoverFrames = 0
     warmupFrames = if (resumeWarmup) RESUME_WARMUP_FRAMES else WARMUP_FRAMES
     droppingSilence = false
@@ -95,8 +96,10 @@ class VoiceActivityDetector {
       start = end
     }
     if (!speechLike) {
-      // أرضية الضوضاء تتعلم من السكوت فقط وببطء، ومحصورة حتى لا
-      // ترفع العتبة فوق صوت واطي أو تنزلها لدوشة ثابتة.
+      // أرضية الضوضاء تتعلم من السكوت فقط وببطء، وسقفها -50dB:
+      // قبل كده كانت تطلع لحد -35 فعتبة الدخول تبقى -25 وصوت
+      // القراءة الواطي يتصنف سكوت ويترمي للأبد (النقطة البرتقالية
+      // والمؤشر واقف مهما قرأ). دلوقتي أقصى عتبة -44dB.
       val target = loudestDb.coerceIn(MIN_FLOOR_DB, MAX_FLOOR_DB)
       noiseFloorDb += (target - noiseFloorDb) * 0.03
       noiseFloorDb = noiseFloorDb.coerceIn(MIN_FLOOR_DB, MAX_FLOOR_DB)
@@ -110,12 +113,12 @@ class VoiceActivityDetector {
     const val WARMUP_FRAMES = 60 // أول 3 ثواني تدفع كاملة
     const val RESUME_WARMUP_FRAMES = 20 // ثانية بعد صوت الشيخ
     private const val SUBFRAMES = 4
-    private const val ENTER_ABOVE_FLOOR_DB = 10.0
-    private const val FRICATIVE_ABOVE_FLOOR_DB = 6.0
-    private const val MIN_ENTER_DB = -52.0
-    private const val MIN_FRICATIVE_DB = -55.0
+    private const val ENTER_ABOVE_FLOOR_DB = 6.0
+    private const val FRICATIVE_ABOVE_FLOOR_DB = 4.0
+    private const val MIN_ENTER_DB = -58.0
+    private const val MIN_FRICATIVE_DB = -60.0
     private const val FRICATIVE_ZCR = 0.18
     private const val MIN_FLOOR_DB = -70.0
-    private const val MAX_FLOOR_DB = -35.0
+    private const val MAX_FLOOR_DB = -50.0
   }
 }

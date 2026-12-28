@@ -106,6 +106,30 @@ class Store(context: Context) {
    * المحملة وصفحات المصحف ونموذج التلاوة كما هي.
    * يرجع true لو ده أول فتح بعد تحديث.
    */
+  /**
+   * مفاتيح cache_ دي مش كاش عرض: دي بيانات مستخدم (مهام، تفاح
+   * حفظ، متابعة، دعم، مصاريف أدمن، ورد، تحكمات محفوظة) ومسحها
+   * عند التحديث أو الخروج يضيّع شغل الناس أو يفتح استلام/دعم
+   * مكرر. كاش العرض بس هو اللي يتمسح.
+   */
+  private fun isUserDataCacheKey(key: String): Boolean {
+    if (!key.startsWith("cache_")) return false
+    val suffix = key.removePrefix("cache_")
+    return suffix.startsWith("daily_tasks_state_") ||
+      suffix.startsWith("memorization_tasks_state_") ||
+      suffix.startsWith("admin_manual_expenses_") ||
+      suffix.startsWith("wirdi_state_") ||
+      suffix in setOf(
+        "memorization_apple_events", "followed_users",
+        "leaderboard_support_given", "leaderboard_support_counts",
+        "wirdi_location", "memorization_log_users",
+        "daily_tasks_config", "memorization_tasks_config",
+        "memorization_config", "donation_config", "wirdi_config",
+        "leaderboard_reward_config",
+        "memorization_leaderboard_config",
+      )
+  }
+
   fun checkVersionUpgrade(): Boolean {
     val current = runCatching {
       @Suppress("DEPRECATION")
@@ -120,7 +144,9 @@ class Store(context: Context) {
       val e = prefs.edit()
         .remove("config_json").remove("broadcasts_json")
       runCatching { prefs.all.keys }.getOrDefault(emptySet())
-        .filter { it.startsWith("cache_") }.forEach { e.remove(it) }
+        .filter {
+        it.startsWith("cache_") && !isUserDataCacheKey(it)
+      }.forEach { e.remove(it) }
       e.putInt("last_version_code", current).commit()
       return true
     }
@@ -209,17 +235,33 @@ class Store(context: Context) {
     get() = safeString("tilawa_config_failed")
     set(v) { putStringIfChanged("tilawa_config_failed", v, commit = true) }
 
-  // اختيار نموذج Tilawa على الجهاز ده بس (1.0.66): lite هو
-  // الافتراضي المضمون جوه التطبيق، وfull اختياري بعد تنزيله من
-  // الإعدادات. asr بديل احتياطي لو محرك Tilawa وقع على الجهاز.
+  // اختيار نموذج Tilawa على الجهاز ده بس: محركين بس في الإعدادات
+  // (طلب أحمد تجريبي 1.0.73): lite الافتراضي المضمون جوه التطبيق،
+  // وfull اختياري 65 ميجا بعد تنزيله. أي اختيار قديم غيرهم يرجع lite.
   // ده اختيار جهاز مش حساب، فما يتمسحش مع الخروج أو تبديل الحساب.
   var tilawaModelChoice: String
     get() = safeString("tilawa_model_choice")
-      ?.takeIf { it == "lite" || it == "full" || it == "asr" } ?: "lite"
+      ?.takeIf { it == "lite" || it == "full" } ?: "lite"
     set(v) {
       putStringIfChanged(
         "tilawa_model_choice",
         v.takeIf { it == "lite" || it == "full" || it == "asr" } ?: "lite",
+        commit = true,
+      )
+    }
+
+  // محركات القراءة المرقمة (أحمد): 1 الافتراضي بالمساعدين مع
+  // بعض، 2 الكامل لوحده، 3 الأثقل لوحده، 4 محرك 1 + مساعد
+  // Gemini الاختياري بمفتاح المستخدم (ما يشتغلش من غير مفتاح
+  // محفوظ على الجهاز). اختيار جهاز مش حساب، والافتراضي 1.
+  var readingEngineChoice: Int
+    get() = safeString("reading_engine_choice")?.toIntOrNull()
+      ?.takeIf { it in 1..4 }
+      ?: if (tilawaModelChoice == "full") 2 else 1
+    set(v) {
+      putStringIfChanged(
+        "reading_engine_choice",
+        v.takeIf { it in 1..4 }?.toString() ?: "1",
         commit = true,
       )
     }
@@ -259,7 +301,7 @@ class Store(context: Context) {
     set(v) { putStringIfChanged("language", v) }
 
   var font: String
-    get() = safeString("font")?.takeIf { it.isNotBlank() } ?: "uthmanic"
+    get() = safeString("font")?.takeIf { it.isNotBlank() } ?: "naskh_medium"
     set(v) { putStringIfChanged("font", v) }
 
   var mushafDark: Boolean
@@ -309,6 +351,35 @@ class Store(context: Context) {
   var reminderIntervalHours: Int
     get() = safeInt("reminder_interval_hours", 1).coerceIn(1, 24)
     set(v) { putIntIfChanged("reminder_interval_hours", v.coerceIn(1, 24)) }
+
+  // إشعارات عبارات التدبر: تحكم الأدمن، افتراضيًا شغالة كل 6 ساعات.
+  // القيم تتزامن من إعدادات الخادم وتتحفظ محليًا عشان المنبه يشتغل
+  // والتطبيق مقفول ومن غير نت.
+  var bootPhraseNotificationsEnabled: Boolean
+    get() = safeBoolean("boot_phrase_notifications_enabled", true)
+    set(v) { putBooleanIfChanged("boot_phrase_notifications_enabled", v) }
+  var bootPhraseNotificationIntervalHours: Double
+    get() = runCatching {
+      prefs.getFloat("boot_phrase_notification_interval_hours", 6f).toDouble()
+    }.getOrDefault(6.0).takeIf { it.isFinite() }?.coerceIn(1.0, 720.0) ?: 6.0
+    set(v) {
+      val safe = v.takeIf { it.isFinite() }?.coerceIn(1.0, 720.0) ?: 6.0
+      runCatching {
+        if (prefs.getFloat("boot_phrase_notification_interval_hours", 6f) != safe.toFloat()) {
+          prefs.edit()
+            .putFloat("boot_phrase_notification_interval_hours", safe.toFloat())
+            .apply()
+        }
+      }
+    }
+  var bootPhraseNotificationNextMs: Long
+    get() = runCatching {
+      prefs.getLong("boot_phrase_notification_next_ms", 0L)
+    }.getOrDefault(0L)
+    set(v) { putLongIfChanged("boot_phrase_notification_next_ms", v) }
+  var lastBootPhraseNotification: String
+    get() = safeString("last_boot_phrase_notification") ?: ""
+    set(v) { putStringIfChanged("last_boot_phrase_notification", v) }
 
   // وقت التسجيل لمرساة التذكير الثابت كل 24 ساعة
   var registeredAtMs: Long
@@ -462,6 +533,55 @@ class Store(context: Context) {
     }
   }
 
+  /** حذف إتمامات موضع بعينه لصاحب بعينه: ترميم إتمام مفتاحه
+   *  القديم ناقص/قصير ما ينفعش يتمسك بيه، فيتشال بموضعه
+   *  ويتضاف مرممًا بمفتاح صالح بدل ما يفضل عالقًا للأبد. */
+  fun removePendingPosition(
+    owner: String,
+    surah: Int,
+    ayah: Int,
+    khatma: Int,
+  ) {
+    synchronized(pendingLock) {
+      val raw = safeString("pending_completions") ?: return
+      val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return
+      val list = MutableList(arr.length()) {
+        arr.optJSONObject(it) ?: JSONObject()
+      }.filterNot {
+        val itemOwner = it.optString("username")
+        (itemOwner.isBlank() ||
+          itemOwner.equals(owner, ignoreCase = true)) &&
+          it.optInt("surah") == surah && it.optInt("ayah") == ayah &&
+          it.optInt("khatma", 1) == khatma
+      }
+      savePendingLocked(list)
+    }
+  }
+
+  /**
+   * تحديث إتمام معلّق واحد في مكانه (ترميم صيغة قديمة أو nonce
+   * جديد) من غير كتابة الطابور كله من نسخة قديمة تمسح إتمامًا
+   * دخل أثناء المزامنة. التعديل اللي ما اتحفظش كان يخلي كل
+   * محاولة تبدأ بنفس الـnonce البايظ وتترفض من الأول.
+   */
+  fun updatePending(item: JSONObject) {
+    val key = item.optString("idempotency_key")
+    if (key.isBlank()) return
+    synchronized(pendingLock) {
+      val raw = safeString("pending_completions") ?: return
+      val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return
+      val list = MutableList(arr.length()) {
+        arr.optJSONObject(it) ?: JSONObject()
+      }
+      val index = list.indexOfFirst {
+        it.optString("idempotency_key") == key
+      }
+      if (index < 0) return
+      list[index] = JSONObject(item.toString())
+      savePendingLocked(list)
+    }
+  }
+
   /** إعادة ضبط تقدم محلي لآية أُلغي إتمامها بخطأ مؤكد قبل الإرسال */
   fun forceProgress(username: String, surah: Int, ayah: Int, khatma: Int) {
     prefs.edit()
@@ -593,10 +713,38 @@ class Store(context: Context) {
     return cleared
   }
 
-  /** مسح بيانات حساب محلية فقط؛ إعدادات الجهاز والمصحف تفضل. */
+  /**
+   * تبديل حساب عائلي بنفس الجيميل (1.0.74): الهوية تتنقل
+   * للحساب الجديد من غير مسح بيانات أي حساب، عشان الرجوع
+   * للحساب اللي قبله يلاقي سجل حفظه وتجويده ومهامه وموضع
+   * كلمته زي ما سابهم. bindAccountIdentity العادية بتمسح عند
+   * اختلاف الحساب، وهي صح لدخول جيميل مختلف أو حذف وإعادة
+   * تسجيل، بس غلط هنا لأن العيلة كلها على نفس الجهاز وبيبدّلوا
+   * رايح جاي. اللي يتمسح بس كاش العرض العام بتاع الحساب اللي
+   * ماشي (ترتيب/إثباتات/سحوبات/إذاعة) عشان ما يظهرش للحساب
+   * الجديد ولا يرجع من القرص بعد إعادة فتح.
+   */
+  fun bindFamilyIdentity(username: String, userId: Long) {
+    if (username.isBlank()) return
+    val e = prefs.edit()
+      .remove("broadcasts_json")
+      .remove("offline_position_pending")
+      .remove("registered_at_ms")
+    runCatching { prefs.all.keys }.getOrDefault(emptyMap<String, Any?>().keys)
+      .filter { it.startsWith("cache_") && !isUserDataCacheKey(it) }
+      .forEach { e.remove(it) }
+    e.putString("account_identity_user", username)
+    if (userId > 0) e.putLong("account_identity_id", userId)
+    e.commit()
+  }
+
+  /** مسح بيانات حساب محلية فقط؛ إعدادات الجهاز والمصحف تفضل.
+   *  طابور الإتمامات المعلّقة ما يتمسحش أبدًا هنا: كل إتمام
+   *  مربوط بصاحبه، والمزامنة تبعت بتاع الحساب الحالي بس وتسيب
+   *  بتاع غيره مكانه لحد ما يرجع، فحق حد ما يضيعش بتبديل حساب
+   *  أو ترحيل هوية بعد تحديث. */
   fun clearAccountLocalData(vararg usernames: String) {
     val e = prefs.edit()
-      .remove("pending_completions")
       .remove("progress_user").remove("progress_surah")
       .remove("progress_ayah").remove("progress_khatma")
       .remove("me_json").remove("broadcasts_json")
@@ -604,18 +752,105 @@ class Store(context: Context) {
       .remove("registered_at_ms")
       .remove("word_user").remove("word_surah").remove("word_ayah")
       .remove("word_khatma").remove("word_index")
+    val accountNames = usernames.filter { it.isNotBlank() }.toSet()
     runCatching { prefs.all.keys }.getOrDefault(emptyMap<String, Any?>().keys)
-      .filter { it.startsWith("cache_") }.forEach { e.remove(it) }
-    usernames.filter { it.isNotBlank() }.toSet().forEach { user ->
-      e.remove("tajweed_report_$user")
-        .remove("seen_broadcasts_$user")
-        .remove("read_broadcasts_$user")
-        .remove("deleted_broadcasts_$user")
-        .remove("broadcasts_primed_$user")
-    }
+      .filter { key ->
+        // كاش عام يتمسح، وحالة مهام/حفظ حساب قديم لا تورث أبدًا
+        // لحساب تاني أو لنفس البريد برقم ID جديد بعد الحذف.
+        key.startsWith("cache_") ||
+          accountNames.any { user ->
+            key == "memorization_logs_$user" ||
+              key == "memorization_draft_$user" ||
+              key == "memorization_preferences_$user" ||
+              key.startsWith("memorization_encouragement_") &&
+                key.endsWith("_$user") ||
+              key == "tajweed_report_$user" ||
+              key == "seen_broadcasts_$user" ||
+              key == "read_broadcasts_$user" ||
+              key == "deleted_broadcasts_$user" ||
+              key == "broadcasts_primed_$user" ||
+              key == "pending_idempotency_$user" ||
+              key == "pending_gem_distribution_$user" ||
+              key == "father_encouragement_history_$user"
+          }
+      }.forEach { e.remove(it) }
     cancelPendingWord()
     e.commit()
     wordPrefs.edit().clear().commit()
+  }
+
+  /** JSON مربوط بحساب بعينه، لا يورثه حساب تاني على نفس الجهاز. */
+  fun accountJson(base: String, username: String): JSONObject? {
+    if (username.isBlank()) return null
+    return safeString("${base}_$username")?.let {
+      runCatching { JSONObject(it) }.getOrNull()
+    }
+  }
+
+  fun putAccountJson(base: String, username: String, value: JSONObject?) {
+    if (username.isBlank()) return
+    putStringIfChanged("${base}_$username", value?.toString(), commit = true)
+  }
+
+  /**
+   * مفتاح منع تكرار محفوظ على القرص قبل إرسال أي عملية فلوس
+   * (تبرع/تشجيع/سحب/تعديل أدمن): لو التطبيق اتقتل أو النت قطع
+   * بعد ما الخادم نفّذ وقبل ما الرد يوصل، إعادة نفس المحاولة
+   * بنفس البيانات تستخدم نفس المفتاح فالخادم يرجع النتيجة
+   * الأولى من غير خصم/صرف تاني. المفتاح مربوط بالحساب وببصمة
+   * العملية وبياناتها، وبيتمسح بس بعد نجاح مؤكد، فعملية جديدة
+   * بنفس البيانات بعد نجاح تاخد مفتاحًا جديدًا.
+   */
+  private val idempotencyLock = Any()
+
+  private fun idempotencySlot(operation: String, signature: String): String =
+    java.security.MessageDigest.getInstance("SHA-256")
+      .digest("$operation|$signature".toByteArray(Charsets.UTF_8))
+      .joinToString("") { "%02x".format(it) }
+
+  fun pendingIdempotencyKey(
+    username: String, operation: String, signature: String,
+  ): String {
+    val user = username.ifBlank { this.username.orEmpty() }
+    if (user.isBlank()) return UUID.randomUUID().toString()
+    val slot = idempotencySlot(operation, signature)
+    synchronized(idempotencyLock) {
+      val map = accountJson("pending_idempotency", user) ?: JSONObject()
+      val existing = map.optJSONObject(slot)?.optString("key").orEmpty()
+      if (existing.isNotBlank()) return existing
+      val key = UUID.randomUUID().toString()
+      map.put(slot, JSONObject()
+        .put("key", key)
+        .put("at", System.currentTimeMillis()))
+      // سقف صغير: أقدم محاولات معلقة تتشال الأول
+      while (map.length() > 50) {
+        val oldest = map.keys().asSequence().minByOrNull {
+          map.optJSONObject(it)?.optLong("at", 0L) ?: 0L
+        } ?: break
+        map.remove(oldest)
+      }
+      // commit فوري قبل أي طلب شبكة: المفتاح يعيش لو العملية ماتت
+      prefs.edit()
+        .putString("pending_idempotency_$user", map.toString())
+        .commit()
+      return key
+    }
+  }
+
+  fun clearPendingIdempotencyKey(
+    username: String, operation: String, signature: String,
+  ) {
+    val user = username.ifBlank { this.username.orEmpty() }
+    if (user.isBlank()) return
+    val slot = idempotencySlot(operation, signature)
+    synchronized(idempotencyLock) {
+      val map = accountJson("pending_idempotency", user) ?: return
+      if (!map.has(slot)) return
+      map.remove(slot)
+      prefs.edit()
+        .putString("pending_idempotency_$user", map.toString())
+        .commit()
+    }
   }
 
   fun clearSession() {
@@ -625,7 +860,9 @@ class Store(context: Context) {
       .remove("progress_ayah").remove("progress_khatma")
     // كاش الشاشات بتاع الحساب ده (ترتيب/أدمن/سحوبات) ما يفضلش لحساب تاني
     runCatching { prefs.all.keys }.getOrDefault(emptyMap<String, Any?>().keys)
-      .filter { it.startsWith("cache_") }.forEach { e.remove(it) }
+      .filter {
+        it.startsWith("cache_") && !isUserDataCacheKey(it)
+      }.forEach { e.remove(it) }
     cancelPendingWord()
     e.commit()
     wordPrefs.edit().clear().commit()

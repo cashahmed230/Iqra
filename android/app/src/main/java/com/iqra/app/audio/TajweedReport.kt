@@ -215,39 +215,93 @@ class TajweedCollector {
   }
 }
 
-/** دمج تقرير آية محلي فورًا في تقرير الحساب المعروض، قبل رد الخادم. */
-fun mergeLocalTajweedReport(current: JSONObject?, ayahReport: JSONObject): JSONObject {
-  val base = current?.let { JSONObject(it.toString()) } ?: JSONObject()
-  val categories = base.optJSONObject("categories") ?: JSONObject()
-  val ayahCategories = ayahReport.optJSONObject("categories") ?: JSONObject()
+/**
+ * تقرير التجويد أحدث 10 آيات بس (طلب أحمد تجريبي 1.0.73):
+ * الأرقام ما تتراكمش لمية ألف ومليون. أي تقرير جاي من الخادم أو
+ * الكاش يتعاد حسابه من أحدث 10 آيات في recent بس: عدد الآيات
+ * والكلمات والملاحظات وفرص كل قاعدة ونسبها، فالأرقام تفضل صغيرة
+ * وواضحة وما تدخلش في بعض.
+ */
+fun normalizeTajweedReportLatest10(report: JSONObject?): JSONObject? {
+  if (report == null) return null
+  val rawRecent = report.optJSONArray("recent") ?: return report
+  val items = mutableListOf<JSONObject>()
+  for (i in 0 until rawRecent.length()) {
+    rawRecent.optJSONObject(i)?.let { items.add(it) }
+  }
+  if (items.isEmpty()) return report
+  // الأحدث أولًا بوقت الإتمام، ولو الوقت غايب نثق في ترتيب الخادم
+  val recent = items.sortedByDescending {
+    it.optLong("finished_at_ms", 0L)
+  }.take(10)
+
+  val categories = JSONObject()
   for ((cat, label) in TajweedCategories.labels) {
-    val old = categories.optJSONObject(cat) ?: JSONObject()
-      .put("label", label).put("notes", 0).put("opportunities", 0)
-      .put("weighted_penalty", 0.0)
-    val add = ayahCategories.optJSONObject(cat) ?: JSONObject()
-    val notes = old.optInt("notes", 0) + add.optInt("notes", 0)
-    val opp = old.optInt("opportunities", 0) + add.optInt("opportunities", 0)
-    val oldScore = if (old.has("score") && !old.isNull("score")) old.optDouble("score") else 100.0
-    val addScore = if (add.has("score") && !add.isNull("score")) add.optDouble("score") else null
-    val oldOpp = old.optInt("opportunities", 0)
-    val addOpp = add.optInt("opportunities", 0)
-    val score = when {
-      opp <= 0 && notes == 0 -> JSONObject.NULL
-      addScore == null -> if (oldOpp > 0 || old.optInt("notes", 0) > 0) oldScore.roundToInt() else JSONObject.NULL
-      oldOpp + addOpp > 0 ->
-        ((oldScore * oldOpp + addScore * addOpp) / (oldOpp + addOpp)).roundToInt()
-      else -> minOf(oldScore, addScore).roundToInt()
+    var notes = 0
+    var opportunities = 0
+    var weightedScore = 0.0
+    var scoreWeight = 0
+    recent.forEach { item ->
+      val c = item.optJSONObject("categories")?.optJSONObject(cat)
+        ?: return@forEach
+      val n = c.optInt("notes", 0).coerceAtLeast(0)
+      val opp = c.optInt("opportunities", 0).coerceAtLeast(0)
+      notes += n
+      opportunities += opp
+      if (c.has("score") && !c.isNull("score")) {
+        val w = maxOf(opp, n, 1)
+        weightedScore += c.optDouble("score").coerceIn(0.0, 100.0) * w
+        scoreWeight += w
+      }
     }
     categories.put(cat, JSONObject()
       .put("label", label)
       .put("notes", notes)
-      .put("opportunities", opp)
-      .put("score", score))
+      .put("opportunities", opportunities)
+      .put(
+        "score",
+        if (scoreWeight > 0) {
+          (weightedScore / scoreWeight).roundToInt().coerceIn(0, 100)
+        } else JSONObject.NULL,
+      ))
   }
 
+  val words = recent.sumOf {
+    it.optInt("word_count", 0).coerceAtLeast(0)
+  }
+  val notes = recent.sumOf {
+    it.optInt("notes_count", 0).coerceAtLeast(0)
+  }
+  var weightedScore = 0.0
+  var scoreWeight = 0
+  recent.forEach { item ->
+    if (item.has("score") && !item.isNull("score")) {
+      val w = maxOf(item.optInt("word_count", 0), 1)
+      weightedScore += item.optDouble("score").coerceIn(0.0, 100.0) * w
+      scoreWeight += w
+    }
+  }
+  return JSONObject()
+    .put(
+      "score",
+      if (scoreWeight > 0) {
+        (weightedScore / scoreWeight).roundToInt().coerceIn(0, 100)
+      } else JSONObject.NULL,
+    )
+    .put("ayahs", recent.size)
+    .put("words", words)
+    .put("notes", notes)
+    .put("categories", categories)
+    .put("recent", JSONArray().also { arr -> recent.forEach { arr.put(it) } })
+    .put("latest_limit", 10)
+    .put("updated_at_ms", System.currentTimeMillis())
+}
+
+/** دمج تقرير آية محلي فورًا، والتقرير كله أحدث 10 آيات بس. */
+fun mergeLocalTajweedReport(current: JSONObject?, ayahReport: JSONObject): JSONObject {
   val recent = mutableListOf<JSONObject>()
   recent.add(ayahReport)
-  base.optJSONArray("recent")?.let { arr ->
+  current?.optJSONArray("recent")?.let { arr ->
     for (i in 0 until arr.length()) {
       val item = arr.optJSONObject(i) ?: continue
       if (item.optInt("surah") == ayahReport.optInt("surah") &&
@@ -256,28 +310,9 @@ fun mergeLocalTajweedReport(current: JSONObject?, ayahReport: JSONObject): JSONO
       recent.add(item)
     }
   }
-  val ayahs = base.optInt("ayahs", 0) + 1
-  val words = base.optInt("words", 0) + ayahReport.optInt("word_count", 0)
-  val notes = base.optInt("notes", 0) + ayahReport.optInt("notes_count", 0)
-  val oldScore = if (base.has("score") && !base.isNull("score")) base.optDouble("score") else 100.0
-  val oldWords = base.optInt("words", 0)
-  val ayahScore = if (ayahReport.has("score") && !ayahReport.isNull("score")) {
-    ayahReport.optDouble("score")
-  } else null
-  val score: Any = when {
-    ayahScore == null && oldWords == 0 -> JSONObject.NULL
-    ayahScore == null -> oldScore.roundToInt().coerceIn(0, 100)
-    words > 0 -> ((oldScore * oldWords + ayahScore *
-      ayahReport.optInt("word_count", 0)) / words).roundToInt().coerceIn(0, 100)
-    else -> ayahScore.roundToInt().coerceIn(0, 100)
-  }
-
-  return JSONObject()
-    .put("score", score)
-    .put("ayahs", ayahs)
-    .put("words", words)
-    .put("notes", notes)
-    .put("categories", categories)
-    .put("recent", JSONArray().also { arr -> recent.take(10).forEach { arr.put(it) } })
-    .put("updated_at_ms", System.currentTimeMillis())
+  val candidate = JSONObject().put(
+    "recent",
+    JSONArray().also { arr -> recent.forEach { arr.put(it) } },
+  )
+  return normalizeTajweedReportLatest10(candidate) ?: candidate
 }

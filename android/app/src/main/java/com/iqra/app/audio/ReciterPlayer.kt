@@ -75,6 +75,9 @@ class ReciterPlayer(private val context: Context) {
 
   /** روابط الآية مرتبة من الأسرع/الأخف للأبدل، كلها بلا API */
   private fun urlsFor(reciter: Reciter, surah: Int, ayah: Int): List<String> {
+    reciter.surahIslamic?.let { id ->
+      return listOf("https://cdn.islamic.network/quran/audio-surah/128/$id/$surah.mp3")
+    }
     val code = "%03d%03d".format(surah, ayah)
     val urls = mutableListOf("https://everyayah.com/data/${reciter.folder}/$code.mp3")
     reciter.hq?.let { urls.add("https://everyayah.com/data/$it/$code.mp3") }
@@ -120,6 +123,8 @@ class ReciterPlayer(private val context: Context) {
   /** تنزيل للكاش الدائم في الخلفية مرة واحدة لكل آية وشيخ */
   fun prefetch(rawFolder: String, surah: Int, ayah: Int) {
     val reciter = reciterOf(rawFolder)
+    // مصدر سورة كاملة: لا تنزيل مسبق ولا كاش ملف سورة ضخم.
+    if (reciter.surahIslamic != null) return
     val file = cacheFile(reciter.folder, surah, ayah)
     if (file.exists() && file.length() > 1000) return
     val key = "${reciter.folder}/$surah:$ayah"
@@ -140,6 +145,10 @@ class ReciterPlayer(private val context: Context) {
     stop()
     val gen = ++generation
     val reciter = reciterOf(rawFolder)
+    if (reciter.surahIslamic != null) {
+      val (startFrac, endFrac) = surahAyahFractions(surah, ayah)
+      return playSurahSegment(reciter, surah, startFrac, endFrac, gen, onDone = onDone)
+    }
     val file = cacheFile(reciter.folder, surah, ayah)
     if (file.exists() && file.length() > 1000) {
       // من الكاش: فوري وبلا نت، وتجهيز التالية بالتوازي من الشاشة
@@ -184,14 +193,6 @@ class ReciterPlayer(private val context: Context) {
     stop()
     val gen = ++generation
     val reciter = reciterOf(rawFolder)
-    val file = cacheFile(reciter.folder, surah, ayah)
-    if (!(file.exists() && file.length() > 1000)) {
-      // القفز من كلمة في النص يحتاج الملف المحلي؛ ينزّل مرة ويتكاش
-      val ok = kotlinx.coroutines.withContext(Dispatchers.IO) {
-        urlsFor(reciter, surah, ayah).any { download(it, file) }
-      }
-      if (!ok || gen != generation) return false
-    }
     val weights = wordWeights.map { it.coerceAtLeast(1) }
     if (weights.isEmpty() || wordIndex !in weights.indices) return false
     // طلب أحمد 1.0.20: يبدأ بالكلمة اللي قبل اللي واقف عليها بس،
@@ -202,6 +203,25 @@ class ReciterPlayer(private val context: Context) {
     val total = weights.sum().toDouble()
     val boundaries = weights.runningFold(0.0) { acc, w -> acc + w / total }
     val startFrac = boundaries[startWord]
+    // مصدر سورة كاملة (خالد الجليل) قبل أي فحص كاش أو تنزيل:
+    // بث وقفز تناسبي فقط، فلا ينزّل ملف السورة كله ولا يتكاش ضخمًا.
+    if (reciter.surahIslamic != null) {
+      val (ayahStart, ayahEnd) = surahAyahFractions(surah, ayah)
+      val segStart = ayahStart + (ayahEnd - ayahStart) * startFrac
+      return playSurahSegment(
+        reciter, surah, segStart, ayahEnd, gen,
+        wordBoundaries = boundaries.map { ayahStart + (ayahEnd - ayahStart) * it },
+        startWord = startWord, onWord = onWord, onDone = onDone,
+      )
+    }
+    val file = cacheFile(reciter.folder, surah, ayah)
+    if (!(file.exists() && file.length() > 1000)) {
+      // القفز من كلمة في النص يحتاج الملف المحلي؛ ينزّل مرة ويتكاش
+      val ok = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        urlsFor(reciter, surah, ayah).any { download(it, file) }
+      }
+      if (!ok || gen != generation) return false
+    }
     return runCatching {
       val mp = MediaPlayer()
       mp.setDataSource(file.absolutePath)
@@ -250,6 +270,100 @@ class ReciterPlayer(private val context: Context) {
       }
       true
     }.getOrDefault(false)
+  }
+
+
+  /** موضع آية تناسبي داخل ملف سورة كاملة بأوزان حروف الآيات. */
+  private fun surahAyahFractions(surah: Int, ayah: Int): Pair<Double, Double> {
+    val basmalaWeight = if (surah == 1 || surah == 9) 0 else 19
+    val weights = (1..Quran.ayahCount(surah)).map {
+      Quran.ayahLetters(surah, it).coerceAtLeast(1)
+    }
+    val total = (basmalaWeight + weights.sum()).toDouble().coerceAtLeast(1.0)
+    val before = basmalaWeight + weights.take((ayah - 1).coerceAtLeast(0)).sum()
+    val start = before / total
+    val end = (before + weights.getOrElse(ayah - 1) { 1 }) / total
+    return start.coerceIn(0.0, 1.0) to end.coerceIn(start, 1.0)
+  }
+
+  /**
+   * بث مقطع آية من ملف سورة كاملة (خالد الجليل): قفز تناسبي
+   * لبداية الآية وإيقاف عند نهايتها التناسبية، بلا تنزيل السورة
+   * كلها ولا كاش ضخم. التوقيت تقريبي لغياب مصدر آية-بآية.
+   */
+  private suspend fun playSurahSegment(
+    reciter: Reciter,
+    surah: Int,
+    startFrac: Double,
+    endFrac: Double,
+    gen: Int,
+    wordBoundaries: List<Double> = emptyList(),
+    startWord: Int = 0,
+    onWord: (Int) -> Unit = {},
+    onDone: () -> Unit,
+  ): Boolean {
+    val url = urlsFor(reciter, surah, 1).firstOrNull() ?: return false
+    return suspendCancellableCoroutine { cont ->
+      val mp = MediaPlayer()
+      var settled = false
+      fun finish(ok: Boolean) {
+        if (settled) return
+        settled = true
+        if (cont.isActive) cont.resume(ok)
+      }
+      runCatching {
+        mp.setDataSource(url)
+        mp.setOnPreparedListener {
+          if (gen != generation) {
+            runCatching { mp.release() }
+            finish(false)
+            return@setOnPreparedListener
+          }
+          val dur = mp.duration.coerceAtLeast(1)
+          val startMs = (startFrac * dur - 120).toInt().coerceAtLeast(0)
+          val endMs = (endFrac * dur).toInt().coerceIn(startMs + 1, dur)
+          runCatching { mp.seekTo(startMs) }
+          player = mp
+          isPlaying = true
+          if (wordBoundaries.isNotEmpty()) onWord(startWord)
+          runCatching { mp.start() }
+          scope.launch {
+            var last = startWord
+            while (gen == generation && isPlaying) {
+              kotlinx.coroutines.delay(90)
+              if (gen != generation || !isPlaying) break
+              val pos = runCatching { mp.currentPosition }.getOrNull() ?: break
+              if (pos >= endMs) {
+                stop()
+                onDone()
+                break
+              }
+              if (wordBoundaries.isNotEmpty()) {
+                val frac = pos.toDouble() / dur
+                var idx = wordBoundaries.indexOfLast { it <= frac }
+                if (idx >= wordBoundaries.size - 1) idx = wordBoundaries.size - 2
+                if (idx < startWord) idx = startWord
+                if (idx != last && idx >= 0) {
+                  last = idx
+                  onWord(idx)
+                }
+              }
+            }
+          }
+          finish(true)
+        }
+        mp.setOnCompletionListener {
+          if (gen == generation) { isPlaying = false; onDone() }
+        }
+        mp.setOnErrorListener { _, _, _ ->
+          if (!settled) finish(false)
+          else if (gen == generation) { isPlaying = false; onDone() }
+          true
+        }
+        cont.invokeOnCancellation { runCatching { mp.release() } }
+        mp.prepareAsync()
+      }.onFailure { finish(false) }
+    }
   }
 
   private fun startPlayer(source: String, gen: Int, onDone: () -> Unit): Boolean =

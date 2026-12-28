@@ -26,11 +26,217 @@ object Reminder {
   const val ACTION_FIXED = "com.iqra.app.REMINDER_FIXED"
   const val ACTION_SCHEDULED = "com.iqra.app.REMINDER_SCHEDULED"
   const val ACTION_INBOX = "com.iqra.app.INBOX_CHECK"
+  const val ACTION_BOOT_PHRASE = "com.iqra.app.BOOT_PHRASE_NOTIFICATION"
+  const val ACTION_PRAYER = "com.iqra.app.PRAYER_NOTIFICATION"
   private const val REQ_USER = 7101
   private const val REQ_FIXED = 7102
   private const val REQ_SCHEDULED = 7103
   private const val REQ_INBOX = 7150
+  private const val REQ_BOOT_PHRASE = 7160
+  private const val REQ_PRAYER = 7170
+  private const val NOTIFICATION_PRAYER = 7270
+  private const val NOTIFICATION_BOOT_PHRASE = 7260
   private const val DAY_MS = 24L * 60 * 60 * 1000
+
+  val defaultBootPhrases = listOf(
+    "تدبّر القرآن… ما تقراش وخلاص",
+    "نيتك تقرأ لربنا، والمكافأة دعم وتحفيز ليك على الاستمرار",
+    "كل حرف بتقراه بصدق له أجر، فخلي قلبك حاضر مع كل آية",
+    "القرآن نور وهداية، اقرأ على مهلك وافهم المعنى",
+    "آية واحدة بتدبر ممكن تغيّر يومك كله",
+    "خلي نيتك رضا ربنا، وكل حاجة تانية تيجي بعده",
+    "اقرأ وكأن الآيات بتكلمك أنت، لأنها فعلًا رسالة ليك",
+    "الاستمرار القليل بصدق أحسن من الكتير من غير حضور قلب",
+    "ربنا بيحب اللي يداوم على كتابه ولو بآيات قليلة كل يوم",
+    "قبل ما تبدأ، جدد نيتك وخلي القراءة لربنا وحده",
+  )
+
+  /** اختيار عشوائي من غير تكرار نفس العبارة ورا بعض. */
+  fun chooseBootPhrase(
+    phrases: List<String>,
+    lastPhrase: String,
+    random: java.util.Random = java.util.Random(),
+  ): String? {
+    val distinct = phrases.map { it.trim() }
+      .filter { it.isNotBlank() }.distinct()
+    if (distinct.isEmpty()) return null
+    val candidates = if (distinct.size > 1) {
+      distinct.filter { it != lastPhrase.trim() }
+    } else {
+      // عبارة واحدة بس: ما نكررهاش ورا بعض ونزعج الناس.
+      return null
+    }
+    return candidates[random.nextInt(candidates.size)]
+  }
+
+  fun bootPhraseIntervalMs(hours: Double): Long {
+    val safe = hours.takeIf { it.isFinite() }?.coerceIn(1.0, 720.0) ?: 6.0
+    return (safe * 60.0 * 60.0 * 1000.0).toLong()
+      .coerceAtLeast(60L * 60 * 1000)
+  }
+
+  /**
+   * مزامنة تحكم الأدمن من إعدادات الخادم. لو التفعيل أو المدة
+   * اتغيروا، الموعد الجاي يتحسب من دلوقتي بالمدة الجديدة، فلا
+   * إشعار فوري مزعج ولا موعد قديم يفضل شغال.
+   */
+  fun syncBootPhraseConfig(
+    context: Context,
+    settings: org.json.JSONObject?,
+  ) {
+    if (settings == null) return
+    val hasEnabled = settings.has("boot_phrase_notifications_enabled") ||
+      settings.has("boot_phrase_notification_enabled")
+    val hasInterval =
+      settings.has("boot_phrase_notification_interval_hours") ||
+        settings.has("boot_phrase_notifications_interval_hours")
+    if (!hasEnabled && !hasInterval) return
+    runCatching {
+      val store = Store(context)
+      val oldEnabled = store.bootPhraseNotificationsEnabled
+      val oldInterval = store.bootPhraseNotificationIntervalHours
+      val enabled = when {
+        settings.has("boot_phrase_notifications_enabled") ->
+          settings.optBoolean("boot_phrase_notifications_enabled", true)
+        settings.has("boot_phrase_notification_enabled") ->
+          settings.optBoolean("boot_phrase_notification_enabled", true)
+        else -> oldEnabled
+      }
+      val interval = when {
+        settings.has("boot_phrase_notification_interval_hours") ->
+          settings.optDouble("boot_phrase_notification_interval_hours", 6.0)
+        settings.has("boot_phrase_notifications_interval_hours") ->
+          settings.optDouble("boot_phrase_notifications_interval_hours", 6.0)
+        else -> oldInterval
+      }.takeIf { it.isFinite() }?.coerceIn(1.0, 720.0) ?: 6.0
+      store.bootPhraseNotificationsEnabled = enabled
+      store.bootPhraseNotificationIntervalHours = interval
+      if (enabled != oldEnabled ||
+        kotlin.math.abs(interval - oldInterval) > 0.000001) {
+        store.bootPhraseNotificationNextMs =
+          System.currentTimeMillis() + bootPhraseIntervalMs(interval)
+      }
+      scheduleBootPhrase(context)
+    }
+  }
+
+  fun scheduleBootPhrase(context: Context, forceNext: Boolean = false) {
+    runCatching {
+      val store = Store(context)
+      val am = context.getSystemService(AlarmManager::class.java)
+      if (store.token == null || !store.bootPhraseNotificationsEnabled ||
+        store.cachedMe?.optBoolean("banned", false) == true) {
+        // تعطيل عبارات التدبر ما يقتلش إشعارات الصلاة أبدًا
+        am?.cancel(pending(context, ACTION_BOOT_PHRASE, REQ_BOOT_PHRASE))
+        return
+      }
+      val now = System.currentTimeMillis()
+      val intervalMs = bootPhraseIntervalMs(
+        store.bootPhraseNotificationIntervalHours)
+      var next = store.bootPhraseNotificationNextMs
+      if (forceNext || next <= now || next > now + intervalMs + 60_000L) {
+        next = now + intervalMs
+        store.bootPhraseNotificationNextMs = next
+      }
+      setAlarm(context, ACTION_BOOT_PHRASE, REQ_BOOT_PHRASE, next)
+    }
+  }
+
+  fun showBootPhrase(context: Context) {
+    runCatching {
+      val store = Store(context)
+      if (store.token == null || !store.bootPhraseNotificationsEnabled ||
+        store.cachedMe?.optBoolean("banned", false) == true) return
+      val config = store.cachedConfig
+      val arr = config?.optJSONArray("boot_phrases")
+        ?: config?.optJSONObject("settings")?.optJSONArray("boot_phrases")
+      val fromServer = if (arr == null) emptyList() else List(arr.length()) {
+        arr.optString(it).trim()
+      }.filter { it.isNotBlank() }
+      val phrase = chooseBootPhrase(
+        fromServer.ifEmpty { defaultBootPhrases },
+        store.lastBootPhraseNotification,
+      ) ?: return
+      // إشعار واحد بنفس الرقم يستبدل القديم، ويعيش ساعة بس.
+      if (Notifier.show(
+          context,
+          "عبارة تدبر من إقرأ",
+          phrase,
+          NOTIFICATION_BOOT_PHRASE,
+          timeoutMs = 60L * 60 * 1000,
+        )) {
+        store.lastBootPhraseNotification = phrase
+      }
+    }
+  }
+
+  /** إشعار صلاة محلي بمواقيت مدينة المستخدم (وردي اليومي). */
+  fun schedulePrayer(context: Context) {
+    runCatching {
+      val store = Store(context)
+      val am = context.getSystemService(AlarmManager::class.java)
+      val cfg = com.iqra.app.data.WirdiConfig.fromJson(
+        store.cachedJson("wirdi_config"))
+        ?: com.iqra.app.data.WirdiConfig()
+      if (store.token == null || !cfg.enabled || !cfg.notificationsEnabled ||
+        store.cachedMe?.optBoolean("banned", false) == true) {
+        am?.cancel(pending(context, ACTION_PRAYER, REQ_PRAYER))
+        return
+      }
+      val loc = store.cachedJson("wirdi_location")
+      val lat = loc?.optDouble("lat", 30.0444) ?: 30.0444
+      val lng = loc?.optDouble("lng", 31.2357) ?: 31.2357
+      val now = System.currentTimeMillis()
+      val today = com.iqra.app.data.PrayerTimes.forDay(lat, lng, now)
+      val prayers = listOf(
+        "الفجر" to today.fajr, "الظهر" to today.dhuhr,
+        "العصر" to today.asr, "المغرب" to today.maghrib,
+        "العشاء" to today.isha,
+      )
+      val next = prayers.firstOrNull { it.second > now }
+      val (name, at) = if (next != null) next else {
+        val tomorrow = com.iqra.app.data.PrayerTimes.forDay(
+          lat, lng, now + DAY_MS)
+        "الفجر" to tomorrow.fajr
+      }
+      val intent = Intent(context, ReminderReceiver::class.java)
+        .setAction(ACTION_PRAYER).putExtra("prayer_name", name)
+      val pi = PendingIntent.getBroadcast(
+        context, REQ_PRAYER, intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+      // إشعار الصلاة في المعاد بالضبط مش قبله
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        am?.canScheduleExactAlarms() == true) {
+        am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+      } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        am?.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+      } else {
+        am?.set(AlarmManager.RTC_WAKEUP, at, pi)
+      }
+    }
+  }
+
+  fun showPrayer(context: Context, name: String) {
+    runCatching {
+      val store = Store(context)
+      // فحص وقت التنفيذ: تعطيل الورد/إشعاراته أو الحظر بعد
+      // الجدولة يمنع الإشعار، مش يوصله رغم التعطيل.
+      val cfg = com.iqra.app.data.WirdiConfig.fromJson(
+        store.cachedJson("wirdi_config"))
+        ?: com.iqra.app.data.WirdiConfig()
+      if (store.token == null || !cfg.enabled ||
+        !cfg.notificationsEnabled ||
+        store.cachedMe?.optBoolean("banned", false) == true) return
+      Notifier.show(
+        context,
+        "حان وقت صلاة $name",
+        "قوم صلّي $name، وعلّم صح في وردك اليومي",
+        NOTIFICATION_PRAYER,
+        timeoutMs = 60L * 60 * 1000,
+      )
+    }
+  }
 
   private fun pending(context: Context, action: String, req: Int): PendingIntent {
     val intent = Intent(context, ReminderReceiver::class.java).setAction(action)
@@ -61,6 +267,8 @@ object Reminder {
         am?.cancel(pending(context, ACTION_USER, REQ_USER))
         am?.cancel(pending(context, ACTION_FIXED, REQ_FIXED))
         am?.cancel(pending(context, ACTION_INBOX, REQ_INBOX))
+        am?.cancel(pending(context, ACTION_BOOT_PHRASE, REQ_BOOT_PHRASE))
+        am?.cancel(pending(context, ACTION_PRAYER, REQ_PRAYER))
         cancelScheduled(context)
         return
       }
@@ -82,7 +290,9 @@ object Reminder {
       var next = anchor + DAY_MS
       while (next <= now) next += DAY_MS
       setAlarm(context, ACTION_FIXED, REQ_FIXED, next)
+      scheduleBootPhrase(context)
       scheduleScheduled(context)
+      schedulePrayer(context)
     }
   }
 
@@ -253,8 +463,10 @@ object Reminder {
       val index = tasks.indexOfFirst { it.id == taskId }
       val task = tasks.getOrNull(index) ?: return
       if (!task.enabled) return
+      // الإشعار المجدول يعيش ساعة واحدة بس وبعدين يختفي لوحده
       Notifier.show(context,
-        task.title.ifBlank { "إقرأ" }, task.body, 7250 + index)
+        task.title.ifBlank { "إقرأ" }, task.body, 7250 + index,
+        timeoutMs = 60L * 60 * 1000)
     }
   }
 
@@ -264,8 +476,10 @@ object Reminder {
       val store = Store(context)
       val token = store.token ?: return
       com.iqra.app.data.Api.token = token
-      com.iqra.app.data.Api.appVersion =
-        store.appVersionName.ifBlank { com.iqra.app.data.Api.appVersion }
+      com.iqra.app.data.Api.appVersion = runCatching {
+        context.packageManager
+          .getPackageInfo(context.packageName, 0).versionName
+      }.getOrNull().orEmpty().ifBlank { "1.0.74" }
       DeviceKey.init(context)
       val items = kotlinx.coroutines.runBlocking {
         com.iqra.app.data.Api.broadcasts()
@@ -279,6 +493,8 @@ object Reminder {
       val deleted = store.deletedBroadcastIds()
       val primed = store.broadcastsPrimed
       items.filter {
+        !com.iqra.app.data.broadcastExpired(it)
+      }.filter {
         val id = it.optString("id")
         id.isNotBlank() && id !in seen && id !in deleted
       }.forEach { b ->
@@ -288,9 +504,13 @@ object Reminder {
           store.markBroadcastSeen(b.optString("id"))
         } else if (Notifier.show(
             context,
-            b.optString("title").ifBlank { "رسالة من إدارة إقرأ" },
-            b.optString("body"),
-            b.optString("id").hashCode())) {
+            com.iqra.app.data.broadcastDisplayTitle(b),
+            com.iqra.app.data.broadcastDisplayBody(b),
+            b.optString("id").hashCode(),
+            timeoutMs = (
+              com.iqra.app.data.broadcastExpiryMillis(b) -
+                System.currentTimeMillis()
+              ).coerceAtLeast(0L))) {
           store.markBroadcastSeen(b.optString("id"))
         }
       }
@@ -313,6 +533,7 @@ object Reminder {
         "كمل قراءتك",
         "واقف عند $where • آية رقم ${fmt(ayah)}، كمل وردك وخد جواهرك",
         7200,
+        timeoutMs = 60L * 60 * 1000,
       )
     }
   }
@@ -346,6 +567,15 @@ class ReminderReceiver : BroadcastReceiver() {
             result.finish()
           }
         }.start()
+      }
+      Reminder.ACTION_BOOT_PHRASE -> {
+        Reminder.showBootPhrase(context)
+        Reminder.scheduleBootPhrase(context, forceNext = true)
+      }
+      Reminder.ACTION_PRAYER -> {
+        Reminder.showPrayer(
+          context, intent.getStringExtra("prayer_name") ?: "الصلاة")
+        Reminder.schedulePrayer(context)
       }
       Intent.ACTION_BOOT_COMPLETED -> Reminder.schedule(context)
     }

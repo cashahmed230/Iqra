@@ -80,6 +80,10 @@ class TilawaController private constructor(private val context: Context) {
 
   @Volatile private var tilawa: Tilawa? = null
   @Volatile private var session: TilawaSession? = null
+  private val ensemble = EnsembleQuranAsr(context)
+  // محرك رقم ٤: مساعد Gemini اختياري بمفتاح المستخدم، فوق
+  // محرك رقم ١ المحلي. ما يشتغلش لوحده أبدًا (GeminiLiveAsr).
+  private val gemini = GeminiLiveAsr(context)
   private var collectJob: Job? = null
   @Volatile private var generation: Int = 0
   private val readyMutex = Mutex()
@@ -96,8 +100,24 @@ class TilawaController private constructor(private val context: Context) {
   @Volatile var fallbackMode: Boolean = activeTier == "asr"
     private set
   val modelChoice: String get() = store.tilawaModelChoice
+  /** 1 الافتراضي بالمساعدين، 2 الكامل لوحده، 3 الأثقل لوحده،
+   *  4 محرك 1 + مساعد Gemini بمفتاح المستخدم. */
+  val engineChoice: Int get() = store.readingEngineChoice
   val engineName: String get() = if (fallbackMode) "asr" else activeTier
   val isReady: Boolean get() = tilawa != null || fallbackMode
+
+  /** مفتاح Gemini بتاع المستخدم محفوظ مشفرًا على الجهاز؟ */
+  val geminiHasKey: Boolean get() = gemini.hasKey
+  val geminiLastError: String get() = gemini.lastError
+
+  /** حفظ مفتاح المستخدم على الجهاز بس؛ ما بيتبعتش لخادمنا. */
+  fun saveGeminiKey(rawKey: String): Boolean = gemini.saveKey(rawKey)
+
+  /** حذف المفتاح من الجهاز والرجوع لمحرك رقم ١ لو كان شغال. */
+  fun clearGeminiKey() {
+    gemini.clearKey()
+    if (engineChoice == 4) store.readingEngineChoice = 1
+  }
 
   @Volatile var fullDownloadProgress: Int = 0
     private set
@@ -265,6 +285,10 @@ class TilawaController private constructor(private val context: Context) {
       "full" -> "lite"
       else -> "asr"
     }
+    // كسر حلقة الإقلاع: تنزيل النموذج لوحده ما يكفيش، لأن
+    // prepareOnce بيختار full من readingEngineChoice==2 فيعيد
+    // نفس الإعداد القاتل كل مرة. الاختيار نفسه يرجع لمحرك 1.
+    store.readingEngineChoice = 1
     store.tilawaModelChoice = downgraded
     activeTier = downgraded
     fallbackMode = downgraded == "asr"
@@ -428,8 +452,9 @@ class TilawaController private constructor(private val context: Context) {
           return@withLock
         }
 
-        var tier = store.tilawaModelChoice
-        if (tier == "asr") {
+        var tier = if (store.readingEngineChoice == 2) "full" else "lite"
+        if (store.tilawaModelChoice == "asr") {
+          store.readingEngineChoice = 1
           activeTier = "asr"
           fallbackMode = true
           prepareProgress = 100
@@ -438,6 +463,7 @@ class TilawaController private constructor(private val context: Context) {
         if (tier == "full" && !ensureFullValid()) {
           tier = "lite"
           store.tilawaModelChoice = "lite"
+          store.readingEngineChoice = 1
         }
         activeTier = tier
 
@@ -451,6 +477,7 @@ class TilawaController private constructor(private val context: Context) {
           activeTier = "asr"
           fallbackMode = true
           store.tilawaModelChoice = "asr"
+          store.readingEngineChoice = 1
           prepareProgress = 100
           return@withLock
         }
@@ -476,12 +503,14 @@ class TilawaController private constructor(private val context: Context) {
               tier = "lite"
               activeTier = "lite"
               store.tilawaModelChoice = "lite"
+              store.readingEngineChoice = 1
               prepareProgress = 45
               continue
             }
             activeTier = "asr"
             fallbackMode = true
             store.tilawaModelChoice = "asr"
+            store.readingEngineChoice = 1
             prepareProgress = 100
             break
           }
@@ -491,8 +520,24 @@ class TilawaController private constructor(private val context: Context) {
   }
 
   /** تبديل النموذج من الإعدادات، بره أي جلسة قراءة. */
+  suspend fun setEngineChoice(choice: Int): Boolean {
+    if (choice !in 1..4) return false
+    // محرك ٤ من غير مفتاح المستخدم ما يشتغلش ولا يبقى اختيار.
+    if (choice == 4 && !gemini.hasKey) return false
+    if (choice == 2 && !withContext(Dispatchers.IO) { ensureFullValid() }) {
+      return false
+    }
+    if (choice == 3 && !EnsembleQuranAsr.fastDownloaded(context)) {
+      return false
+    }
+    store.readingEngineChoice = choice
+    val ok = setModelChoice(if (choice == 2) "full" else "lite")
+    if (!ok) store.readingEngineChoice = 1
+    return ok && engineChoice == choice
+  }
+
   suspend fun setModelChoice(tier: String): Boolean {
-    if (tier !in setOf("lite", "full", "asr")) return false
+    if (tier !in setOf("lite", "full")) return false
     if (tier == "full" && !withContext(Dispatchers.IO) { ensureFullValid() }) {
       return false
     }
@@ -610,7 +655,7 @@ class TilawaController private constructor(private val context: Context) {
   }
 
   suspend fun deleteFullModel() {
-    if (activeTier == "full") setModelChoice("lite")
+    if (engineChoice == 2 || activeTier == "full") setEngineChoice(1)
     withContext(Dispatchers.IO) {
       runCatching { fullModelFile().delete() }
       runCatching { fullPartFile().delete() }
@@ -632,15 +677,39 @@ class TilawaController private constructor(private val context: Context) {
     expectedWords: () -> List<ExpectedWord> = { emptyList() },
   ): Boolean = sessionMutex.withLock {
     stopSession()
+    // قفل المسجل القديم شغال على منفّذ الخلفية؛ فتح AudioRecord
+    // جديد قبل ما القديم يتحرر على أجهزة كتير يدي صمت/أصفار
+    // والمحرك يبان واقف والنقطة برتقالية، والخروج والدخول ما
+    // يحلش لأن السباق نفسه بيتكرر. نستنى القفل يخلص الأول.
+    withContext(Dispatchers.IO) {
+      runCatching {
+        recorderExecutor.submit { }.get(
+          FINISH_DRAIN_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS,
+        )
+      }
+    }
     val gen = generation
     sessionProof = false
     audioFrames = 0
+
+    // محرك ٤ مساعد فوق المحلي بس: من غير مفتاح، أو لو المحلي
+    // نزل لبديل أندرويد، نرجع لمحرك ١ بدل جلسة ناقصة.
+    if (engineChoice == 4 && (!gemini.hasKey || fallbackMode)) {
+      store.readingEngineChoice = 1
+    }
+    // أحداث المحلي تأيّد مرشح Gemini المعلّق قبل ما تعدي
+    // للبوابة؛ حدث Gemini المتحرر بيعدي مباشرة لنفس البوابة.
+    val localOnPosition: (TilawaEvent.Position) -> Unit = { event ->
+      if (engineChoice == 4) gemini.noteLocalPosition(event)
+      onPosition(event)
+    }
 
     if (fallbackMode) {
       return@withLock startAsrSession(gen, expectedWords, onPosition, onError)
     }
 
-    var tier = activeTier
+    var tier = if (engineChoice == 2) "full" else "lite"
+    activeTier = tier
     while (true) {
       try {
         if (tilawa == null) {
@@ -687,7 +756,9 @@ class TilawaController private constructor(private val context: Context) {
               when (event) {
                 is TilawaEvent.Position -> {
                   markSessionProof()
-                  onPosition(event)
+                  // محرك 3 لوحده: مواضع Tilawa ما تعديش،
+                  // FastConformer بس هو اللي يحرّك البوابة.
+                  if (engineChoice != 3) localOnPosition(event)
                 }
                 is TilawaEvent.Checker -> onChecker(event)
                 else -> {}
@@ -704,12 +775,53 @@ class TilawaController private constructor(private val context: Context) {
           stopSession()
           return@withLock false
         }
+        // نموذجا قرآن محليان إضافيان على نفس PCM في الخلفية:
+        // أي واحد يجيب التسلسل صح يعدي على نفس البوابة.
+        if (engineChoice == 3 &&
+          !EnsembleQuranAsr.fastDownloaded(context)) {
+          // محرك 3 مش منزّل/اتمسح: نرجع لمحرك 1 قبل الجلسة
+          // بدل قمع مواضع Tilawa وجلسة صامتة ما تتقدمش.
+          store.readingEngineChoice = 1
+        }
+        if (engineChoice == 1 || engineChoice == 3 ||
+          engineChoice == 4
+        ) {
+          ensemble.start(
+            gen, if (engineChoice == 3) 3 else 1, expectedWords,
+            { muted || System.currentTimeMillis() < muteUntilMs },
+            localOnPosition,
+            onFail = { failedGen, _ ->
+              // فشل محرك 3 معلن: نرجع لمحرك 1 في نفس الجلسة،
+              // فمواضع Tilawa تعدي والمساعدين يشتغلوا، بلا خروج.
+              if (failedGen == generation && engineChoice == 3) {
+                store.readingEngineChoice = 1
+                ensemble.start(
+                  gen, 1, expectedWords,
+                  { muted || System.currentTimeMillis() < muteUntilMs },
+                  localOnPosition,
+                )
+              }
+            },
+          )
+        }
+        // مساعد Gemini فوق محرك ١: فشله صامت والمحلي يكمل،
+        // ومرشحه ما يوصلش البوابة إلا بتأييد محلي (انظر
+        // GeminiTranscriptGate). الصوت بيوصله من نفس دافع
+        // المايك بعد VAD، والكتم بيوقفه زي المحلي بالضبط.
+        if (engineChoice == 4) {
+          gemini.start(
+            gen, expectedWords,
+            { muted || System.currentTimeMillis() < muteUntilMs },
+            onPosition,
+          )
+        }
         return@withLock true
       } catch (e: CancellationException) {
         clearStage()
         throw e
       } catch (e: Throwable) {
         clearStage()
+        gemini.stop()
         runCatching { session?.dispose() }
         session = null
         runCatching { tilawa?.dispose() }
@@ -719,11 +831,13 @@ class TilawaController private constructor(private val context: Context) {
           tier = "lite"
           activeTier = "lite"
           store.tilawaModelChoice = "lite"
+          store.readingEngineChoice = 1
           continue
         }
         activeTier = "asr"
         fallbackMode = true
         store.tilawaModelChoice = "asr"
+        store.readingEngineChoice = 1
         return@withLock startAsrSession(gen, expectedWords, onPosition, onError)
       }
     }
@@ -843,6 +957,10 @@ class TilawaController private constructor(private val context: Context) {
           frame.samples.copyInto(merged, offset)
           offset += frame.samples.size
         }
+        ensemble.accept(merged, batch.any { it.speech }, gen)
+        // نفس الصوت لمساعد Gemini لو محرك ٤ شغال؛ accept بيرجع
+        // فورًا لو مش شغال، ودافع المايك ما يستناش النت أبدًا.
+        gemini.accept(merged, batch.any { it.speech }, gen, actualRate)
         val waitMs = (System.nanoTime() - batch.first().capturedAtNanos) /
           1_000_000L
         if (waitMs > diagQueueWaitMaxMs) diagQueueWaitMaxMs = waitMs
@@ -945,6 +1063,8 @@ class TilawaController private constructor(private val context: Context) {
           shorts,
           read,
           holdGain = decision ==
+            VoiceActivityDetector.Decision.DROP_SILENCE,
+          speechHint = decision !=
             VoiceActivityDetector.Decision.DROP_SILENCE,
         )
         val frame = AudioFrame(
@@ -1282,6 +1402,7 @@ class TilawaController private constructor(private val context: Context) {
   /** كتم التعرف أثناء سماع صوت القارئ، والجلسة تفضل في مكانها. */
   fun pauseListening() {
     muted = true
+    gemini.flush()
     vadNeedsResumeReset = true
     if (asrActive) {
       mainHandler.post { runCatching { asrRecognizer?.cancel() } }
@@ -1309,6 +1430,8 @@ class TilawaController private constructor(private val context: Context) {
   }
 
   fun stopSession() {
+    ensemble.stop()
+    gemini.stop()
     generation++
     collectJob?.cancel()
     collectJob = null
@@ -1355,7 +1478,7 @@ class TilawaController private constructor(private val context: Context) {
   companion object {
     private const val SAMPLE_RATE = 16_000
     private const val FRAME_SAMPLES = 800 // 50ms في الإطار
-    private const val QUEUE_FRAMES = 100 // 5 ثواني صوت كحد أقصى
+    private const val QUEUE_FRAMES = 40 // ثانيتين صوت كحد أقصى، صوت قديم ما يسممش المحرك
     private const val COALESCE_MAX_SAMPLES = 2_400 // 150ms عند التراكم
     private const val RECORDER_BUFFER_BYTES = 64_000 // ثانيتين PCM16
     private const val FINISH_DRAIN_TIMEOUT_MS = 3_000L

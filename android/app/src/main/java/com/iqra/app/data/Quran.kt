@@ -8,6 +8,13 @@ data class Surah(val number: Int, val name: String, val ayahs: List<String>)
 object Quran {
   private var surahs: List<Surah> = emptyList()
   private var tajweed: List<List<String>> = emptyList()
+  // طبقة عرض مطابقة للرسم العثماني في مصحف المدينة حرفيًا
+  // (Tanzil Uthmani 1.1 بعلامات الوقف والسجدة)، بلا تعديلات
+  // وضوح؛ متحاذية خانة خانة مع البوابة، والبوابة والجواهر
+  // على quran.json بلا أي تغيير.
+  private var displayWordsData: List<List<List<String>>> = emptyList()
+  private var displayTajweedData:
+    List<List<List<List<Pair<String, Char?>>>>> = emptyList()
   private var pageInfo: List<List<List<Int>>> = emptyList()
   // كاش تحليل التجويد: التحليل كان يتكرر مع كل كلمة منطوقة فيرسم ببطء
   private val tajweedCache =
@@ -53,6 +60,40 @@ object Quran {
         List(a.length()) { j ->
           val v = a.getJSONArray(j)
           List(v.length()) { v.optInt(it) }
+        }
+      }
+    }
+    runCatching {
+      val dText = context.assets.open("quran-display.json")
+        .bufferedReader(Charsets.UTF_8).use { it.readText() }
+      val dArr = JSONArray(dText)
+      displayWordsData = List(dArr.length()) { i ->
+        val surahArr = dArr.getJSONArray(i)
+        List(surahArr.length()) { j ->
+          val ayahArr = surahArr.getJSONArray(j)
+          List(ayahArr.length()) { ayahArr.optString(it) }
+        }
+      }
+      val dtText = context.assets.open("tajweed-display.json")
+        .bufferedReader(Charsets.UTF_8).use { it.readText() }
+      val dtArr = JSONArray(dtText)
+      displayTajweedData = List(dtArr.length()) { i ->
+        val surahArr = dtArr.getJSONArray(i)
+        List(surahArr.length()) { j ->
+          val ayahArr = surahArr.getJSONArray(j)
+          List(ayahArr.length()) { w ->
+            val wordArr = ayahArr.getJSONArray(w)
+            List(wordArr.length()) { seg ->
+              val pair = wordArr.getJSONArray(seg)
+              // optString على null في JSON ترجع النص "null"، فأول
+              // حرفها 'n' كان يلوّن كل مقطع عادي بلون مد حركتين
+              // الأصفر؛ المقطع بلا حكم لازم يفضل بلا كود فياخد
+              // لون الحبر الأساسي (أسود فاتح / أبيض داكن).
+              val code = if (pair.isNull(1)) null
+              else pair.optString(1).firstOrNull()
+              pair.optString(0) to code
+            }
+          }
         }
       }
     }
@@ -153,10 +194,27 @@ object Quran {
         for (a in 1..count) {
           if (pageInfoOf(s, a)?.first == page) out.add(s to a)
         }
-        if (out.isNotEmpty() && s > surah) break
       }
       out.ifEmpty { listOf(surah to ayah) }
     }
+  }
+
+  private fun gateWordCount(surah: Int, ayah: Int): Int =
+    words(surah, ayah).drop(basmalaOffset(surah, ayah))
+      .count { w -> w.any { it in '\u0621'..'\u064A' || it == '\u0671' } }
+
+  /**
+   * نسبة الآية المكتملة من صفحتها المدينية بكلمات البوابة.
+   * صفحة كاملة لا تتحسب إلا بمجموع نسب آياتها كلها، فنص
+   * صفحة يفضل نص صفحة ولا يقرب لصفحة كاملة.
+   */
+  fun ayahPageFraction(surah: Int, ayah: Int): Double {
+    // بلا بيانات صفحات المدينة لا نخمن صفحة كاملة من آية واحدة.
+    if (pageInfo.isEmpty() || pageInfoOf(surah, ayah) == null) return 0.0
+    val pageAyahs = pageAyahs(surah, ayah)
+    val pageWords = pageAyahs.sumOf { (s, a) -> gateWordCount(s, a) }
+    if (pageWords <= 0) return 0.0
+    return gateWordCount(surah, ayah).toDouble() / pageWords.toDouble()
   }
 
   /** (صفحة، جزء، ربع حزب) للآية في مصحف المدينة */
@@ -172,6 +230,25 @@ object Quran {
   fun ayahCount(surah: Int): Int = surah(surah).ayahs.size
 
   /** كلمات الآية كما تظهر على الشاشة (البسملة ملحقة بأول آية إلا الفاتحة والتوبة) */
+  /** كلمات عرض مصحف المدينة بنفس عدد ومواضع خانات البوابة. */
+  fun displayWords(surah: Int, ayah: Int): List<String> {
+    val shown = displayWordsData.getOrNull(surah - 1)?.getOrNull(ayah - 1)
+    val gate = words(surah, ayah)
+    val words = if (shown != null && shown.size == gate.size) shown else gate
+    // علامة الوقف الجائز الصغيرة ۚ موجودة في المصحف المطبوع،
+    // فتظهر في كل مواضعها زي ما هي.
+    return words
+  }
+
+  /** ألوان التجويد متحاذية على حروف عرض المصحف نفسه. */
+  fun displayTajweedWords(
+    surah: Int,
+    ayah: Int,
+  ): List<List<Pair<String, Char?>>> {
+    val shown = displayTajweedData.getOrNull(surah - 1)?.getOrNull(ayah - 1)
+    return if (!shown.isNullOrEmpty()) shown else emptyList()
+  }
+
   fun words(surah: Int, ayah: Int): List<String> =
     wordsCache.getOrPut(surah * 1000 + ayah) {
       ayahText(surah, ayah).split(Regex("\\s+")).filter { it.isNotBlank() }
@@ -214,6 +291,7 @@ data class Reciter(
   val mirror: String? = null,
   val islamic: String? = null,
   val quranProject: Int? = null,
+  val surahIslamic: String? = null,
 )
 
 val RECITERS = listOf(
@@ -243,6 +321,12 @@ val RECITERS = listOf(
     mirror = "Shuraym", islamic = "ar.saoodshuraym"),
   Reciter("Muhammad_Ayyoub_128kbps", "محمد أيوب", "ayyoub"),
   Reciter("Fares_Abbad_64kbps", "فارس عباد", "fares"),
+  Reciter("ahmed_ibn_ali_al_ajamy_128kbps", "أحمد العجمي", "ajamy",
+    islamic = "ar.ahmedajamy"),
+  // خالد الجليل متاح سورة-بسورة فقط في Islamic Network، لا آية-بآية؛
+  // المشغل يبث السورة ويقفز تناسبيًا لموضع الآية ويوقف عند آخرها.
+  Reciter("ar.khalidaljalil", "خالد الجليل", "khalidaljalil",
+    surahIslamic = "ar.khalidaljalil"),
 )
 
 fun reciterName(folder: String): String =

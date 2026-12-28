@@ -15,6 +15,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -42,6 +43,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Notifications
@@ -67,6 +69,7 @@ import com.iqra.app.ui.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -97,6 +100,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalConfiguration
@@ -110,6 +115,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.iqra.app.data.Api
+import com.iqra.app.data.ApiException
 import com.iqra.app.data.DeviceProfile
 import com.iqra.app.data.PerfTier
 import com.iqra.app.ui.AccountScreen
@@ -117,12 +123,16 @@ import com.iqra.app.ui.FixedAdBanner
 import com.iqra.app.ui.VideoAdGate
 import com.iqra.app.ui.VideoAdOverlay
 import com.iqra.app.ui.AdminScreen
+import com.iqra.app.ui.ChildLock
 import com.iqra.app.ui.BroadcastsScreen
+import com.iqra.app.ui.DailyTasksScreen
+import com.iqra.app.ui.WirdiScreen
 import com.iqra.app.ui.FlyingGems
 import com.iqra.app.ui.GemCounter
 import com.iqra.app.ui.IqraTheme
 import com.iqra.app.ui.TouchSparkleOverlay
 import com.iqra.app.ui.LeaderboardScreen
+import com.iqra.app.ui.MemorizationScreen
 import com.iqra.app.ui.LevelBadge
 import com.iqra.app.ui.PageBackground
 import com.iqra.app.ui.ReadingScreen
@@ -136,6 +146,8 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    // عشان أمر قفل/فتح من الأدمن يوصل للشاشة الحالية فورًا
+    ChildLock.registerActivity(this)
     // شريط حالة أسود فعليًا كما طلب أحمد، بأيقونات فاتحة واضحة.
     // لا edge-to-edge هنا: كان بيخلي خلفية الصفحة الفاتحة تترسم ورا
     // الشريط الشفاف فتختفي الساعة والبطارية البيضاء عليها.
@@ -193,6 +205,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onStart() {
     super.onStart()
+    ChildLock.registerActivity(this)
     if (::state.isInitialized) runCatching { state.onForeground() }
   }
 
@@ -264,6 +277,8 @@ fun IqraRoot(state: AppState) {
       when {
         !appIntegrityOk() -> TamperedScreen()
         state.updateRequired -> UpdateRequiredScreen()
+        // المحظور يشوف شاشة الحظر أول ما يفتح، قبل أي خانة أو إعلان.
+        state.banGate || state.me?.banned == true -> BannedScreen(state)
         // تسجيل الدخول الأول قبل شريط التحميل (أحمد 1.0.32)
         !state.loggedIn && state.netChecked && !state.isOnline -> NoInternetScreen(state)
         state.adBlocked -> AdBlockScreen(state)
@@ -274,7 +289,6 @@ fun IqraRoot(state: AppState) {
         state.bootLoading || !state.netChecked -> BootLoadingScreen(state)
         !state.isOnline -> NoInternetScreen(state)
         state.adBlocked -> AdBlockScreen(state)
-        state.me?.banned == true -> BannedScreen(state)
         else -> MainScaffold(state)
       }
       FlyingGems(state.gemBurst, Modifier.fillMaxSize())
@@ -517,20 +531,100 @@ fun NotificationGate(state: AppState) {
 
 @Composable
 fun BannedScreen(state: AppState) {
-  Column(
-    Modifier.fillMaxSize().padding(28.dp),
-    horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.Center,
-  ) {
-    Icon(Icons.Rounded.Block, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(64.dp))
-    Spacer(Modifier.height(14.dp))
-    Text("حسابك موقوف", style = MaterialTheme.typography.headlineMedium)
-    Spacer(Modifier.height(8.dp))
-    Text("الإدارة وقفت حسابك. لو شايف إن ده غلط، تواصل مع الإدارة.",
-      textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Spacer(Modifier.height(20.dp))
-    OutlinedButton(onClick = { state.logout() }, shape = RoundedCornerShape(14.dp)) {
-      Text("تسجيل الخروج")
+  val context = LocalContext.current
+  val reason = state.me?.banReason.orEmpty().trim()
+  Box(Modifier.fillMaxSize()) {
+    Column(
+      Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        .padding(horizontal = 28.dp, vertical = 28.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.Center,
+    ) {
+      Icon(
+        Icons.Rounded.Block,
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.error,
+        modifier = Modifier.size(72.dp),
+      )
+      Spacer(Modifier.height(16.dp))
+      Text(
+        "أنت محظور",
+        style = MaterialTheme.typography.headlineMedium,
+        fontWeight = FontWeight.ExtraBold,
+        textAlign = TextAlign.Center,
+      )
+      if (reason.isNotBlank()) {
+        Spacer(Modifier.height(16.dp))
+        Box(
+          Modifier.fillMaxWidth().widthIn(max = 560.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.10f))
+            .border(
+              1.dp,
+              MaterialTheme.colorScheme.error.copy(alpha = 0.35f),
+              RoundedCornerShape(18.dp),
+            )
+            .padding(horizontal = 18.dp, vertical = 14.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            reason,
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontSize = 17.sp,
+            lineHeight = 27.sp,
+          )
+        }
+      }
+      Spacer(Modifier.height(16.dp))
+      Text(
+        "لو عايز تعرف السبب أو تطلب فك الحظر، كلّم أحمد على واتساب من الأيقونة اللي تحت شمال.",
+        textAlign = TextAlign.Center,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontSize = 16.sp,
+        lineHeight = 26.sp,
+        modifier = Modifier.widthIn(max = 560.dp),
+      )
+      Spacer(Modifier.height(22.dp))
+      OutlinedButton(
+        onClick = { state.logout() },
+        shape = RoundedCornerShape(14.dp),
+      ) {
+        Text("تسجيل الخروج")
+      }
+      Spacer(Modifier.height(76.dp))
+    }
+    // واتساب تحت شمال فعلي مهما كانت لغة الواجهة (طلب أحمد).
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+      Box(
+        Modifier.fillMaxSize().padding(start = 20.dp, bottom = 24.dp),
+        contentAlignment = Alignment.BottomStart,
+      ) {
+        Box(
+          Modifier.size(60.dp).clip(CircleShape)
+            .background(Color(0xFF25D366))
+            .border(2.dp, Color.White.copy(alpha = 0.40f), CircleShape)
+            .clickable(role = Role.Button) {
+              val message = Uri.encode(
+                "السلام عليكم يا أحمد، أنا محظور في تطبيق إقرأ وعايز أعرف السبب وأطلب فك الحظر.")
+              runCatching {
+                context.startActivity(
+                  Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse(
+                      "https://wa.me/${state.supportWhatsappIntl}?text=$message"),
+                  ))
+              }
+            },
+          contentAlignment = Alignment.Center,
+        ) {
+          Image(
+            painter = painterResource(R.drawable.whatsapp_white),
+            contentDescription = "التواصل مع أحمد على واتساب لفك الحظر",
+            modifier = Modifier.size(34.dp),
+          )
+        }
+      }
     }
   }
 }
@@ -551,7 +645,32 @@ fun UpdateRequiredScreen() {
     Text("جواهرك وبياناتك محفوظة زي ما هي، حدّث وكمل من مكانك",
       fontSize = 16.sp, textAlign = TextAlign.Center,
       color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Spacer(Modifier.height(28.dp))
+    Spacer(Modifier.height(18.dp))
+    Card(
+      Modifier.fillMaxWidth().widthIn(max = 560.dp),
+      shape = RoundedCornerShape(18.dp),
+      colors = CardDefaults.cardColors(
+        containerColor = Color(0xFFFFF3CD),
+        contentColor = Color(0xFF5C4300),
+      ),
+      border = BorderStroke(2.dp, Color(0xFFE0A800)),
+    ) {
+      Column(
+        Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+      ) {
+        Text("⚠ ملحوظة مهمة", fontSize = 19.sp,
+          fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
+        Text("برجاء حذف التطبيق قبل تثبيت النسخة الجديدة",
+          fontSize = 18.sp, fontWeight = FontWeight.ExtraBold,
+          textAlign = TextAlign.Center, lineHeight = 27.sp)
+        Spacer(Modifier.height(6.dp))
+        Text("رصيدك وموضع قراءتك وكل بياناتك محفوظة، وبعد تثبيت النسخة الجديدة هتكمل من مكانك.",
+          fontSize = 15.sp, textAlign = TextAlign.Center, lineHeight = 23.sp)
+      }
+    }
+    Spacer(Modifier.height(24.dp))
     Button(onClick = {
       context.startActivity(Intent(Intent.ACTION_VIEW,
         Uri.parse("https://your-server.example.com/")))
@@ -581,6 +700,28 @@ fun AuthScreen(state: AppState) {
   var authError by remember { mutableStateOf("") }
   // تجهيز منتقي حسابات جوجل بدري في الخلفية عشان الضغطة تفتح طلقة
   LaunchedEffect(Unit) { GoogleSignIn.prepare(context) }
+  // بديل الدخول القديم لو مزوّد Credential Manager مش متاح على الجهاز
+  // (خدمات بلاي مش موجودة/متعطلة/قديمة — خطأ no provider dependencies)
+  val legacyLauncher = rememberLauncherForActivityResult(
+    ActivityResultContracts.StartActivityForResult()) { result ->
+    scope.launch {
+      try {
+        val idToken = GoogleSignIn.legacyIdToken(result.data)
+        val res = Api.googleLogin(idToken, state.store.deviceId,
+          runCatching { DeviceKey.publicKeyBase64() }.getOrDefault(""))
+        val user = res.optJSONObject("user")
+        state.afterAuth(res, user?.optString("username") ?: "")
+      } catch (e: ApiException) {
+        if (!state.handleBannedException(e)) {
+          authError = e.message?.takeIf { m -> m.any { it in '؀'..'ۿ' } }
+            ?: "معرفناش ندخلك بجوجل، حاول تاني"
+        }
+      } catch (e: Exception) {
+        authError = e.message?.takeIf { m -> m.any { it in '؀'..'ۿ' } }
+          ?: "معرفناش ندخلك بجوجل، حاول تاني"
+      } finally { busy = false }
+    }
+  }
   Box(Modifier.fillMaxSize()) {
   Column(
     Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -618,12 +759,30 @@ fun AuthScreen(state: AppState) {
             scope.launch {
               try {
                 val idToken = GoogleSignIn.signIn(context)
-                val res = Api.googleLogin(idToken, state.store.deviceId)
+                val res = Api.googleLogin(idToken, state.store.deviceId,
+          runCatching { DeviceKey.publicKeyBase64() }.getOrDefault(""))
                 val user = res.optJSONObject("user")
                 state.afterAuth(res, user?.optString("username") ?: "")
+                busy = false
+              } catch (e: GoogleSignIn.ProviderUnavailableException) {
+                // جرّب بديل الدخول القديم على طول؛ busy يفضل شغال لحد نتيجته
+                runCatching { legacyLauncher.launch(GoogleSignIn.legacySignInIntent(context)) }
+                  .onFailure {
+                    authError = e.message ?: "معرفناش ندخلك بجوجل، حاول تاني"
+                    busy = false
+                  }
+              } catch (e: ApiException) {
+                if (!state.handleBannedException(e)) {
+                  // ما نعرضش أي رسالة إنجليزية قدام الناس أبدًا
+                  authError = e.message?.takeIf { m -> m.any { it in '؀'..'ۿ' } }
+                    ?: "معرفناش ندخلك بجوجل، حاول تاني"
+                }
+                busy = false
               } catch (e: Exception) {
-                authError = e.message ?: "معرفناش ندخلك بجوجل، حاول تاني"
-              } finally { busy = false }
+                authError = e.message?.takeIf { m -> m.any { it in '؀'..'ۿ' } }
+                  ?: "معرفناش ندخلك بجوجل، حاول تاني"
+                busy = false
+              }
             }
           },
           enabled = !busy,
@@ -639,7 +798,7 @@ fun AuthScreen(state: AppState) {
           GoogleGLogo(Modifier.size(22.dp))
           Spacer(Modifier.width(12.dp))
           Text(
-            if (busy) "لحظة واحدة…"
+            if (busy) "بنسجل دخولك، استنى لحظة…"
             else if (state.language == "en") "Continue with Google"
             else "المتابعة مع Google",
             fontWeight = FontWeight.Medium, fontSize = 17.sp,
@@ -790,15 +949,17 @@ fun MainScaffold(state: AppState) {
     lastScreen = state.screen
     val suppressAd = state.suppressNextVideoAd
     if (navigated) state.suppressNextVideoAd = false
-    if (navigated && !suppressAd && state.screen != Screen.BROADCASTS && state.tourStep < 0 && !state.readingActive &&
+    if (navigated && !suppressAd && state.screen != Screen.BROADCASTS && state.screen != Screen.MEMORIZATION && state.tourStep < 0 && !state.readingActive && !state.memorizationActive &&
       state.featureEnabled("ads_enabled") &&
       VideoAdGate.due(adContext, me?.username ?: "")) {
       VideoAdGate.markShown(adContext, me?.username ?: "")
       showVideoAd = true
     }
   }
-  LaunchedEffect(state.readingActive) {
-    if (state.readingActive) showVideoAd = false
+  LaunchedEffect(state.readingActive, state.memorizationActive) {
+    if (state.readingActive || state.memorizationActive) {
+      showVideoAd = false
+    }
   }
   // البنر يختفي بصريًا فور ضغطة المايك، لكن تدمير WebView
   // يتأجل لحد ما جلسة المحرك تستقر. تدميره في نفس لحظة
@@ -813,8 +974,11 @@ fun MainScaffold(state: AppState) {
       bannerMounted = true
     }
   }
-  // البنر والتنقل يختفوا وقت جلسة القراءة ويرجعوا فورًا بعدها
-  val showBottomBar = !state.readingActive
+  // البنر والتنقل يختفوا وقت جلسة القراءة ويرجعوا فورًا بعدها.
+  // وقت القفل أزرار التنقل تفضل موجودة عادي (أحمد 2026-12-28):
+  // القفل بيمنع الخروج من البرنامج بس، والتحكم في البرنامج كله
+  // براحته، فالقفل ما يخفيش التنقل ولا يثبّت شاشة القراءة.
+  val showBottomBar = !state.readingActive && !state.memorizationActive
   // بالعرض في القراءة (أحمد 1.0.60): شريط علوي مضغوط بنفس
   // الجواهر والليفل والجرس، والبنر يختفي بالعرض في القراءة
   // بس عشان سطور المصحف تاخد الارتفاع القصير والأيقونات تحت
@@ -823,9 +987,19 @@ fun MainScaffold(state: AppState) {
     LocalConfiguration.current.orientation ==
       Configuration.ORIENTATION_LANDSCAPE &&
       LocalConfiguration.current.screenHeightDp < 560 &&
-      state.screen == Screen.READING
+      (state.screen == Screen.READING ||
+        state.screen == Screen.MEMORIZATION)
   // المستخدم الجديد يدخل على الخانات نفسها بجولة شرح (أحمد 1.0.45)
+  val childLockContext = LocalContext.current
   LaunchedEffect(Unit) {
+    ChildLock.load(childLockContext)
+    ChildLock.syncPending(childLockContext)
+    // لو البرنامج اتفتح والقفل لسه مفعّل، نرجّع تثبيت الشاشة
+    // بس من غير ما نفرض شاشة القراءة: التنقل شغال عادي وقت
+    // القفل والتحكم في البرنامج كله براحته (أحمد 2026-12-28).
+    if (ChildLock.locked) {
+      ChildLock.lock(childLockContext)
+    }
     if (!state.onboardingSeen && state.tourStep < 0) state.startTour()
   }
   // زر الرجوع (أحمد 1.0.62): جوه الجولة يلغيها، والإعلان يقفله،
@@ -833,12 +1007,16 @@ fun MainScaffold(state: AppState) {
   // هيخرج من البرنامج خالص — ومنه أثناء جلسة قراءة — يظهر تأكيد
   // خروج الأول فما يخرجش بالغلط. الحوارات والقوائم الداخلية
   // بتقفل نفسها بالرجوع قبل ما يوصل هنا.
-  BackHandler {
+  BackHandler(enabled = state.screen != Screen.MEMORIZATION) {
     when {
       showExitConfirm -> showExitConfirm = false
       state.tourStep >= 0 -> state.cancelTour()
       showVideoAd -> showVideoAd = false
+      // الرجوع جوه البرنامج شغال عادي حتى وقت القفل، والقفل
+      // بيمنع الخروج بس: الرجوع اللي هيخرج من البرنامج خالص
+      // يقف وقت القفل، وفك القفل بالباسورد (أحمد 2026-12-28).
       state.screen != Screen.READING -> state.screen = Screen.READING
+      ChildLock.locked -> Unit
       else -> showExitConfirm = true
     }
   }
@@ -846,7 +1024,9 @@ fun MainScaffold(state: AppState) {
     containerColor = Color.Transparent,
     topBar = {
       Column {
-      Row(
+      if (state.screen == Screen.MEMORIZATION) {
+        MemorizationTopBar(state, compact = landscapeReading)
+      } else Row(
         Modifier.fillMaxWidth().padding(
           horizontal = 14.dp,
           vertical = if (landscapeReading) 2.dp else 10.dp,
@@ -860,7 +1040,7 @@ fun MainScaffold(state: AppState) {
         GemCounter(
           me?.gems ?: 0,
           Modifier.clickable(enabled = !state.readingActive) {
-            state.accountTab = 1
+            state.accountTab = 3
             state.screen = Screen.ACCOUNT
           },
         )
@@ -895,7 +1075,7 @@ fun MainScaffold(state: AppState) {
             }
           }
           Spacer(Modifier.width(4.dp))
-          LevelBadge(me?.totalGems ?: 0, state.levelGems, serverLevel = me?.level)
+          LevelBadge(me?.effectiveReadingXpGems ?: 0, state.levelGems, serverLevel = me?.level)
         }
       }
       }
@@ -905,16 +1085,16 @@ fun MainScaffold(state: AppState) {
         if (bannerMounted) {
           FixedAdBanner(
             visible = state.featureEnabled("ads_enabled") &&
-              !state.readingActive && !landscapeReading,
+              !state.readingActive && !state.memorizationActive && !landscapeReading,
             refreshKey = state.screen.name,
           )
         }
-        if (showBottomBar && !state.readingActive) {
+        if (showBottomBar) {
         NavigationBar(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)) {
           NavigationBarItem(
-            selected = state.screen == Screen.READING,
+            selected = state.screen == Screen.READING || state.screen == Screen.TASKS || state.screen == Screen.WIRDI,
             onClick = { state.screen = Screen.READING },
-            icon = { NavIcon(Icons.Rounded.MenuBook, state.screen == Screen.READING) },
+            icon = { NavIcon(Icons.Rounded.MenuBook, state.screen == Screen.READING || state.screen == Screen.TASKS || state.screen == Screen.WIRDI) },
             label = { Text("إقرأ") },
           )
           NavigationBarItem(
@@ -923,32 +1103,77 @@ fun MainScaffold(state: AppState) {
             icon = { NavIcon(Icons.Rounded.Person, state.screen == Screen.ACCOUNT) },
             label = { Text("حسابي") },
           )
+          if (state.memorizationConfig.enabled) {
+            NavigationBarItem(
+              selected = state.screen == Screen.MEMORIZATION,
+              onClick = { state.screen = Screen.MEMORIZATION },
+              icon = {
+                BadgedBox(badge = {
+                  // الابن: شارة حمرا بعدد مهامه. الأب: شارة
+                  // خضرا بعدد المهام الجارية اللي بعتها.
+                  // كل واحدة تتشال لوحدها لما تخلص أو مفيش.
+                  val childTaskCount =
+                    me?.incomingEncouragements?.size ?: 0
+                  val fatherTaskCount =
+                    me?.outgoingEncouragements?.size ?: 0
+                  Row {
+                    if (childTaskCount > 0) {
+                      Badge(
+                        containerColor = Color(0xFFDC2626),
+                        contentColor = Color.White,
+                      ) { Text(childTaskCount.toString()) }
+                    }
+                    if (fatherTaskCount > 0) {
+                      Badge(
+                        containerColor = Color(0xFF16A34A),
+                        contentColor = Color.White,
+                      ) { Text(fatherTaskCount.toString()) }
+                    }
+                  }
+                }) {
+                  NavIcon(
+                    Icons.Rounded.AutoStories,
+                    state.screen == Screen.MEMORIZATION,
+                  )
+                }
+              },
+              label = {
+                Text(
+                  "حفظ ومراجعة",
+                  fontSize = 10.sp,
+                  maxLines = 1,
+                  softWrap = false,
+                )
+              },
+            )
+          }
           NavigationBarItem(
             selected = state.screen == Screen.LEADERBOARD,
             onClick = { state.screen = Screen.LEADERBOARD },
             icon = { NavIcon(Icons.Rounded.EmojiEvents, state.screen == Screen.LEADERBOARD) },
             label = { Text("الترتيب") },
           )
-          if (me?.canAdmin == true) {
-            NavigationBarItem(
-              selected = state.screen == Screen.ADMIN,
-              onClick = { state.screen = Screen.ADMIN },
-              icon = {
-                BadgedBox(badge = {
-                  if (state.adminPendingWithdrawals > 0) {
-                    Badge(containerColor = Color(0xFFC2410C), contentColor = Color.White) { Text(state.adminPendingWithdrawals.toString()) }
-                  }
-                }) {
-                  NavIcon(Icons.Rounded.AdminPanelSettings, state.screen == Screen.ADMIN)
-                }
-              },
-              label = { Text("الأدمن") },
-            )
-          }
           NavigationBarItem(
-            selected = state.screen == Screen.SETTINGS,
+            selected = state.screen == Screen.SETTINGS ||
+              state.screen == Screen.ADMIN,
             onClick = { state.screen = Screen.SETTINGS },
-            icon = { NavIcon(Icons.Rounded.Settings, state.screen == Screen.SETTINGS) },
+            icon = {
+              BadgedBox(badge = {
+                if (me?.canAdmin == true &&
+                    state.adminPendingWithdrawals > 0) {
+                  Badge(
+                    containerColor = Color(0xFFC2410C),
+                    contentColor = Color.White,
+                  ) { Text(state.adminPendingWithdrawals.toString()) }
+                }
+              }) {
+                NavIcon(
+                  Icons.Rounded.Settings,
+                  state.screen == Screen.SETTINGS ||
+                    state.screen == Screen.ADMIN,
+                )
+              }
+            },
             label = { Text("الإعدادات") },
           )
         }
@@ -962,7 +1187,10 @@ fun MainScaffold(state: AppState) {
         ScreenEnter {
       when (state.screen) {
         Screen.READING -> ReadingScreen(state)
+        Screen.TASKS -> DailyTasksScreen(state)
+        Screen.WIRDI -> WirdiScreen(state)
         Screen.ACCOUNT -> AccountScreen(state)
+        Screen.MEMORIZATION -> MemorizationScreen(state)
         Screen.LEADERBOARD -> LeaderboardScreen(state)
         Screen.BROADCASTS -> BroadcastsScreen(state)
         Screen.SETTINGS -> SettingsScreen(state)
@@ -1029,7 +1257,7 @@ fun MainScaffold(state: AppState) {
     )
   }
   if (state.tourStep >= 0) TourOverlay(state)
-  if (showVideoAd && state.tourStep < 0 && !state.readingActive) {
+  if (showVideoAd && state.tourStep < 0 && !state.readingActive && !state.memorizationActive) {
     VideoAdOverlay(onClose = { showVideoAd = false })
   }
 }
@@ -1044,16 +1272,18 @@ fun MainScaffold(state: AppState) {
 private fun TourOverlay(state: AppState) {
   val steps = listOf(
     Triple("خانة إقرأ — هنا هتقرأ", Icons.Rounded.MenuBook,
-      "دي صفحة مصحف حقيقية بتجويد ملوّن، والقراءة بالترتيب من الفاتحة للناس وبعدين ختمة جديدة.\n" +
+      "دي صفحة مصحف حقيقية، والقراءة بالترتيب من الفاتحة للناس وبعدين ختمة جديدة.\n" +
       "🎙️ رسمة المايك الحمرا: دوس عليها واقرأ بصوتك كلمة كلمة بالترتيب، اللي قلته هيبهت واللي لسه هتقوله ظاهر واضح، وكل حرف صح بجوهرة بتتضاف أول ما الآية تكمل.\n" +
       "🔊 الزرار الأخضر اللي جنب المايك: لسماع الشيخ، بيبدأ من قبل الكلمة اللي واقف عندها ويكمل لآخر الآية، وتقدر توقفه بإيدك وتقرأ أنت."),
     Triple("خانة حسابي — جواهرك وفلوسك", Icons.Rounded.Person,
       "صورتك فوق: دوس على الكاميرا وغيّرها بأي صورة في أي وقت. واسمك دوس عليه وغيّره براحتك.\n" +
-      "تحت الصورة جواهرك = فلوسك على طول، وكل ما تقرأ الليفل بتاعك يعلى.\n" +
-      "ومن هنا تسحب على فودافون كاش لما توصل للحد الأدنى، وتشوف إثباتات السحب، وبريدك والـID بتوعك بيتنسخوا بالضغط عليهم."),
+      "تحت الصورة جواهرك = فلوسك على طول، وهتشوف إجمالي سحبك وإجمالي تبرعك للبرنامج.\n" +
+      "من «تبرع» تقدر تتبرع للبرنامج أو لشخص بشرط يقرأ عدد صفحات في مدة تختارها، ومن «شحن» تشوف أسعار شحن الجواهر وتتواصل مع الدعم واتساب.\n" +
+      "ومن «سحب» تسحب على فودافون كاش لما توصل للحد الأدنى، وتشوف إثبات سحب، وبريدك والـID بتوعك بيتنسخوا بالضغط عليهم."),
     Triple("خانة الترتيب — مين بيقرأ أكتر", Icons.Rounded.EmojiEvents,
       "هنا أعلى 50 قارئ، وتقدر تشوف الترتيب اليومي والأسبوعي والشهري.\n" +
       "الأول والتاني والتالت على منصة ذهبي وفضي وبرونزي، وكل واحد بإطار فخم حوالين صورته.\n" +
+      "وفي مكافآت جواهر للأول والتاني والتالت في ترتيب اليوم والأسبوع والشهر، وهتشوف «الوقت المتبقي» و«مكافأة = الرقم» جنب الفائزين.\n" +
       "الترتيب بيتحدث لحظيًا أول ما تكسب جواهر، وصف «أنت» بيوريك ترتيبك وجمعت كام."),
     Triple("خانة الإعدادات — ظبطها على ذوقك", Icons.Rounded.Settings,
       "من هنا الوضع الداكن، وداكن للمصحف بس، وتذكير الورد، واللغة عربي أو إنجليزي.\n" +
@@ -1124,7 +1354,129 @@ private fun TourOverlay(state: AppState) {
   }
 }
 
-/** أيقونة تنقل سفلي تتفاعل: تكبر بنطّة ناعمة لما تبقى مختارة */
+/**
+ * شريط الحفظ والمراجعة العلوي: تفاحة يمين، تقدم أحمر/برتقالي
+ * يمتلئ من اليمين للشمال وجواه النسبة، وبطيخة شمال بعدد
+ * المرات المتبقية. عدّاد الجواهر والليفل ما يظهروش هنا خالص.
+ */
+@Composable
+private fun MemorizationTopBar(state: AppState, compact: Boolean) {
+  val percent = state.memorizationProgressPercent.coerceIn(0, 100)
+  val remaining = state.memorizationRemainingRepetitions.coerceAtLeast(0)
+  val appleScale = remember { Animatable(1f) }
+  val watermelonScale = remember { Animatable(1f) }
+  LaunchedEffect(state.memorizationApplePulse) {
+    if (state.memorizationApplePulse == 0) return@LaunchedEffect
+    appleScale.snapTo(0.82f)
+    appleScale.animateTo(1.42f, tween(150))
+    appleScale.animateTo(1f, tween(240))
+  }
+  LaunchedEffect(state.memorizationWatermelonPulse) {
+    if (state.memorizationWatermelonPulse == 0) return@LaunchedEffect
+    watermelonScale.snapTo(0.88f)
+    watermelonScale.animateTo(1.28f, tween(170))
+    watermelonScale.animateTo(1f, tween(280))
+  }
+  Row(
+    Modifier.fillMaxWidth().padding(
+      horizontal = 14.dp,
+      vertical = if (compact) 2.dp else 10.dp,
+    ),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(
+      "🍎",
+      fontSize = if (compact) 28.sp else 34.sp,
+      modifier = Modifier.scale(appleScale.value)
+        .onGloballyPositioned { coords ->
+          val center = coords.positionInRoot() + Offset(
+            coords.size.width / 2f, coords.size.height / 2f,
+          )
+          val old = state.memorizationAppleIconCenterInRoot
+          if (old == null ||
+            kotlin.math.abs(old.x - center.x) > 0.5f ||
+            kotlin.math.abs(old.y - center.y) > 0.5f
+          ) {
+            state.memorizationAppleIconCenterInRoot = center
+          }
+        },
+    )
+    Spacer(Modifier.width(8.dp))
+    Box(
+      Modifier.weight(1f).height(if (compact) 30.dp else 36.dp)
+        .clip(RoundedCornerShape(999.dp))
+        .background(MaterialTheme.colorScheme.surfaceVariant)
+        .border(
+          1.5.dp,
+          Color(0xFFC9A227).copy(alpha = 0.85f),
+          RoundedCornerShape(999.dp),
+        ),
+      contentAlignment = Alignment.Center,
+    ) {
+      if (percent > 0) {
+        Box(
+          Modifier.align(Alignment.CenterStart)
+            .fillMaxWidth(percent / 100f)
+            .height(if (compact) 30.dp else 36.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(
+              Brush.horizontalGradient(
+                listOf(Color(0xFFDC2626), Color(0xFFF97316))
+              )
+            )
+        )
+      }
+      Text(
+        "$percent٪",
+        fontSize = 16.sp,
+        fontWeight = FontWeight.ExtraBold,
+        color = if (percent >= 45) Color.White
+          else MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+      )
+    }
+    Spacer(Modifier.width(8.dp))
+    Row(
+      Modifier.scale(watermelonScale.value)
+        .clip(RoundedCornerShape(999.dp))
+        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f))
+        .border(
+          1.5.dp,
+          Color(0xFF16A34A).copy(alpha = 0.75f),
+          RoundedCornerShape(999.dp),
+        )
+        .padding(horizontal = 8.dp, vertical = 3.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        "🍉",
+        fontSize = if (compact) 24.sp else 29.sp,
+        modifier = Modifier.onGloballyPositioned { coords ->
+          val center = coords.positionInRoot() + Offset(
+            coords.size.width / 2f, coords.size.height / 2f,
+          )
+          val old = state.memorizationWatermelonIconCenterInRoot
+          if (old == null ||
+            kotlin.math.abs(old.x - center.x) > 0.5f ||
+            kotlin.math.abs(old.y - center.y) > 0.5f
+          ) {
+            state.memorizationWatermelonIconCenterInRoot = center
+          }
+        },
+      )
+      Spacer(Modifier.width(3.dp))
+      Text(
+        remaining.toString(),
+        fontSize = 16.sp,
+        fontWeight = FontWeight.ExtraBold,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 1,
+      )
+    }
+  }
+}
+
+/** أيقونة تنقل سفلي ثابتة. */
 @Composable
 private fun NavIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean) {
   // 1.0.70: أيقونة التنقل ثابتة بلا نطة أو تكبير متحرك.

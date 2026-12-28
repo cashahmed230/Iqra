@@ -4,8 +4,14 @@ package com.iqra.app.audio
  * بوابة قراءة صارمة فوق أحداث Tilawa.
  *
  * دلالات Tilawa 2.5.1 كما في المحرك المدمج داخل الـAAR:
- * - Position.state == "locked" فقط يعني أن المحرك ملتقط موضعًا؛
- *   acquiring/ambiguous/lost لا تصلح دليل تقدم.
+ * - Position.state == "locked" هو الالتقاط الكامل. لكن المحرك قد
+ *   يحتاج كلمات لاحقة ليعلن lock، فالكلمة الحالية وحدها قد تظهر
+ *   acquiring/ambiguous ولا تتحسب. لذلك توجد طبقة سياق ديناميكية
+ *   ضيقة: مرشح غير locked لا يتقدم إلا لو مداه يشمل الكلمة الحالية
+ *   نفسها، ويبدأ عندها أو قبلها بقليل، وينتهي عندها أو بعدها
+ *   بكلمة/كلمتين، وبثقة عالية وPER واطٍ وتكرار قصير أو قوة
+ *   استثنائية. أي مدى يبدأ بعد الكلمة الحالية قفز ويُرفض، وlost
+ *   لا يتقدم أبدًا.
  * - Candidate.word هو آخر كلمة في المدى الملتقط، وspanStart أول كلمة
  *   في نفس المدى المستمر. لذلك حدث واحد متجمع أثناء قراءة سريعة صحيحة
  *   قد يقفز بالمؤشر عدة كلمات، بشرط أن يبدأ مداه عند الكلمة المطلوبة
@@ -42,6 +48,7 @@ data class GatePosition(
     val relocatedTo: GateWord? = null,
     val withdrawn: List<GateWord> = emptyList(),
     val candidates: List<GateCandidate> = emptyList(),
+    val hypotheses: List<GateCandidate> = emptyList(),
 )
 
 data class GateChecker(
@@ -114,6 +121,12 @@ class StrictReadingGate(
     private val forwardEvidence = mutableListOf<Pair<Int, Int>>()
     private val suspectedSinceMs = mutableMapOf<String, Long>()
     private val suspectedCountByAyah = mutableMapOf<Int, Int>()
+    // تأكيد سياق الكلمة الحالية من أحداث acquiring/ambiguous.
+    private var contextualPointer: Int = -1
+    private var contextualEnd: Int = -1
+    private var contextualCount: Int = 0
+    private var contextualSinceMs: Long = 0L
+    private var contextualLastMs: Long = 0L
 
     val currentAyah: GateAyah
         get() = ayahs[ayahIndexAtPointer()]
@@ -191,7 +204,126 @@ class StrictReadingGate(
         return invalidated
     }
 
-    fun onPosition(event: GatePosition): GateDecision {
+    private fun clearContextual() {
+        contextualPointer = -1
+        contextualEnd = -1
+        contextualCount = 0
+        contextualSinceMs = 0L
+        contextualLastMs = 0L
+    }
+
+    /**
+     * الكلمة الواقف عليها القارئ قد لا تصل إلى locked إلا بعد كلمات
+     * لاحقة، خصوصًا عند استئناف من نص آية لأن جلسة Tilawa تبدأ من
+     * أول الآية ولا يوجد startAt لكلمة داخلها في SDK 2.5.1.
+     * هنا نستخدم سياقًا ديناميكيًا حوالين المؤشر فقط: قبلها بقليل،
+     * هي نفسها، وبعدها كلمة أو كلمتان. لا قبول لمدى يبدأ بعدها،
+     * ولا لثقة واطية/PER عالٍ، ولا لمنافس قريب في مكان آخر.
+     */
+    private fun contextualAdvance(
+        event: GatePosition,
+        spans: List<Triple<Int, Int, GateCandidate>>,
+        expectedIdx: Int?,
+    ): GateDecision? {
+        if (event.state !in setOf("acquiring", "ambiguous")) return null
+        if (event.hold != null || event.spanHold) return null
+        if (pointer >= totalWords) return null
+
+        val contextual = spans.filter { (start, end, cand) ->
+            // كلمة قصيرة/مد سريع زي «إذا» قد تنخفض ثقتها ويرتفع PER
+            // لأن المد لم يُطوَّل. نسمح بحد أخف فقط لو المدى هو
+            // الكلمة الحالية وحدها بالضبط، ولا نفتح الحد ده لأي مدى
+            // أوسع أو قفز. القبول لسه يحتاج تأكيدًا أو قوة/تأييدًا.
+            val exactCurrent = start == pointer && end == pointer
+            val qualityOk =
+                (cand.confidence >= CONTEXT_MIN_CONFIDENCE &&
+                    cand.per <= CONTEXT_MAX_PER) ||
+                    (exactCurrent &&
+                        cand.confidence >= SHORT_MADD_MIN_CONFIDENCE &&
+                        cand.per <= SHORT_MADD_MAX_PER)
+            start in (pointer - CONTEXT_BEFORE_WORDS)..pointer &&
+                end in pointer..(pointer + CONTEXT_AFTER_WORDS) &&
+                qualityOk &&
+                (expectedIdx == null ||
+                    expectedIdx in (pointer - 2)..(end + 1))
+        }.sortedWith(
+            compareByDescending<Triple<Int, Int, GateCandidate>> { it.third.confidence }
+                .thenBy { it.third.per }
+                .thenByDescending { it.second }
+        )
+        val chosen = contextual.firstOrNull() ?: return null
+        val (start, end, cand) = chosen
+        val exactCurrent = start == pointer && end == pointer
+
+        // منافس قريب خارج السياق، أو مدى قفز يبدأ بعد الكلمة الحالية،
+        // يوقف القبول السياقي. تكرار نفس الكلمة في موضع آخر لا يكفي.
+        val rival = spans.any { (rStart, rEnd, rCand) ->
+            val sameContext = rStart <= pointer &&
+                rEnd in pointer..(pointer + CONTEXT_AFTER_WORDS)
+            !sameContext &&
+                rCand.confidence >= cand.confidence - CONTEXT_RIVAL_MARGIN &&
+                rCand.per <= cand.per + CONTEXT_RIVAL_MARGIN
+        }
+        if (rival) {
+            clearContextual()
+            return null
+        }
+
+        val corroborated = event.hypotheses.any { h ->
+            val hStart = wordIndex[h.spanStart]
+            val hEnd = wordIndex[h.word]
+            hStart != null && hEnd == end && hStart <= pointer
+        }
+        val veryStrong =
+            (cand.confidence >= CONTEXT_STRONG_CONFIDENCE &&
+                cand.per <= CONTEXT_STRONG_PER) ||
+                (exactCurrent &&
+                    cand.confidence >= SHORT_MADD_STRONG_CONFIDENCE &&
+                    cand.per <= SHORT_MADD_STRONG_PER)
+        val corroboratedStrong = corroborated &&
+            ((cand.confidence >= CONTEXT_CORROBORATED_CONFIDENCE &&
+                cand.per <= CONTEXT_CORROBORATED_PER) ||
+                (exactCurrent &&
+                    cand.confidence >= SHORT_MADD_CORROBORATED_CONFIDENCE &&
+                    cand.per <= SHORT_MADD_CORROBORATED_PER))
+
+        // القارئ السريع قد يقول «إذا» ثم الكلمة التالية قبل أن تتكرر
+        // إشارة بنفس النهاية. لذلك التأكيد سلسلة متصلة: نفس المؤشر،
+        // والنهاية تتقدم كلمة أو كلمتين خلال نافذة قصيرة، بشرط أن كل
+        // مدى يبدأ عند الكلمة الحالية أو قبلها. ده يؤكد الحالية بما
+        // بعدها من غير إعادة ما قبلها ومن غير قبول قفز.
+        val sameChain = contextualPointer == pointer &&
+            end in contextualEnd..(contextualEnd + CONTEXT_AFTER_WORDS) &&
+            event.timeMs >= contextualLastMs &&
+            event.timeMs - contextualSinceMs <= CONTEXT_CONFIRM_WINDOW_MS &&
+            event.timeMs - contextualLastMs <= CONTEXT_CHAIN_GAP_MS
+        if (sameChain) {
+            contextualCount++
+            contextualEnd = end
+            contextualLastMs = event.timeMs
+        } else {
+            contextualPointer = pointer
+            contextualEnd = end
+            contextualCount = 1
+            contextualSinceMs = event.timeMs
+            contextualLastMs = event.timeMs
+        }
+        if (!veryStrong && !corroboratedStrong &&
+            contextualCount < CONTEXT_CONFIRM_EVENTS
+        ) {
+            return GateDecision()
+        }
+
+        pointer = end + 1
+        provenThrough = maxOf(provenThrough, end)
+        lastPositionTimeMs = event.timeMs
+        clearContextual()
+        val completed = releaseCompletions()
+        return GateDecision(completed = completed, changed = true)
+    }
+
+    @Synchronized
+  fun onPosition(event: GatePosition): GateDecision {
         val all = (event.candidates + listOfNotNull(event.candidate)).distinct()
         if (all.isEmpty()) return GateDecision()
         val spans = all.mapNotNull { c ->
@@ -227,7 +359,10 @@ class StrictReadingGate(
             }
         }
         forwardEvidence.removeAll { it.second < pointer }
-        if (event.state != "locked") return GateDecision()
+        if (event.state != "locked") {
+            return contextualAdvance(event, spans, expectedIdx) ?: GateDecision()
+        }
+        clearContextual()
 
         // الأبعد الصالح أولًا، ولو رُفض نجرب اللي بعده في نفس الحدث.
         val sorted = spans.sortedByDescending { it.second }
@@ -245,9 +380,19 @@ class StrictReadingGate(
             val burstImpossible = advance > BURST_WORDS &&
                 lastPositionTimeMs != null &&
                 elapsed < (advance - BURST_WORDS) * MIN_MS_PER_WORD
+            // قراءة سريعة متتابعة: دفعة متصلة تبدأ عند المؤشر أو قبله،
+            // بجودة قوية وزمن ممكن، تمشي فورًا لحد 12 كلمة بدل تعليقها
+            // وراء القارئ. الحجز أو الاستحالة الزمنية أو الجودة الضعيفة
+            // ترجع لسياسة التأكيد القديمة.
+            val fastConnected = !held && !burstImpossible &&
+                spanStartIdx <= pointer &&
+                advance <= FAST_LOCKED_ADVANCE_WORDS &&
+                cand.confidence >= FAST_LOCKED_MIN_CONFIDENCE &&
+                cand.per <= FAST_LOCKED_MAX_PER
             // دفعة كبيرة/مترددة/مستحيلة زمنيًا: تعليق كامل بلا
             // تقليص جزئي يصنع فخ تأخر، وتتحرر بتأكيد أو مهلة.
-            if ((advance > CONFIRM_ADVANCE_WORDS || (held && advance > 2) ||
+            if (((advance > CONFIRM_ADVANCE_WORDS && !fastConnected) ||
+                    (held && advance > 2) ||
                     burstImpossible) && pendingEndIdx < endIdx
             ) {
                 // حدث مؤكد لاحق وصل لنفس الموضع أو بعده يحررها فورًا
@@ -257,6 +402,9 @@ class StrictReadingGate(
                     // أكمل للاعتماد تحت
                 } else {
                     pendingEndIdx = maxOf(pendingEndIdx, endIdx)
+                    // الحجز أو الاستحالة الزمنية لا يتحرران بالمهلة
+                    // ولا عند الإيقاف؛ لازم حدث مؤكد لاحق.
+                    pendingHeld = pendingHeld || held || burstImpossible
                     if (pendingSinceMs == 0L ||
                         System.currentTimeMillis() - pendingSinceMs >= PENDING_CONFIRM_TIMEOUT_MS
                     ) pendingSinceMs = System.currentTimeMillis()
@@ -275,7 +423,8 @@ class StrictReadingGate(
         return GateDecision(rejectedJump = true)
     }
 
-    fun onChecker(event: GateChecker): GateDecision {
+    @Synchronized
+  fun onChecker(event: GateChecker): GateDecision {
         if (!isBlocking(event.errorClass)) return GateDecision()
         val ai = ayahIndexOf(event.location) ?: return GateDecision()
 
@@ -343,7 +492,8 @@ class StrictReadingGate(
      * سكت/بطّأ)، وشبهة Checker قديمة بلا حسم تُنسى وتُطلق الآية
      * المحتجزة مع تصفير عداد شبهاتها. الغلط المؤكد لا ينتظر المهلة.
      */
-    fun tick(nowMs: Long): GateDecision {
+    @Synchronized
+  fun tick(nowMs: Long): GateDecision {
         var changed = false
         val completed = mutableListOf<GateAyah>()
         if (pendingEndIdx >= 0 && !pendingHeld && pendingSinceMs > 0 &&
@@ -372,7 +522,8 @@ class StrictReadingGate(
         return GateDecision(completed = completed, changed = changed)
     }
 
-    fun finish(): GateDecision {
+    @Synchronized
+  fun finish(): GateDecision {
         // عند الإيقاف: آية عدّاها المؤشر كلمة كلمة بالترتيب إتمامها
         // لا يضيع بسبب شبهة/خطأ Checker لم يتحسم. ده الحل النهائي
         // لضياع الجواهر المتكرر؛ القفز أصلًا لا يحرّك المؤشر.
@@ -410,8 +561,34 @@ class StrictReadingGate(
         // أقصى تأخر مسموح لـexpected وراء الكلمة الملتقطة في قراءة طبيعية
         private const val MAX_EXPECTED_LAG = 6
         private const val CONFIRM_ADVANCE_WORDS = 6
+        private const val FAST_LOCKED_ADVANCE_WORDS = 12
+        private const val FAST_LOCKED_MIN_CONFIDENCE = 0.72
+        private const val FAST_LOCKED_MAX_PER = 0.32
         private const val PENDING_CONFIRM_TIMEOUT_MS = 350L
         private const val SUSPECTED_TIMEOUT_MS = 5_000L
+        // سياق الكلمة الحالية: قبلها لحد 6 كلمات من مدى مستمر،
+        // وبعدها كلمتان بالكتير. القبول أضيق من locked العادي.
+        private const val CONTEXT_BEFORE_WORDS = 6
+        // قراءة سريعة متتابعة: حدث واحد قد يصل بعد أربع كلمات من
+        // المؤشر، بشرط بدايته عند الحالية أو قبلها وجودته ومنع المنافس.
+        private const val CONTEXT_AFTER_WORDS = 4
+        private const val CONTEXT_MIN_CONFIDENCE = 0.62
+        private const val CONTEXT_MAX_PER = 0.38
+        private const val CONTEXT_STRONG_CONFIDENCE = 0.86
+        private const val CONTEXT_STRONG_PER = 0.22
+        private const val CONTEXT_CORROBORATED_CONFIDENCE = 0.72
+        private const val CONTEXT_CORROBORATED_PER = 0.30
+        private const val CONTEXT_RIVAL_MARGIN = 0.12
+        private const val CONTEXT_CONFIRM_EVENTS = 2
+        private const val CONTEXT_CONFIRM_WINDOW_MS = 900L
+        private const val CONTEXT_CHAIN_GAP_MS = 650L
+        // حد أخف للكلمة الحالية وحدها فقط، لمد قصير سريع بلا تطويل.
+        private const val SHORT_MADD_MIN_CONFIDENCE = 0.57
+        private const val SHORT_MADD_MAX_PER = 0.43
+        private const val SHORT_MADD_STRONG_CONFIDENCE = 0.82
+        private const val SHORT_MADD_STRONG_PER = 0.26
+        private const val SHORT_MADD_CORROBORATED_CONFIDENCE = 0.68
+        private const val SHORT_MADD_CORROBORATED_PER = 0.34
 
         private val BLOCKING = setOf(
             "wrong_word",

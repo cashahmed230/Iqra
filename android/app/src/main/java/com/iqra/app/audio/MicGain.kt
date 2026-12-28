@@ -9,7 +9,7 @@ import kotlin.math.tanh
  *
  * - مرشح تمرير عالٍ خفيف يشيل همهمة/رجة الترددات الواطية.
  * - تقدير أرضية ضوضاء متكيف: السكوت والدوشة الثابتة ما يتضخموش.
- * - كسب تلقائي AGC سريع الهجوم وبطيء التحرير لحد 14 ضعف،
+ * - كسب تلقائي AGC سريع الهجوم وبطيء التحرير لحد 20 ضعف،
  *   يوصل الصوت الواطي لمستوى ثابت يلقطه المحرك.
  * - قص ناعم tanh يمنع التشويه لو الصوت علي فجأة.
  * البوابة الصارمة كما هي: التضخيم لا يعدي كلمة غلط.
@@ -36,6 +36,7 @@ class MicGain {
     shorts: ShortArray,
     count: Int,
     holdGain: Boolean = false,
+    speechHint: Boolean = false,
   ): FloatArray {
     val out = FloatArray(count)
     if (count <= 0) return out
@@ -54,9 +55,13 @@ class MicGain {
     if (rms < noiseFloor) {
       noiseFloor = (noiseFloor * 0.97f + rms * 0.03f).coerceIn(0.0004f, 0.015f)
     }
-    val speechThreshold = maxOf(noiseFloor * 1.6f, 0.002f)
-    val targetGain = if (rms > speechThreshold) {
-      (TARGET_RMS / rms).coerceIn(1f, MAX_GAIN)
+    val speechThreshold = maxOf(noiseFloor * 1.6f, 0.0008f)
+    // VAD قرر إن الإطار كلام ويدفع للمحرك: الصوت الواطي جدًا
+    // يتضخم حتى لو تحت عتبة MicGain القديمة، والدوشة المحذوفة
+    // لا تتضخم لأن speechHint عندها false.
+    val targetGain = if (rms > speechThreshold ||
+      (speechHint && rms > 0.0008f)) {
+      (TARGET_RMS / rms).coerceIn(0.3f, MAX_GAIN)
     } else {
       // سكوت/دوشة: ما نضخمش، ونرجع بالكسب بهدوء
       1f
@@ -76,7 +81,7 @@ class MicGain {
 
   companion object {
     private const val TARGET_RMS = 0.14f
-    private const val MAX_GAIN = 14f
+    private const val MAX_GAIN = 20f
 
     /** محاكاة سريعة للاختبار: RMS بعد المعالجة لإشارة جيبية واطية. */
     fun simulatedRms(amplitude: Float, frames: Int = 40): Float {
@@ -88,7 +93,7 @@ class MicGain {
           (amplitude * 32767 * kotlin.math.sin(2 * Math.PI * 180 * t)).toInt()
             .toShort()
         }
-        val out = mg.process(s, s.size)
+        val out = mg.process(s, s.size, speechHint = true)
         var sum = 0.0
         for (v in out) sum += (v * v).toDouble()
         last = sqrt(sum / out.size).toFloat()

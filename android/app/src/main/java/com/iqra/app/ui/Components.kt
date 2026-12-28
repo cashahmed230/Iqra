@@ -272,7 +272,9 @@ fun GemIcon(modifier: Modifier = Modifier) {
 /** حجم خط يصغر تلقائيًا كل ما الرقم يكبر (مليون/عشرة مليون)
  *  عشان الرقم ما يطلعش على مساحته ولا يدخل في اللي جنبه. */
 fun autoNumberSp(text: String, base: Float, min: Float = 8f, shift: Int = 0): Float {
-  val len = text.length + shift
+  // كلمة الوحدة (جوهرة/جنيه) ما تزودش طول الرقم في الحساب
+  val numericLen = text.count { it.isDigit() || it == ',' || it == '.' }
+  val len = (if (numericLen > 0) numericLen else text.length) + shift
   val factor = when {
     len <= 6 -> 1f
     len == 7 -> 0.88f
@@ -281,7 +283,11 @@ fun autoNumberSp(text: String, base: Float, min: Float = 8f, shift: Int = 0): Fl
     len == 10 -> 0.60f
     len == 11 -> 0.53f
     len == 12 -> 0.47f
-    else -> 0.42f
+    len == 13 -> 0.42f
+    len == 14 -> 0.38f
+    len == 15 -> 0.35f
+    len == 16 -> 0.32f
+    else -> 0.28f
   }
   return (base * factor).coerceAtLeast(min)
 }
@@ -298,7 +304,7 @@ fun GemCounter(gems: Long, modifier: Modifier = Modifier) {
     GemIcon(Modifier.size(24.dp))
     Spacer(Modifier.width(6.dp))
     Text(fmt(gems), fontWeight = FontWeight.ExtraBold,
-      fontSize = autoNumberSp(fmt(gems), 16f).sp, color = Color.White,
+      fontSize = autoNumberSp(fmt(gems), 16f, min = 6f).sp, color = Color.White,
       maxLines = 1, softWrap = false)
   }
 }
@@ -433,6 +439,80 @@ fun GlassCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
       )
       .border(1.dp, Color(0xFFC9A227).copy(alpha = 0.45f), shape)
   ) { content() }
+}
+
+/**
+ * اسم الشخص في الترتيبين: لحد ١٠ حروف بس والباقي نقاط،
+ * عشان متابعة والجواهر/التفاح ما يغطوش الاسم ولا يزحموه.
+ * العدّ بالحرف الظاهر (grapheme) مش بوحدة UTF-16، فالحرف
+ * المركّب أو الإيموجي يتحسب حرفًا واحدًا وما يتقطعش نصه.
+ */
+fun leaderboardName(name: String, isMe: Boolean = false): String {
+  val clean = name.trim()
+  val iterator = java.text.BreakIterator.getCharacterInstance()
+  iterator.setText(clean)
+  var count = 0
+  var end = clean.length
+  var truncated = false
+  var next = iterator.next()
+  while (next != java.text.BreakIterator.DONE) {
+    count++
+    if (count == 10) {
+      end = next
+      truncated = next < clean.length
+      break
+    }
+    next = iterator.next()
+  }
+  val shown = if (truncated) clean.substring(0, end).trimEnd() + "..." else clean
+  return if (isMe) "$shown (أنت)" else shown
+}
+
+/** شارة «ترتيبك = الرقم» الذهبية جنب الوقت المتبقي في الترتيبين. */
+@Composable
+fun MyRankPill(rank: Long) {
+  val label = if (rank > 0) "ترتيبك = ${fmt(rank)}" else "ترتيبك = —"
+  Box(
+    Modifier.clip(RoundedCornerShape(50))
+      .background(
+        Brush.horizontalGradient(
+          listOf(Color(0xFFF6D365), Color(0xFFC9A227), Color(0xFF8A6D1F)),
+        ),
+      )
+      .border(1.dp, Color(0xFFFFE9A8).copy(alpha = 0.8f), RoundedCornerShape(50))
+      .padding(horizontal = 12.dp, vertical = 5.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Text(
+      label,
+      // خط أسود على نفس الخلفية الذهبية بطلب أحمد، أوضح من الأبيض.
+      color = Color.Black,
+      fontWeight = FontWeight.ExtraBold,
+      fontSize = if (label.length <= 14) 14.sp else 12.sp,
+      maxLines = 1,
+      softWrap = false,
+    )
+  }
+}
+
+/** صف الوقت المتبقي وترتيبك على الشمال في نفس الصف. */
+@Composable
+fun CountdownRankRow(countdown: String, rank: Long) {
+  Row(
+    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.SpaceBetween,
+  ) {
+    Text(
+      countdown,
+      Modifier.weight(1f),
+      fontWeight = FontWeight.ExtraBold, fontSize = 14.sp,
+      color = MaterialTheme.colorScheme.primary,
+      maxLines = 1,
+    )
+    Spacer(Modifier.width(8.dp))
+    MyRankPill(rank)
+  }
 }
 
 @Composable
@@ -709,13 +789,24 @@ fun NetImage(url: String, modifier: Modifier = Modifier, fallbackText: String = 
           .joinToString("") { "%02x".format(it) } + ".img"
         val file = java.io.File(dir, fileName)
         fun download(): Boolean {
+          // HTTPS بس، وفحص Host مطابق تمامًا مش بادئة نصية:
+          // نطاق شرير يبدأ بنفس نص خادمنا ما ياخدش هيدرزنا.
+          val uri = runCatching { java.net.URI(url) }.getOrNull()
+            ?: return false
+          if (!uri.scheme.equals("https", ignoreCase = true) ||
+            uri.host.isNullOrBlank()) return false
           val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
           conn.connectTimeout = 15_000
           conn.readTimeout = 20_000
+          conn.instanceFollowRedirects = false
           // هيدرز التطبيق لروابط خادمنا بس (صورة البروفايل المرفوعة
           // كانت بتترفض 426/403 من غيرها فما ظهرتش أبدًا 1.0.47)،
           // ومفيش بصمة ولا توكن كابتشا يتسرب لخادم خارجي
-          if (url.startsWith(com.iqra.app.data.Api.BASE)) {
+          val baseHost = runCatching {
+            java.net.URI(com.iqra.app.data.Api.BASE).host
+          }.getOrNull()
+          if (baseHost != null &&
+            uri.host.equals(baseHost, ignoreCase = true)) {
             conn.setRequestProperty("X-App-Version",
               com.iqra.app.data.Api.appVersion)
             conn.setRequestProperty("X-App-Cert-Sha256",
@@ -727,14 +818,34 @@ fun NetImage(url: String, modifier: Modifier = Modifier, fallbackText: String = 
           // كتابة ذرية: إغلاق مفاجئ أثناء التنزيل لا يسيب صورة نصف
           // محملة في الكاش تظهر مكسورة/فاضية في كل دخول بعد كده
           val tmp = java.io.File(dir, file.name + ".part")
-          // قراءة كاملة وإغلاق الستريم يخلي الاتصال قابل لإعادة
-          // الاستخدام؛ disconnect كان بيقتل keep-alive كل صورة
-          conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
-          if (tmp.length() == 0L) { tmp.delete(); return false }
+          // حد حجم عملي أثناء البث: رابط صورة ضخم ما يملاش
+          // القرص ولا يضغط الذاكرة، والجزئي يتمسح عند التجاوز.
+          val maxBytes = 8L * 1024 * 1024
+          if (conn.contentLengthLong > maxBytes) {
+            conn.disconnect(); return false
+          }
+          var total = 0L
+          var tooBig = false
+          conn.inputStream.use { input ->
+            tmp.outputStream().use { output ->
+              val buf = ByteArray(16 * 1024)
+              while (true) {
+                val read = input.read(buf)
+                if (read < 0) break
+                total += read
+                if (total > maxBytes) { tooBig = true; break }
+                output.write(buf, 0, read)
+              }
+            }
+          }
+          if (tooBig || tmp.length() == 0L) { tmp.delete(); return false }
           if (file.exists()) file.delete()
           return tmp.renameTo(file) || runCatching {
             tmp.copyTo(file, overwrite = true); tmp.delete(); true
           }.getOrDefault(false)
+        }
+        if (file.exists() && file.length() > 8L * 1024 * 1024) {
+          file.delete()
         }
         if (!file.exists() || file.length() == 0L) {
           if (!download()) return@runCatching null
