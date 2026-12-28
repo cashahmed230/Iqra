@@ -111,6 +111,25 @@ object AudioPipelineSimulation {
     }
     check(rms(after) > rms(before) * 0.7, "held gain survives dropped silence")
 
+    // النقطة البرتقالية: دوشة محيط عالية ما ترفعش أرضية VAD
+    // فوق صوت قراءة واطي فيترمي للأبد
+    val vad2 = VoiceActivityDetector()
+    repeat(VoiceActivityDetector.WARMUP_FRAMES) { vad2.accept(frame(0.03, 120.0), 800) }
+    repeat(200) { vad2.accept(frame(0.03, 120.0), 800) }
+    var quietPushed = 0
+    repeat(20) {
+      if (vad2.accept(frame(0.006, 180.0), 800) !=
+        VoiceActivityDetector.Decision.DROP_SILENCE
+      ) quietPushed++
+    }
+    check(quietPushed > 0, "quiet speech not dropped forever after noise floor")
+
+    // MicGain: صوت واطي جدًا يتضخم لمستوى يسمعه المحرك
+    check(
+      MicGain.simulatedRms(0.004f) > 0.03f,
+      "very quiet voice amplified",
+    )
+
     println("AudioPipelineSimulation OK: $checks checks")
   }
 }

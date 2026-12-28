@@ -40,7 +40,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Diamond
+import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
@@ -146,13 +149,7 @@ private val Burgundy = Color(0xFF7B2231)
 private val MaddRed = Color(0xFFC0392B)
 
 /** لفظ الجلالة بالأحمر كما في المصحف الملوّن */
-private fun isAllahWord(word: String): Boolean {
-    val bare = word.filter { it in '\u0621'..'\u064A' || it == '\u0671' }
-        .replace('\u0671', '\u0627')
-    return bare in setOf(
-        "الله", "لله", "بالله", "والله", "فالله", "تالله", "اللهم", "فلله", "ولله",
-    )
-}
+private fun isAllahWord(word: String): Boolean = isDivineWord(word)
 
 internal val AllahRed = Color(0xFFC62828)
 
@@ -218,6 +215,14 @@ fun ReadingScreen(state: AppState) {
     val me = state.me
 
     var phase by remember { mutableStateOf(ReadPhase.IDLE) }
+    var childLockDialog by remember { mutableStateOf<ChildLockMode?>(null) }
+    var childLockConfirm by remember { mutableStateOf(false) }
+    var childLockOptions by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        ChildLock.load(context)
+        ChildLock.syncPending(context)
+        if (ChildLock.locked) ChildLock.lock(context)
+    }
     var statusText by remember { mutableStateOf("") }
     var curSurah by remember { mutableIntStateOf(me?.surah ?: 1) }
     var curAyah by remember { mutableIntStateOf(me?.ayah ?: 1) }
@@ -237,6 +242,11 @@ fun ReadingScreen(state: AppState) {
     var reciterMenu by remember { mutableStateOf(false) }
     var sessionBroken by remember { mutableStateOf(false) }
     var lowAudio by remember { mutableStateOf(false) }
+    // حارس تعليق المحرك: آخر حدث موضع وآخر تقدم وآخر إعادة فتح
+    var lastPositionAtMs by remember { mutableLongStateOf(0L) }
+    var lastProgressKey by remember { mutableStateOf("") }
+    var lastProgressAtMs by remember { mutableLongStateOf(0L) }
+    var lastEngineRestartAtMs by remember { mutableLongStateOf(0L) }
     var dbSessionId by remember { mutableStateOf(-1L) }
     var segmentEnd by remember { mutableStateOf(AyahRef(1, 1)) }
 
@@ -459,6 +469,7 @@ fun ReadingScreen(state: AppState) {
                 gems += c.correctLetters.toLong()
             }
         }
+        state.revertDailyTaskReading(sorted.map { it.surah to it.ayah })
         doneAyahs = doneAyahs - sorted.map { it.key }.toSet()
         state.pendingCount = state.store.pendingCompletions().size
         val first = sorted.first()
@@ -605,6 +616,15 @@ fun ReadingScreen(state: AppState) {
                         per = it.per,
                     )
                 },
+                hypotheses = event.hypotheses.map {
+                    GateCandidate(
+                        word = it.word.toGateWord(),
+                        spanStart = it.spanStart.toGateWord(),
+                        spanEnd = it.spanEnd.toGateWord(),
+                        confidence = it.confidence,
+                        per = it.per,
+                    )
+                },
                 hold = event.hold,
                 spanHold = event.spanHold,
                 relocatedTo = event.relocated?.second?.toGateWord(),
@@ -612,6 +632,7 @@ fun ReadingScreen(state: AppState) {
             )
         )
         // جودة صوت واطية: نقطة كهرمانية هادئة جنب الميكروفون، بلا كلام
+        lastPositionAtMs = System.currentTimeMillis()
         cand?.let { lowAudio = it.confidence in 0.0..0.45 || it.per > 0.45 }
         // القفز المرفوض لا يغير شيئًا بصريًا ولا يكتب كلامًا: المؤشر واقف
         // عند الكلمة اللي عليها الدور لحد ما تتقال صح بالترتيب.
@@ -668,8 +689,41 @@ fun ReadingScreen(state: AppState) {
         }.getOrDefault(false)
     }
     fun startSegment(from: AyahRef) {
+        if (phase == ReadPhase.IDLE) return
         scope.launch {
             if (!startSegmentNow(from)) breakSession("")
+        }
+    }
+
+    // حارس تعليق المحرك (النقطة البرتقالية): إعادة فتح تلقائية
+    // من نفس الكلمة بدل خروج ودخول. البوابة ما تتلمسش.
+    LaunchedEffect(phase) {
+        while (phase == ReadPhase.LISTENING) {
+            delay(500)
+                // المحرك ما يقفش أبدًا: لو النقطة البرتقالية شغالة
+                // (ثقة واطية) ومفيش تقدم 8 ثواني، أو مفيش أي حدث
+                // موضع 20 ثانية، نعيد فتح مقطع Tilawa والمسجل من
+                // نفس الكلمة تلقائيًا بدل ما القارئ يخرج ويدخل.
+                // البوابة وموضعها وجواهرها ما يتلمسوش.
+                val nowMs = System.currentTimeMillis()
+                val progressKey = "$curSurah:$curAyah:$curWord"
+                if (progressKey != lastProgressKey) {
+                    lastProgressKey = progressKey
+                    lastProgressAtMs = nowMs
+                }
+                val stuckLow = lowAudio && lastProgressAtMs > 0 &&
+                    nowMs - lastProgressAtMs >= 8_000L
+                val silentEngine = lowAudio && lastPositionAtMs > 0 &&
+                    nowMs - lastPositionAtMs >= 20_000L
+                if (!playingReciter && (stuckLow || silentEngine) &&
+                    nowMs - lastEngineRestartAtMs >= 15_000L
+                ) {
+                    lastEngineRestartAtMs = nowMs
+                    lastPositionAtMs = nowMs
+                    lastProgressAtMs = nowMs
+                    lowAudio = false
+                    startSegment(curRef)
+                }
         }
     }
 
@@ -693,6 +747,10 @@ fun ReadingScreen(state: AppState) {
             state.reciterPlayer.stop(); playingReciter = false
         }
         sessionBroken = false
+        lowAudio = false
+        lastPositionAtMs = System.currentTimeMillis()
+        lastProgressAtMs = System.currentTimeMillis()
+        lastProgressKey = ""
         // أول ضغطة تتحرك فورًا (1.0.34): PREPARING تزامنيًا قبل أي
         // تعليق، فالزرار ينبض والضغطة التانية ما تلغيش البدء الأول.
         phase = ReadPhase.PREPARING
@@ -788,6 +846,7 @@ fun ReadingScreen(state: AppState) {
                 runCatching { state.tilawa.stopSession() }
         phase = ReadPhase.IDLE
         state.readingActive = false
+        lowAudio = false
         val g = gate
         if (g != null) applyGateDecision(g.finish())
         state.store.flushWordProgress()
@@ -935,6 +994,35 @@ fun ReadingScreen(state: AppState) {
     var quranOffsetXPx by remember { mutableFloatStateOf(0f) }
     var quranOffsetYPx by remember { mutableFloatStateOf(0f) }
     var pageSizePx by remember { mutableStateOf(IntSize.Zero) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            state.refreshDailyTaskPeriod()
+            delay(30_000)
+        }
+    }
+    val dailyTaskReadyCount =
+        state.dailyTaskReadyCount()
+    // أيقونة خضرا بعدد بنود الورد اللي اتعملت صح النهاردة
+    val wirdiDoneCount = run {
+        val username = state.me?.username?.takeIf { it.isNotBlank() }
+            ?: state.store.username?.takeIf { it.isNotBlank() } ?: ""
+        if (username.isBlank() || !state.wirdiConfig.enabled) 0 else {
+            val loc = state.store.cachedJson("wirdi_location")
+            val period = com.iqra.app.data.PrayerTimes.periodKey(
+                loc?.optDouble("lat", 30.0444) ?: 30.0444,
+                loc?.optDouble("lng", 31.2357) ?: 31.2357,
+                System.currentTimeMillis(),
+                state.wirdiConfig.renewAfterIsha,
+            )
+            val saved = state.store.cachedJson("wirdi_state_$username")
+            if (saved?.optString("period") != period) 0 else {
+                val arr = saved.optJSONArray("checked")
+                val checked = if (arr == null) emptySet() else
+                    List(arr.length()) { arr.optString(it) }.toSet()
+                state.wirdiConfig.items.count { it.enabled && it.id in checked }
+            }
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val screenMaxHeight = maxHeight
         // وضع العرض للموبايل بس: تابلت/شاشة مقسومة بارتفاع
@@ -954,7 +1042,7 @@ fun ReadingScreen(state: AppState) {
         // إزاحة مكوّن النص جوه محتوى الصفحة: padding الإطار
         // 17dp أفقي و13dp رأسي + موضع المكوّن المقاس فعليًا
         val quranLeftPx = with(density) { 17.dp.toPx() } + quranOffsetXPx
-        val quranTopPx = with(density) { 13.dp.toPx() } + quranOffsetYPx
+        val quranTopPx = with(density) { 12.dp.toPx() } + quranOffsetYPx
         // بالعرض المحتوى أطول من الإطار فالخط يكبر ويبان حوالي
         // خمسة لسبعة سطور، والبان يتوجه لأول سطر في الآية اللي
         // واقف عليها (أحمد 1.0.60)؛ لو الآية طويلة وواقف بعيد
@@ -1013,15 +1101,23 @@ fun ReadingScreen(state: AppState) {
         val animZoom = zoomScale
         val animTx = targetTx
         val animTy = targetTy
+        val hasPendingDonation =
+            state.me?.pendingDonations?.isNotEmpty() == true
         Column(
             Modifier.fillMaxHeight().width(bookWidth)
                 .align(Alignment.Center)
                 .padding(
                     start = 8.dp, end = 8.dp, top = 4.dp,
-                    // منطقة أزرار محجوزة تحت وقت الجلسة عشان الزوم
-                    // والمايك ما يغطوش مفتاح التجويد ولا آخر سطر
-                    bottom = if (phase != ReadPhase.IDLE)
-                        (if (landscapeMode) 58.dp else 66.dp) else 4.dp,
+                    // منطقة أزرار محجوزة تحت دايمًا عشان المايك
+                    // والسماع والزوم ما يغطوش آخر سطر ولا التذييل.
+                    // وشريط التبرع المعلق تحت المايك والسماع له
+                    // مكانه المحجوز فما يغطيش المصحف ولا الأزرار.
+                    bottom = when {
+                        hasPendingDonation && landscapeMode -> 142.dp
+                        hasPendingDonation -> 156.dp
+                        landscapeMode -> 62.dp
+                        else -> 76.dp
+                    },
                 )
         ) {
             // إطار الصفحة جوه قصّ الزوم: اللي يطلع بره الإطار ما يبانش
@@ -1050,33 +1146,60 @@ fun ReadingScreen(state: AppState) {
                             else listOf(Color(0xFFFFFCF2), MushafPaper, MushafPaperDeep)
                         )
                     )
-                    .border(2.dp, Color(0xFF0E7C74), RoundedCornerShape(18.dp))
-                    .padding(5.dp)
-                    .border(1.dp, Gold.copy(alpha = 0.85f), RoundedCornerShape(14.dp))
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .border(3.dp, Color(0xFF064E2B), RoundedCornerShape(18.dp))
+                    .padding(4.dp)
+                    .border(1.dp, Gold.copy(alpha = 0.9f), RoundedCornerShape(15.dp))
+                    .padding(3.dp)
+                    .border(1.dp, Color(0xFF0A7A44).copy(alpha = 0.7f), RoundedCornerShape(13.dp))
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
                 Column(Modifier.fillMaxSize()) {
-                    // رأس الصفحة: سورة | ۞ | جزء
+                    // رأس الصفحة بإطار أخضر مزخرف: ترتيبها يمين،
+                    // اسم السورة في النص، عدد الآيات شمال.
                     Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                    listOf(Color(0xFF064E2B), Color(0xFF0A7A44), Color(0xFF064E2B))
+                                )
+                            )
+                            .border(1.dp, Gold.copy(alpha = 0.9f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            Quran.surah(window.first().surah).name,
-                            fontFamily = quranFontById(state.font), fontSize = 15.sp, color = if (state.mushafDark) Color(0xFFF3D27A) else Burgundy,
+                            "ترتيبها ${fmt(window.first().surah)}",
+                            Modifier.weight(1f),
+                            fontFamily = quranFontById(state.font), fontSize = 11.5.sp,
+                            color = Color(0xFFFFF6DC), fontWeight = FontWeight.Bold,
+                            maxLines = 1, softWrap = false,
                         )
-                        Text("۞", color = Gold, fontSize = 14.sp)
+                        Box(
+                            Modifier.weight(1.35f)
+                                .clip(RoundedCornerShape(50))
+                                .background(Color(0xFFFFFCF2))
+                                .border(1.dp, Gold, RoundedCornerShape(50))
+                                .padding(horizontal = 8.dp, vertical = 1.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                "سورة ${Quran.surah(window.first().surah).name}",
+                                fontFamily = quranFontById(state.font), fontSize = 14.sp,
+                                color = Color(0xFF064E2B), fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1, softWrap = false,
+                            )
+                        }
                         Text(
-                            pageInfo?.let { "الجزء ${fmt(it.second)}" } ?: "",
-                            fontFamily = quranFontById(state.font), fontSize = 15.sp, color = if (state.mushafDark) Color(0xFFF3D27A) else Burgundy,
+                            "عدد الآيات ${fmt(Quran.ayahCount(window.first().surah))}",
+                            Modifier.weight(1f),
+                            fontFamily = quranFontById(state.font), fontSize = 11.5.sp,
+                            color = Color(0xFFFFF6DC), fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.End,
+                            maxLines = 1, softWrap = false,
                         )
                     }
                     Spacer(Modifier.height(2.dp))
-                    Box(
-                        Modifier.fillMaxWidth().height(1.dp)
-                            .background(Gold.copy(alpha = 0.55f))
-                    )
                     // صفحة المصحف بمكون QuranPageView المنفصل (1.0.23):
                     // خط Uthmanic Hafs وارتفاع سطر 2.2 وتلوين spans دقيقة،
                     // ولو فشل تحميل الخط على الجهاز نرجع لمحرك QVP الفيكتور
@@ -1152,36 +1275,47 @@ fun ReadingScreen(state: AppState) {
                             }
                         }
                     }
-                    // تذييل الصفحة
+                    // تذييل بإطار أخضر: الجزء يمين، الصفحة في
+                    // النص، الحزب شمال، بلا تكرار فوق وتحت.
                     Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                    listOf(Color(0xFF064E2B), Color(0xFF0A7A44), Color(0xFF064E2B))
+                                )
+                            )
+                            .border(1.dp, Gold.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            "سورة ${Quran.surah(curSurah).name}",
-                            fontSize = 12.sp, color = if (state.mushafDark) Color(0xFFF3D27A) else Burgundy,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            pageInfo?.let { fmt(it.first) } ?: "",
-                            fontSize = 13.sp, color = if (state.mushafDark) Color(0xFFF3D27A) else Burgundy,
+                            pageInfo?.let { "الجزء ${fmt(it.second)}" } ?: "",
+                            Modifier.weight(1f),
+                            fontSize = 11.5.sp, color = Color(0xFFFFF6DC),
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1, softWrap = false,
                         )
                         Text(
-                            pageInfo?.let {
-                                "جزء ${fmt(it.second)} • الحزب ${fmt((it.third + 3) / 4)}"
-                            } ?: "",
-                            fontSize = 12.sp, color = if (state.mushafDark) Color(0xFFF3D27A) else Burgundy,
-                            fontWeight = FontWeight.SemiBold,
+                            pageInfo?.let { "صفحة ${fmt(it.first)}" } ?: "",
+                            Modifier.weight(1f),
+                            fontSize = 12.sp, color = Color(0xFFFFF6DC),
+                            fontWeight = FontWeight.ExtraBold,
+                            textAlign = TextAlign.Center,
+                            maxLines = 1, softWrap = false,
+                        )
+                        Text(
+                            pageInfo?.let { "الحزب ${fmt((it.third + 3) / 4)}" } ?: "",
+                            Modifier.weight(1f),
+                            fontSize = 11.5.sp, color = Color(0xFFFFF6DC),
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.End,
+                            maxLines = 1, softWrap = false,
                         )
                     }
                 }
             }
             }
-            // مفتاح ألوان التجويد تحت الصفحة مباشرة؛ بالعرض
-            // يختفي عشان السطور تاخد الارتفاع القصير كله
-            if (!landscapeMode) TajweedLegend()
         }
 
         // خطأ مانع فقط، داخل مكانه بهدوء
@@ -1194,7 +1328,7 @@ fun ReadingScreen(state: AppState) {
                     .padding(horizontal = 20.dp, vertical = 8.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
             )
         }
 
@@ -1202,7 +1336,10 @@ fun ReadingScreen(state: AppState) {
         if (phase == ReadPhase.IDLE || phase == ReadPhase.LISTENING) {
             Circle3DButton(
                 modifier = Modifier.align(Alignment.BottomEnd)
-                    .padding(end = 78.dp, bottom = 16.dp),
+                    .padding(
+                        end = 78.dp,
+                        bottom = if (hasPendingDonation) 96.dp else 16.dp,
+                    ),
                 size = 48.dp,
                 // زرار السماع أخضر دائمًا شغال أو واقف (أحمد 1.0.24)
                 topColor = Color(0xFF1E9E4B),
@@ -1222,9 +1359,12 @@ fun ReadingScreen(state: AppState) {
         if (phase == ReadPhase.LISTENING && lowAudio) {
             Box(
                 Modifier.align(Alignment.BottomEnd)
-                    .padding(end = 64.dp, bottom = 58.dp)
-                    .size(10.dp).clip(CircleShape)
-                    .background(Color(0xFFF59E0B))
+                    .padding(
+                        end = 64.dp,
+                        bottom = if (hasPendingDonation) 138.dp else 58.dp,
+                    )
+                    .size(6.dp).clip(CircleShape)
+                    .background(Color(0xFFF59E0B).copy(alpha = 0.55f))
             )
         }
 
@@ -1233,7 +1373,12 @@ fun ReadingScreen(state: AppState) {
         MicFab(
             phase = phase,
             modifier = Modifier.align(Alignment.BottomEnd)
-                .padding(end = 16.dp, bottom = 14.dp),
+                .padding(
+                    end = 16.dp,
+                    // الميكروفون رجع زي ما كان جنب الصوت في نفس
+                    // الصف تحت (أحمد 2026-12-28)، مش فوق القفل.
+                    bottom = if (hasPendingDonation) 94.dp else 14.dp,
+                ),
             onStop = { stopSession() },
             onStart = {
                 listenGen++
@@ -1250,6 +1395,194 @@ fun ReadingScreen(state: AppState) {
             },
         )
 
+        // وضع القفل في نفس صف الميكروفون والصوت جنب الصوت على
+        // طول (أحمد 2026-12-28)، مش تحت الميكروفون: أخضر مفعّل
+        // وأحمر مش مفعّل. الصوت عند end=78 وحجمه 48، فالقفل
+        // يبدأ بعديه بمسافة 8 ومركزه على مركز الصف نفسه.
+        if (ChildLock.iconEnabled && !ChildLock.remoteDisabled) {
+            Circle3DButton(
+                modifier = Modifier.align(Alignment.BottomEnd)
+                    .padding(end = 134.dp, bottom = if (hasPendingDonation) 100.dp else 20.dp),
+                size = 40.dp,
+                topColor = if (ChildLock.locked) Color(0xFF16A34A) else Color(0xFFD32F2F),
+                bottomColor = if (ChildLock.locked) Color(0xFF065F46) else Color(0xFF7F1010),
+                borderColor = Gold.copy(alpha = 0.9f),
+                onClick = {
+                    when {
+                        ChildLock.locked -> childLockDialog = ChildLockMode.UNLOCK
+                        // اختيارات القفل براحته: تعيين كلمة سر أو تفعيل
+                        else -> childLockOptions = true
+                    }
+                },
+            ) {
+                Icon(
+                    if (ChildLock.locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                    contentDescription = if (ChildLock.locked) "القفل مفعّل" else "فعّل القفل",
+                    tint = Color.White, modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+        childLockDialog?.let { mode ->
+            ChildLockDialog(mode = mode, context = context,
+                email = me?.email ?: "", userId = me?.userId ?: 0,
+                onDismiss = { childLockDialog = null },
+                onDone = { childLockDialog = null })
+        }
+        if (childLockOptions) {
+            ChildLockOptionsDialog(
+                email = me?.email ?: "", userId = me?.userId ?: 0,
+                onDismiss = { childLockOptions = false },
+                onActivate = {
+                    childLockOptions = false
+                    // تأكيد نعم/لا قبل التفعيل عشان ما يتفعلش بالغلط
+                    childLockConfirm = true
+                },
+                onSetPassword = {
+                    childLockOptions = false
+                    childLockDialog = if (ChildLock.hasPin)
+                        ChildLockMode.CHANGE else ChildLockMode.SET_ONLY
+                },
+            )
+        }
+        if (childLockConfirm) {
+            ChildLockConfirmDialog(
+                onDismiss = { childLockConfirm = false },
+                onConfirm = {
+                    childLockConfirm = false
+                    if (ChildLock.hasPin) ChildLock.lock(context)
+                    else childLockDialog = ChildLockMode.SET_AND_LOCK
+                },
+            )
+        }
+
+        // خانة «مهام» على اليمين في نفس صف المايك والسماع،
+        // بشارة حمرا بعدد المكافآت الجاهزة غير المستلمة.
+        if (phase == ReadPhase.IDLE) {
+            Row(
+                Modifier.align(Alignment.BottomStart)
+                    .padding(
+                        start = 16.dp,
+                        bottom = if (hasPendingDonation) 94.dp else 8.dp,
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box {
+                    Circle3DButton(
+                        size = 54.dp,
+                        topColor = Color(0xFF12A58C),
+                        bottomColor = Color(0xFF065F56),
+                        borderColor = Gold.copy(alpha = 0.95f),
+                        onClick = { state.screen = com.iqra.app.Screen.TASKS },
+                    ) {
+                        DailyTasksIcon(Modifier.size(34.dp))
+                    }
+                    DailyTasksBadge(
+                        dailyTaskReadyCount,
+                        Modifier.align(Alignment.TopEnd)
+                            .offset(x = 5.dp, y = (-4).dp),
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
+                Box(
+                    Modifier.clip(RoundedCornerShape(999.dp))
+                        .background(
+                            MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+                        )
+                        .border(
+                            1.dp,
+                            Gold.copy(alpha = 0.65f),
+                            RoundedCornerShape(999.dp),
+                        )
+                        .padding(horizontal = 9.dp, vertical = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "مهام",
+                        fontFamily = PlexArabic,
+                        fontSize = 12.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (state.wirdiConfig.enabled) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box {
+                Circle3DButton(
+                    size = 54.dp,
+                    topColor = Color(0xFF7C5CFF),
+                    bottomColor = Color(0xFF3B2A8F),
+                    borderColor = Gold.copy(alpha = 0.95f),
+                    onClick = { state.screen = com.iqra.app.Screen.WIRDI },
+                ) {
+                    Icon(
+                        Icons.Rounded.NightsStay,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
+                if (wirdiDoneCount > 0) {
+                    Box(
+                        Modifier.align(Alignment.TopEnd)
+                            .offset(x = 5.dp, y = (-4).dp)
+                            .size(24.dp).clip(CircleShape)
+                            .background(Color(0xFF16A34A))
+                            .border(2.dp, Color.White, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            com.iqra.app.data.fmt(wirdiDoneCount),
+                            color = Color.White, fontSize = 12.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                        )
+                    }
+                }
+                }
+                Spacer(Modifier.height(3.dp))
+                Box(
+                    Modifier.clip(RoundedCornerShape(999.dp))
+                        .background(
+                            MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+                        )
+                        .border(
+                            1.dp,
+                            Gold.copy(alpha = 0.65f),
+                            RoundedCornerShape(999.dp),
+                        )
+                        .padding(horizontal = 9.dp, vertical = 2.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "وردي اليومي",
+                        fontFamily = PlexArabic,
+                        fontSize = 12.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                    )
+                }
+            }
+            }
+            }
+        }
+
+        // شريط التبرع المعلق تحت المايك والسماع مباشرة، واضح
+        // باسم المتبرع والجواهر والتقدم والمتبقي صفحات. أول ما
+        // الصفحات تخلص والخادم يصرف، الشريط يتشال فورًا.
+        if (hasPendingDonation) {
+            PendingDonationReadingBar(
+                state = state,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
+            )
+        }
+
         // زرارين الزوم جنب بعض يمين وشمال تحت خالص على اليمين
         // (أحمد 1.0.54): التبعيد أحمر على اليمين خالص والتقريب أخضر
         // جنبه على طول، وبينهم مسافة عشان ما يدوسش غلط، وشارة النسبة
@@ -1260,7 +1593,10 @@ fun ReadingScreen(state: AppState) {
         if (phase != ReadPhase.IDLE) {
             Column(
                 Modifier.align(Alignment.BottomStart)
-                    .padding(start = 14.dp, bottom = 14.dp),
+                    .padding(
+                        start = 14.dp,
+                        bottom = if (hasPendingDonation) 94.dp else 14.dp,
+                    ),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {

@@ -119,40 +119,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.util.UUID
 
-// أزرار ومفتاح تجويد شاشة القراءة (فصل آمن 1.0.72، نفس الشكل)
-/** مفتاح ألوان التجويد تحت صفحة المصحف، بألوان المحرك نفسها */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-internal fun TajweedLegend() {
-    val items = listOf(
-        Color(0xFFC2189B) to "مد ٦ لزومًا",
-        Color(0xFFEC1C7C) to "مد واجب ٤/٥",
-        Color(0xFFF57C00) to "مد ٢/٤/٦",
-        Color(0xFFDD9A00) to "مد حركتين",
-        Color(0xFF1A9E4B) to "إخفاء وغنة",
-        Color(0xFFA8A8A8) to "إدغام/لا يُلفظ",
-        Color(0xFF1E9BE0) to "قلقلة",
-        AllahRed to "لفظ الجلالة",
-    )
-    androidx.compose.foundation.layout.FlowRow(
-        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        items.forEach { (color, label) ->
-            Row(
-                Modifier.padding(horizontal = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(color))
-                Spacer(Modifier.width(4.dp))
-                Text(label, fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-    }
-}
-
+// أزرار شاشة القراءة
 /** زرار دائري ثلاثي الأبعاد فعليًا: قاعدة سفلية ووش يتحرك عند الضغط */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable

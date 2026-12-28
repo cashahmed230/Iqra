@@ -3,6 +3,14 @@ package com.iqra.app.audio
 /**
  * محاكاة منطق البوابة بلا JUnit (غير متاح في مستودع البناء المحلي).
  * تُجمّع وتُشغّل يدويًا بـKotlin compiler؛ أي فشل يرمي AssertionError.
+ *
+ * السلوك المعتمد الحالي:
+ * - دفعة قوية متصلة تمشي فورًا مع القارئ السريع.
+ * - دفعة ضعيفة كبيرة تنتظر تأكيدًا أو مهلة قصيرة.
+ * - spanHold لا يتحرر بالمهلة ولا بالإيقاف؛ لازم حدث مؤكد لاحق.
+ * - Checker لا يرجع بالمؤشر ولا يبطل إتمامًا أُعلن؛ المؤكد عالي
+ *   الثقة قبل عبور الآية يحجز الإتمام مؤقتًا فقط.
+ * - withdrawn لا يرجع بالتقدم للخلف.
  */
 private fun check(cond: Boolean, msg: String) {
     if (!cond) throw AssertionError(msg)
@@ -22,108 +30,202 @@ private fun pos(
     spanStart: GateWord,
     state: String = "locked",
     withdrawn: List<GateWord> = emptyList(),
+    confidence: Double = 1.0,
+    per: Double = 0.0,
+    spanHold: Boolean = false,
 ) = GatePosition(
     timeMs = timeMs,
     state = state,
     expected = end,
-    candidate = GateCandidate(end, spanStart, end),
+    candidate = GateCandidate(end, spanStart, end, confidence, per),
     withdrawn = withdrawn,
+    spanHold = spanHold,
 )
 
 fun main() {
-    // 1) قفز: أول كلمة ثم آخر كلمة (مدى يبدأ عند آخر كلمة) = صفر تقدم/إتمام
+    // 1) قفز: أول كلمة ثم آخر كلمة = صفر تقدم وصفر إتمام.
     run {
         val gate = StrictReadingGate(specs(), GateAyah(1, 1, 4))
         var d = gate.onPosition(pos(600, GateWord(1, 1, 1), GateWord(1, 1, 1)))
         check(gate.acceptedWords == 1 && d.completed.isEmpty(), "first word accepted")
         d = gate.onPosition(pos(1200, GateWord(1, 1, 4), GateWord(1, 1, 4)))
-        check(d.rejectedJump && gate.acceptedWords == 1 && d.completed.isEmpty(),
-            "jump first->last: zero progress, zero completion")
+        check(
+            d.rejectedJump && gate.acceptedWords == 1 && d.completed.isEmpty(),
+            "jump first->last: zero progress, zero completion",
+        )
         d = gate.onPosition(pos(1800, GateWord(1, 2, 1), GateWord(1, 2, 1)))
-        check(d.rejectedJump && gate.currentAyah.ayah == 1 && gate.acceptedWords == 1,
-            "jump to next ayah: zero progress")
+        check(
+            d.rejectedJump && gate.currentAyah.ayah == 1 && gate.acceptedWords == 1,
+            "jump to next ayah: zero progress",
+        )
     }
 
-    // 2) قراءة كاملة بالترتيب، أحداث متجمعة سريعة بمدى مستمر = إتمام كامل
+    // 2) قراءة كاملة بالترتيب، أحداث متجمعة سريعة بمدى مستمر.
     run {
         val gate = StrictReadingGate(specs(), GateAyah(1, 1, 4))
         var d = gate.onPosition(pos(900, GateWord(1, 1, 3), GateWord(1, 1, 1)))
-        check(gate.acceptedWords == 3 && d.completed.isEmpty(),
-            "coalesced fast correct span advances 3 words immediately (1.0.17)")
+        check(
+            gate.acceptedWords == 3 && d.completed.isEmpty(),
+            "coalesced fast correct span advances immediately",
+        )
         d = gate.onPosition(pos(1500, GateWord(1, 2, 2), GateWord(1, 1, 1)))
-        check(d.completed.map { it.key } == listOf("1:1") &&
-            gate.currentAyah.ayah == 2 && gate.acceptedWords == 2,
-            "crossing ayah end in order completes it and continues")
+        check(
+            d.completed.map { it.key } == listOf("1:1") &&
+                gate.currentAyah.ayah == 2 && gate.acceptedWords == 2,
+            "crossing ayah end in order completes it and continues",
+        )
         d = gate.onPosition(pos(2600, GateWord(1, 2, 4), GateWord(1, 1, 1)))
-        check(d.completed.map { it.key } == listOf("1:2") && gate.currentAyah.ayah == 3,
-            "second ayah completes in order")
+        check(
+            d.completed.map { it.key } == listOf("1:2") &&
+                gate.currentAyah.ayah == 3,
+            "second ayah completes in order",
+        )
     }
 
-    // 3) دفعة آية طويلة مرة واحدة = تعليق كامل بصفر تقدم/جواهر
-    // لحد تأكيد لاحق (سلوك 1.0.68 ضد فخ تأخر القراءة السريعة)،
-    // مش اعتماد فوري ولا تقليص جزئي.
+    // 3) دفعة آية كاملة قوية ومتصلة تمشي فورًا مع القارئ السريع.
     run {
         val gate = StrictReadingGate(specs(), GateAyah(1, 3, 10))
         val d = gate.onPosition(pos(500, GateWord(1, 3, 10), GateWord(1, 3, 1)))
-        check(gate.acceptedWords == 0 && d.completed.isEmpty(),
-            "large full-ayah burst held with zero progress and zero gems")
-        Thread.sleep(90)
-        val d2 = gate.onPosition(pos(3200, GateWord(1, 3, 10), GateWord(1, 3, 1)))
-        check(d2.completed.map { it.key } == listOf("1:3"),
-            "confirming event releases held span and completes")
+        check(
+            d.completed.map { it.key } == listOf("1:3"),
+            "strong connected full-ayah burst completes immediately",
+        )
     }
 
-    // 4) كلمة غلط مؤكدة = لا إتمام وإعادة نفس الآية من أولها
+    // 4) دفعة كبيرة ضعيفة الجودة تنتظر، وتتحرر بالمهلة القصيرة.
+    run {
+        val gate = StrictReadingGate(specs(), GateAyah(1, 3, 10))
+        var d = gate.onPosition(
+            pos(
+                500, GateWord(1, 3, 10), GateWord(1, 3, 1),
+                confidence = 0.60, per = 0.40,
+            )
+        )
+        check(
+            gate.acceptedWords == 0 && d.completed.isEmpty(),
+            "weak large burst waits for confirmation",
+        )
+        d = gate.tick(System.currentTimeMillis() + 100)
+        check(d.completed.isEmpty(), "weak burst not released before timeout")
+        d = gate.tick(System.currentTimeMillis() + 500)
+        check(
+            d.completed.map { it.key } == listOf("1:3"),
+            "weak burst released by short timeout",
+        )
+    }
+
+    // 5) spanHold لا يتحرر بالمهلة ولا عند الإيقاف؛ حدث مؤكد يحرره.
+    run {
+        val gate = StrictReadingGate(specs(), GateAyah(1, 3, 10))
+        var d = gate.onPosition(
+            pos(500, GateWord(1, 3, 10), GateWord(1, 3, 1), spanHold = true)
+        )
+        check(
+            gate.acceptedWords == 0 && d.completed.isEmpty(),
+            "spanHold burst gives zero progress",
+        )
+        d = gate.tick(System.currentTimeMillis() + 10_000)
+        check(
+            gate.acceptedWords == 0 && d.completed.isEmpty(),
+            "spanHold is not released by tick",
+        )
+        d = gate.finish()
+        check(
+            gate.acceptedWords == 0 && d.completed.isEmpty(),
+            "spanHold is not released by finish",
+        )
+        Thread.sleep(90)
+        d = gate.onPosition(pos(3200, GateWord(1, 3, 10), GateWord(1, 3, 1)))
+        check(
+            d.completed.map { it.key } == listOf("1:3"),
+            "confirming locked event releases spanHold",
+        )
+    }
+
+    // 6) Checker بعد إتمام مُعلن لا يرجع بالمؤشر ولا يبطل الإتمام.
     run {
         val gate = StrictReadingGate(specs(), GateAyah(1, 1, 4))
-        gate.onPosition(pos(1200, GateWord(1, 1, 4), GateWord(1, 1, 1)))
-        gate.onPosition(pos(1400, GateWord(1, 1, 4), GateWord(1, 1, 1)))
-        gate.onPosition(pos(1400, GateWord(1, 1, 4), GateWord(1, 1, 1)))
-        check(gate.currentAyah.ayah == 2, "provisionally crossed to next ayah")
-        val d = gate.onChecker(
-            GateChecker("e1", "confirmed", "wrong_word", GateWord(1, 1, 3), due = true)
+        val d = gate.onPosition(pos(1200, GateWord(1, 1, 4), GateWord(1, 1, 1)))
+        check(d.completed.map { it.key } == listOf("1:1"), "ayah completes first")
+        val checker = gate.onChecker(
+            GateChecker(
+                "e1", "confirmed", "wrong_word", GateWord(1, 1, 3),
+                due = true, confidence = 0.95,
+            )
         )
-        check(d.resetAyah?.key == "1:1" && d.invalidated.map { it.key } == listOf("1:1") &&
-            gate.currentAyah.ayah == 1 && gate.acceptedWords == 0,
-            "confirmed wrong word invalidates completion and resets same ayah")
-        gate.onPosition(pos(2400, GateWord(1, 1, 4), GateWord(1, 1, 1)))
-        val d2 = gate.onPosition(pos(2600, GateWord(1, 1, 4), GateWord(1, 1, 1)))
-        check(d2.completed.map { it.key } == listOf("1:1"),
-            "rereading reset ayah in order completes it again")
+        check(
+            checker.resetAyah == null && checker.invalidated.isEmpty() &&
+                gate.currentAyah.ayah == 2,
+            "checker after announced completion does not reset or invalidate",
+        )
     }
 
-    // 5) تخطي مؤكد أو شبهة مستحقة أثناء الآية يعيدها فورًا بصريًا
+    // 7) شبهة وحدها لا تحجز إتمامًا عبره المؤشر ولا ترجع به.
     run {
         val gate = StrictReadingGate(specs(), GateAyah(1, 1, 4))
         gate.onPosition(pos(800, GateWord(1, 1, 2), GateWord(1, 1, 1)))
         var d = gate.onChecker(
-            GateChecker("s1", "suspected", "omitted_word", GateWord(1, 1, 2), due = true)
+            GateChecker(
+                "s1", "suspected", "omitted_word", GateWord(1, 1, 2),
+                due = true,
+            )
         )
-        check(d.resetAyah == null && gate.acceptedWords == 2,
-            "single due suspicion does not reset ayah reader is still in")
+        check(
+            d.resetAyah == null && gate.acceptedWords == 2,
+            "single suspicion does not reset ayah",
+        )
         d = gate.onPosition(pos(1600, GateWord(1, 1, 4), GateWord(1, 1, 1)))
-        check(d.completed.isEmpty(),
-            "crossing with due suspicion holds completion, zero gems yet")
-        d = gate.onChecker(
-            GateChecker("s2", "suspected", "omitted_word", GateWord(1, 1, 2), due = true)
+        check(
+            d.completed.map { it.key } == listOf("1:1"),
+            "suspicion alone does not hold completion",
         )
-        check(d.resetAyah?.key == "1:1" && gate.acceptedWords == 0,
-            "second confirming suspicion resets same ayah")
-        gate.onPosition(pos(2400, GateWord(1, 1, 2), GateWord(1, 1, 1)))
-        d = gate.onPosition(pos(3000, GateWord(1, 1, 4), GateWord(1, 1, 1)))
-        check(d.completed.map { it.key } == listOf("1:1"),
-            "rereading after reset completes in order")
-
-        val gate2 = StrictReadingGate(specs(), GateAyah(1, 1, 4))
-        gate2.onPosition(pos(800, GateWord(1, 1, 3), GateWord(1, 1, 1)))
-        val d2 = gate2.onChecker(
-            GateChecker("k1", "confirmed", "skipped_passage", GateWord(1, 1, 2), due = true)
-        )
-        check(d2.resetAyah?.key == "1:1" && gate2.acceptedWords == 0,
-            "confirmed skip resets same ayah")
     }
 
-    // 6) تجويد/تشكيل/غنة/مد لا يمنع؛ بديل حرف مؤكد يمنع ويعيد
+    // 8) مؤكد عالي الثقة قبل عبور الآية يحجز الإتمام مؤقتًا،
+    // ويتحرر بالحسم أو انتهاء المهلة، من غير رجوع بالمؤشر.
+    run {
+        val gate = StrictReadingGate(specs(), GateAyah(1, 1, 4))
+        gate.onPosition(pos(800, GateWord(1, 1, 2), GateWord(1, 1, 1)))
+        gate.onChecker(
+            GateChecker(
+                "c1", "confirmed", "wrong_word", GateWord(1, 1, 2),
+                due = true, confidence = 0.95,
+            )
+        )
+        var d = gate.onPosition(pos(1600, GateWord(1, 1, 4), GateWord(1, 1, 1)))
+        check(
+            d.completed.isEmpty() && gate.currentAyah.ayah == 2,
+            "high-confidence confirmed checker holds completion without rollback",
+        )
+        d = gate.onChecker(
+            GateChecker(
+                "c1", "resolved", "wrong_word", GateWord(1, 1, 2),
+                due = true, confidence = 0.95,
+            )
+        )
+        check(
+            d.completed.map { it.key } == listOf("1:1"),
+            "resolved checker releases held completion",
+        )
+
+        val gate2 = StrictReadingGate(specs(), GateAyah(1, 1, 4))
+        gate2.onPosition(pos(800, GateWord(1, 1, 2), GateWord(1, 1, 1)))
+        gate2.onChecker(
+            GateChecker(
+                "c2", "confirmed", "skipped_passage", GateWord(1, 1, 2),
+                due = true, confidence = 0.95,
+            )
+        )
+        gate2.onPosition(pos(1600, GateWord(1, 1, 4), GateWord(1, 1, 1)))
+        val released = gate2.tick(System.currentTimeMillis() + 5_100)
+        check(
+            released.completed.map { it.key } == listOf("1:1"),
+            "stale confirmed checker expires and releases completion",
+        )
+    }
+
+    // 9) تجويد/تشكيل/غنة/مد لا يمنع؛ بديل حرف مؤكد قبل العبور
+    // يحجز الإتمام مؤقتًا ولا يعيد الآية من أولها.
     run {
         val gate = StrictReadingGate(specs(), GateAyah(1, 1, 4))
         for ((i, cls) in listOf(
@@ -135,37 +237,45 @@ fun main() {
             check(d.resetAyah == null, "non-letter class $cls does not block")
         }
         gate.onPosition(pos(900, GateWord(1, 1, 2), GateWord(1, 1, 1)))
-        val d = gate.onChecker(
-            GateChecker("c1", "confirmed", "consonant_qaf_kaf", GateWord(1, 1, 2), due = true)
+        gate.onChecker(
+            GateChecker(
+                "c3", "confirmed", "consonant_qaf_kaf", GateWord(1, 1, 2),
+                due = true, confidence = 0.95,
+            )
         )
-        check(d.resetAyah?.key == "1:1" && gate.acceptedWords == 0,
-            "confirmed consonant substitution resets same ayah")
+        val d = gate.onPosition(pos(1500, GateWord(1, 1, 4), GateWord(1, 1, 1)))
+        check(
+            d.completed.isEmpty() && d.resetAyah == null &&
+                gate.currentAyah.ayah == 2,
+            "confirmed consonant holds completion without resetting ayah",
+        )
     }
 
-    // 7) حالات غير locked وwithdrawn
+    // 10) lost صفر تقدم، وwithdrawn لا يرجع بالتقدم للخلف.
     run {
         val gate = StrictReadingGate(specs(), GateAyah(1, 1, 4))
         var d = gate.onPosition(
             pos(600, GateWord(1, 1, 4), GateWord(1, 1, 1), state = "lost")
         )
-        check(gate.acceptedWords == 0 && d.completed.isEmpty(),
-            "lost position gives zero progress")
+        check(
+            gate.acceptedWords == 0 && d.completed.isEmpty(),
+            "lost position gives zero progress",
+        )
         gate.onPosition(pos(1200, GateWord(1, 1, 3), GateWord(1, 1, 1)))
         d = gate.onPosition(
-            pos(1500, GateWord(1, 1, 2), GateWord(1, 1, 1),
-                withdrawn = listOf(GateWord(1, 1, 3)))
+            pos(
+                1500, GateWord(1, 1, 2), GateWord(1, 1, 1),
+                withdrawn = listOf(GateWord(1, 1, 3)),
+            )
         )
-        check(gate.acceptedWords == 2, "withdrawn word rolls progress back")
+        check(gate.acceptedWords == 3, "withdrawn does not roll progress back")
     }
 
-    // 8) تجربة أحمد 1.0.3: تخطي عبارة «وهم يوقنون» وقول الآية التالية.
-    // spanStart يبدأ من أول المدى الملتقط (يغطي المؤشر) لكن expected
-    // متجمد عند العبارة المتخطاة: صفر تقدم وصفر جواهر.
+    // 11) تخطي عبارة كاملة مع expected متجمد عندها: صفر تقدم.
     run {
         val baqara = listOf(GateAyah(2, 4, 12), GateAyah(2, 5, 5))
         val gate = StrictReadingGate(baqara, GateAyah(2, 4, 12))
         gate.onPosition(pos(4000, GateWord(2, 4, 8), GateWord(2, 4, 1)))
-        gate.onPosition(pos(4300, GateWord(2, 4, 8), GateWord(2, 4, 1)))
         check(gate.acceptedWords == 8, "read in order up to skipped phrase")
         val jump = GatePosition(
             timeMs = 8000, state = "locked",
@@ -175,73 +285,53 @@ fun main() {
             ),
         )
         var d = gate.onPosition(jump)
-        check(d.rejectedJump && gate.acceptedWords == 8 &&
-            gate.currentAyah.ayah == 4 && d.completed.isEmpty(),
-            "skipping a whole phrase: zero progress, zero completion")
-        // spanHold أيضًا لا يمرر تقدمًا
-        d = gate.onPosition(jump.copy(spanHold = true, expected = GateWord(2, 5, 5)))
-        check(gate.acceptedWords == 8 && d.completed.isEmpty(),
-            "spanHold event gives zero progress")
-        // قول العبارة المتخطاة بالترتيب يكمل الآية
-        gate.onPosition(pos(11000, GateWord(2, 4, 12), GateWord(2, 4, 1)))
-        d = gate.onPosition(pos(11300, GateWord(2, 4, 12), GateWord(2, 4, 1)))
-        check(d.completed.map { it.key } == listOf("2:4"),
-            "saying skipped phrase in order completes the ayah")
+        check(
+            d.rejectedJump && gate.acceptedWords == 8 &&
+                gate.currentAyah.ayah == 4 && d.completed.isEmpty(),
+            "skipping a whole phrase: zero progress, zero completion",
+        )
+        d = gate.onPosition(
+            jump.copy(spanHold = true, expected = GateWord(2, 5, 5))
+        )
+        check(
+            gate.acceptedWords == 8 && d.completed.isEmpty(),
+            "spanHold jump gives zero progress",
+        )
+        d = gate.onPosition(pos(11000, GateWord(2, 4, 12), GateWord(2, 4, 1)))
+        check(
+            d.completed.map { it.key } == listOf("2:4"),
+            "saying skipped phrase in order completes the ayah",
+        )
     }
 
+    // 12) دفعة ضعيفة معلقة تتحسم عند الإيقاف، لا تضيع آخر آية.
+    run {
+        val gate = StrictReadingGate(specs(), GateAyah(1, 1, 4))
+        var d = gate.onPosition(
+            pos(
+                1000, GateWord(1, 1, 4), GateWord(1, 1, 1),
+                confidence = 0.60, per = 0.40,
+            )
+        )
+        // أربع كلمات فقط لا تحتاج تأكيد دفعة كبيرة، فتكمل فورًا.
+        check(
+            d.completed.map { it.key } == listOf("1:1"),
+            "small connected advance completes immediately",
+        )
 
-    // 9) حسم بالمهلة 1.0.8: تقدم متجمع معلّق وشبهة قديمة لا يحبسان إتمامًا
-    run {
-        val gate = StrictReadingGate(specs(), GateAyah(1, 1, 4))
-        var d = gate.onPosition(pos(1000, GateWord(1, 1, 4), GateWord(1, 1, 1)))
-        check(d.completed.isEmpty() && gate.acceptedWords == 0,
-            "burst advance waits for confirmation")
-        d = gate.tick(System.currentTimeMillis() + 500)
-        check(d.completed.isEmpty(), "pending advance not released before timeout")
-        d = gate.tick(System.currentTimeMillis() + 1_300)
-        check(d.completed.map { it.key } == listOf("1:1"),
-            "pending advance released by timeout, completion not trapped")
+        val gate2 = StrictReadingGate(specs(), GateAyah(1, 3, 10))
+        gate2.onPosition(
+            pos(
+                1000, GateWord(1, 3, 10), GateWord(1, 3, 1),
+                confidence = 0.60, per = 0.40,
+            )
+        )
+        d = gate2.finish()
+        check(
+            d.completed.map { it.key } == listOf("1:3"),
+            "weak pending burst is settled on finish",
+        )
     }
-    run {
-        val gate = StrictReadingGate(specs(), GateAyah(1, 1, 4))
-        gate.onPosition(pos(800, GateWord(1, 1, 2), GateWord(1, 1, 1)))
-        gate.onChecker(GateChecker("s9", "suspected", "omitted_word",
-            GateWord(1, 1, 2), due = true, timeMs = 1000))
-        var d = gate.onPosition(pos(1600, GateWord(1, 1, 4), GateWord(1, 1, 1)))
-        check(d.completed.isEmpty(), "due suspicion holds completion")
-        d = gate.tick(9001)
-        check(d.completed.map { it.key } == listOf("1:1"),
-            "stale suspicion expires and releases completion")
-    }
-    
-    // 1.0.17: مؤكد بثقة واطية (دوشة/كلام جنبه) لا يعيد آية صح
-    run {
-        val gate = StrictReadingGate(specs(), GateAyah(1, 1, 4))
-        gate.onPosition(pos(1200, GateWord(1, 1, 4), GateWord(1, 1, 1)))
-        gate.onPosition(pos(1400, GateWord(1, 1, 4), GateWord(1, 1, 1)))
-        var d = gate.onChecker(GateChecker("n1", "confirmed", "wrong_word",
-            GateWord(1, 1, 3), due = true, timeMs = 1300, confidence = 0.40))
-        check(d.resetAyah == null && gate.currentAyah.ayah == 2,
-            "low-confidence confirmed (noise) does not reset correct ayah")
-        d = gate.tick(1300 + 5_100)
-        check(d.resetAyah == null && gate.currentAyah.ayah == 2,
-            "low-confidence noise never invalidates completed ayah")
-        // مؤكد بثقة عالية لسه يعيد
-        val gate2 = StrictReadingGate(specs(), GateAyah(1, 1, 4))
-        gate2.onPosition(pos(1200, GateWord(1, 1, 4), GateWord(1, 1, 1)))
-        gate2.onPosition(pos(1400, GateWord(1, 1, 4), GateWord(1, 1, 1)))
-        val d2 = gate2.onChecker(GateChecker("n2", "confirmed", "wrong_word",
-            GateWord(1, 1, 3), due = true, timeMs = 1300, confidence = 0.95))
-        check(d2.resetAyah?.key == "1:1",
-            "high-confidence confirmed wrong word still resets")
-        // خطأ حرف بثقة متوسطة لا يعيد (الصرامة في الكلمة لا النطق)
-        val gate3 = StrictReadingGate(specs(), GateAyah(1, 1, 4))
-        gate3.onPosition(pos(1200, GateWord(1, 1, 4), GateWord(1, 1, 1)))
-        gate3.onPosition(pos(1400, GateWord(1, 1, 4), GateWord(1, 1, 1)))
-        val d3 = gate3.onChecker(GateChecker("n3", "confirmed", "consonant_sad_sin",
-            GateWord(1, 1, 3), due = true, timeMs = 1300, confidence = 0.70))
-        check(d3.resetAyah == null,
-            "mid-confidence consonant error does not reset")
-    }
+
     println("ALL GATE SIMULATIONS PASSED")
 }

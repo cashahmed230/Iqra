@@ -44,9 +44,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Logout
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Notifications
@@ -55,6 +57,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material.icons.rounded.MilitaryTech
 import androidx.compose.material3.Button
@@ -93,6 +96,7 @@ import androidx.compose.ui.res.painterResource
 import com.iqra.app.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -100,7 +104,9 @@ import androidx.compose.ui.unit.sp
 import com.iqra.app.AppState
 import com.iqra.app.NetKind
 import com.iqra.app.Screen
+import com.iqra.app.audio.EnsembleQuranAsr
 import com.iqra.app.data.Api
+import com.iqra.app.data.boolOf
 import com.iqra.app.data.DeviceProfile
 import com.iqra.app.data.PerfTier
 import com.iqra.app.data.Quran
@@ -516,7 +522,7 @@ fun AccountScreen(state: AppState) {
       }
     }
   }
-  var tab by remember { mutableStateOf(state.accountTab) } // 0 حسابي، 1 سحب، 2 إثباتات
+  var tab by remember { mutableStateOf(state.accountTab) } // 0 حسابي، 1 تبرع، 2 شحن، 3 سحب، 4 إثبات سحب
   LaunchedEffect(state.accountTab) { tab = state.accountTab }
   if (editName) {
     AlertDialog(
@@ -576,24 +582,73 @@ fun AccountScreen(state: AppState) {
         .padding(4.dp),
       horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-      listOf("حسابي", "سحب فلوسي", "إثباتات السحب").forEachIndexed { i, label ->
+      listOf("حسابي", "تبرع", "شحن", "سحب", "إثبات سحب")
+        .forEachIndexed { i, label ->
         val selected = tab == i
+        val donationTab = i == 1
+        val rechargeTab = i == 2
+        val withdrawTab = i == 3
         Box(
-          Modifier.weight(1f).clip(RoundedCornerShape(50))
+          Modifier.weight(if (i == 4) 1.35f else 1f)
+            .clip(RoundedCornerShape(50))
             .background(
-              if (selected) Brush.linearGradient(
-                listOf(Color(0xFF0B7A67), Color(0xFF06222B)))
-              else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
+              when {
+                selected && donationTab -> Brush.linearGradient(
+                  listOf(Color(0xFFF97316), Color(0xFFC2410C)))
+                selected && rechargeTab -> Brush.linearGradient(
+                  listOf(Color(0xFF16A34A), Color(0xFF0B7A67)))
+                selected -> Brush.linearGradient(
+                  listOf(Color(0xFF0B7A67), Color(0xFF06222B)))
+                donationTab -> Brush.linearGradient(
+                  listOf(
+                    Color(0xFFF97316).copy(alpha = 0.24f),
+                    Color(0xFFC2410C).copy(alpha = 0.24f),
+                  ))
+                rechargeTab -> Brush.linearGradient(
+                  listOf(
+                    Color(0xFF16A34A).copy(alpha = 0.22f),
+                    Color(0xFF0B7A67).copy(alpha = 0.22f),
+                  ))
+                else -> Brush.linearGradient(
+                  listOf(Color.Transparent, Color.Transparent))
+              }
+            )
+            .border(
+              if (donationTab || rechargeTab) 1.5.dp else 0.dp,
+              when { donationTab -> Color(0xFFF97316); rechargeTab -> Color(0xFF16A34A); else -> Color.Transparent },
+              RoundedCornerShape(50),
             )
             .clickable { tab = i; state.accountTab = i }
-            .padding(vertical = 10.dp),
+            .padding(horizontal = 3.dp, vertical = 10.dp),
           contentAlignment = Alignment.Center,
         ) {
-          Text(label, fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
-            color = if (selected) Color(0xFFF3D27A)
-              else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1)
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, fontSize = if (i == 4) 11.sp else 12.sp,
+              fontWeight = if (selected || donationTab || rechargeTab) {
+                FontWeight.ExtraBold
+              } else FontWeight.SemiBold,
+              color = when {
+                selected && (donationTab || rechargeTab) -> Color.White
+                selected -> Color(0xFFF3D27A)
+                donationTab -> Color(0xFFF97316)
+                rechargeTab -> Color(0xFF16A34A)
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+              },
+              maxLines = 1, softWrap = false)
+            if (donationTab) {
+              Spacer(Modifier.width(2.dp))
+              Icon(
+                Icons.Rounded.Favorite,
+                contentDescription = null,
+                tint = if (selected) Color.White else Color(0xFFF97316),
+                modifier = Modifier.size(15.dp),
+              )
+            }
+            if (rechargeTab || withdrawTab) {
+              Spacer(Modifier.width(2.dp))
+              GemIcon(Modifier.size(16.dp))
+            }
+          }
         }
       }
     }
@@ -736,7 +791,7 @@ fun AccountScreen(state: AppState) {
             // شريط ليفل حسابي نفس خانة الليفل اللي فوق بالظبط:
             // من الشمال لليمين، LV والنجمة شمال، وكلها برتقاني بتغلي
             LevelBadge(
-              totalGems = me?.totalGems ?: 0,
+              totalGems = me?.effectiveReadingXpGems ?: 0,
               levelGems = state.levelGems,
               serverLevel = me?.level,
               modifier = Modifier.fillMaxWidth(),
@@ -781,8 +836,25 @@ fun AccountScreen(state: AppState) {
           )
           StatCard(
             "فاضل على الليفل الجاي",
-            "${fmt(state.levelGems - ((me?.totalGems ?: 0) % state.levelGems))} جوهرة",
+            "${fmt(state.levelGems - ((me?.effectiveReadingXpGems ?: 0) % state.levelGems))} جوهرة",
             Icons.Rounded.Star, Modifier.weight(1f),
+          )
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          StatCard(
+            "إجمالي السحب",
+            me?.totalWithdrawnGems?.let {
+              "${fmt(it)} جوهرة\n= ${egpText(it, state.gemsPerEgp)}"
+            } ?: "—",
+            Icons.Rounded.Diamond, Modifier.weight(1f),
+          )
+          StatCard(
+            "إجمالي تبرعك للبرنامج",
+            me?.totalProgramDonationsGems?.let {
+              "${fmt(it)} جوهرة\n= ${egpText(it, state.gemsPerEgp)}"
+            } ?: "—",
+            Icons.Rounded.Favorite, Modifier.weight(1f),
           )
         }
         Spacer(Modifier.height(14.dp))
@@ -807,17 +879,45 @@ fun AccountScreen(state: AppState) {
           Modifier.fillMaxWidth().height(58.dp),
           shape = RoundedCornerShape(18.dp),
           colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+            containerColor = Color(0xFFF97316), contentColor = Color.White),
+        ) {
+          Text("تبرع",
+            fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+          Spacer(Modifier.width(8.dp))
+          Icon(Icons.Rounded.Favorite, contentDescription = null,
+            modifier = Modifier.size(23.dp))
+        }
+        Spacer(Modifier.height(10.dp))
+        Button(
+          onClick = { tab = 2; state.accountTab = 2 },
+          Modifier.fillMaxWidth().height(58.dp),
+          shape = RoundedCornerShape(18.dp),
+          colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+            containerColor = Color(0xFF16A34A), contentColor = Color.White),
+        ) {
+          Text("شحن",
+            fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+          Spacer(Modifier.width(8.dp))
+          GemIcon(Modifier.size(26.dp))
+        }
+        Spacer(Modifier.height(10.dp))
+        Button(
+          onClick = { tab = 3; state.accountTab = 3 },
+          Modifier.fillMaxWidth().height(58.dp),
+          shape = RoundedCornerShape(18.dp),
+          colors = androidx.compose.material3.ButtonDefaults.buttonColors(
             containerColor = Color(0xFFE60000), contentColor = Color.White),
         ) {
-          Icon(Icons.Rounded.PhoneAndroid, contentDescription = null,
-            modifier = Modifier.size(22.dp))
+          Text("سحب",
+            fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
           Spacer(Modifier.width(8.dp))
-          Text("اسحب فلوسك على فودافون كاش",
-            fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
+          GemIcon(Modifier.size(26.dp))
         }
         Spacer(Modifier.height(8.dp))
       }
-      1 -> WithdrawTab(state)
+      1 -> DonationTab(state)
+      2 -> RechargeTab(state)
+      3 -> WithdrawTab(state)
       else -> ProofsTab(state)
     }
   }
@@ -877,7 +977,7 @@ fun TajweedAccountCard(state: AppState) {
         return@Column
       }
       Text(
-        "اتقاس على ${fmt(report.optInt("ayahs", 0))} آية • " +
+        "أحدث ${fmt(report.optInt("ayahs", 0))} آية اتقاست • " +
           "${fmt(report.optInt("words", 0))} كلمة • " +
           "${fmt(report.optInt("notes", 0))} ملاحظة",
         fontWeight = FontWeight.SemiBold,
@@ -930,7 +1030,7 @@ fun TajweedAccountCard(state: AppState) {
         )
       }
       Spacer(Modifier.height(4.dp))
-      Text("آخر آيات اتقاست", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+      Text("أحدث 10 آيات اتقاست", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
       Spacer(Modifier.height(8.dp))
       val recent = report.optJSONArray("recent")
       if (recent == null || recent.length() == 0) {
@@ -1286,9 +1386,17 @@ fun WithdrawTab(state: AppState) {
           withdrawError = ""
           sliderTouched = false
           amountText = ""
+          val withdrawSignature = "$phone|$amount"
+          val withdrawKey = state.store.pendingIdempotencyKey(
+            state.me?.username.orEmpty(), "withdraw", withdrawSignature,
+          )
           scope.launch {
             try {
-              val res = Api.withdraw(phone, amount)
+              val res = Api.withdraw(phone, amount, withdrawKey)
+              state.store.clearPendingIdempotencyKey(
+                state.me?.username.orEmpty(), "withdraw",
+                withdrawSignature,
+              )
               if (res.has("gems")) {
                 state.me?.let {
                   state.me = it.copy(gems = res.optLong("gems", it.gems))
@@ -1326,42 +1434,214 @@ fun ProofsTab(state: AppState) {
   // آخر إثباتات محفوظة فورًا بلا دوّار، وتتحدث في الخلفية
   val items = state.proofs
   LaunchedEffect(Unit) { state.refreshProofs() }
+  // الأدمن بس: الضغط على متبرع أو صاحب سحب يفتح تفاصيله كاملة
+  // ويتحكم فيه زي الترتيب (حظر وكل حاجة). الخادم ما بيبعتش
+  // اسم المستخدم أصلًا لغير الأدمن.
+  val scope = rememberCoroutineScope()
+  var adminDetail by remember { mutableStateOf<JSONObject?>(null) }
+  fun openAdminDetail(username: String) {
+    if (state.me?.isAdmin != true || username.isBlank()) return
+    scope.launch {
+      runCatching { Api.adminUser(username) }
+        .onSuccess { adminDetail = it.optJSONObject("user") ?: it }
+    }
+  }
   when {
-    items.isEmpty() -> EmptyNote("لسه مفيش سحوبات اتعملت. خليك أول واحد يقرأ ويسحب ")
+    items.isEmpty() -> EmptyNote(
+      "لسه مفيش سحوبات أو تبرعات. خليك أول واحد يقرأ ويسحب أو يتبرع 🧡")
     else -> LazyColumn {
       items(items) { w ->
         val gems = w.longOf("amount_gems", "gems", "amount")
         val egp = w.optDouble("amount_egp", -1.0)
-        Card(Modifier.fillMaxWidth().padding(vertical = 4.dp), shape = RoundedCornerShape(16.dp)) {
-          Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            AvatarCircle(w.strOf("display_name", "username", "user", default = "؟"))
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-              Text(w.strOf("display_name", "username", "user"), fontWeight = FontWeight.SemiBold)
-              Text(relativeTime(w.strOf("created_at", "date", "paid_at")),
-                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val kind = w.strOf("kind", "type").lowercase()
+        val isDonation = kind in setOf(
+          "program_donation", "donation", "donation_program",
+        ) || w.boolOf("is_donation", "donation")
+        if (isDonation) {
+          val donorName = if (w.boolOf("anonymous", "is_anonymous")) {
+            "فاعل خير"
+          } else {
+            w.strOf(
+              "donor_name", "donor_display_name", "display_name",
+              "username", "user",
+            ).ifBlank { "فاعل خير" }
+          }
+          Card(
+            Modifier.fillMaxWidth().padding(vertical = 4.dp)
+              .border(1.5.dp, Color(0xFFF97316), RoundedCornerShape(18.dp))
+              .clickable {
+                openAdminDetail(w.strOf("donor_username", "username", "user"))
+              },
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(
+              containerColor = Color(0xFFF97316).copy(alpha = 0.13f),
+            ),
+          ) {
+            Row(
+              Modifier.padding(14.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Box(
+                Modifier.size(48.dp).clip(CircleShape)
+                  .background(Brush.linearGradient(
+                    listOf(Color(0xFFF97316), Color(0xFFC2410C)))),
+                contentAlignment = Alignment.Center,
+              ) {
+                Icon(
+                  Icons.Rounded.Favorite,
+                  contentDescription = null,
+                  tint = Color.White,
+                  modifier = Modifier.size(27.dp),
+                )
+              }
+              Spacer(Modifier.width(12.dp))
+              Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  Box(
+                    Modifier.clip(RoundedCornerShape(50))
+                      .background(Color(0xFFF97316))
+                      .padding(horizontal = 10.dp, vertical = 3.dp),
+                  ) {
+                    Text(
+                      "تبرع",
+                      color = Color.White,
+                      fontWeight = FontWeight.ExtraBold,
+                      fontSize = 13.sp,
+                    )
+                  }
+                  Spacer(Modifier.width(8.dp))
+                  Text(
+                    donorName,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 16.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
+                Text(
+                  listOf(
+                    "تبرع للبرنامج",
+                    relativeTime(w.strOf("created_at", "date", "paid_at")),
+                  ).filter { it.isNotBlank() }.joinToString(" • "),
+                  fontSize = 12.sp,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+              Column(horizontalAlignment = Alignment.End) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  Text(
+                    fmt(gems),
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFFC2410C),
+                    fontSize = 17.sp,
+                  )
+                  Spacer(Modifier.width(4.dp))
+                  GemIcon(Modifier.size(20.dp))
+                }
+                Text(
+                  egpText(gems, state.gemsPerEgp),
+                  fontSize = 12.sp,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
             }
-            Column(horizontalAlignment = Alignment.End) {
-              Text(if (egp >= 0) "${fmt(egp.toLong())} جنيه" else egpText(gems, state.gemsPerEgp),
-                fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-              Text(" ${fmt(gems)}", fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+        } else {
+          Card(
+            Modifier.fillMaxWidth().padding(vertical = 4.dp)
+              .clickable {
+                openAdminDetail(w.strOf("username", "user"))
+              },
+            shape = RoundedCornerShape(16.dp)) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+              AvatarCircle(w.strOf("display_name", "username", "user", default = "؟"))
+              Spacer(Modifier.width(12.dp))
+              Column(Modifier.weight(1f)) {
+                Text(w.strOf("display_name", "username", "user"), fontWeight = FontWeight.SemiBold)
+                Text(relativeTime(w.strOf("created_at", "date", "paid_at")),
+                  fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
+              Column(horizontalAlignment = Alignment.End) {
+                Text(if (egp >= 0) "${fmt(egp.toLong())} جنيه" else egpText(gems, state.gemsPerEgp),
+                  fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                Text(" ${fmt(gems)}", fontSize = 12.sp,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
             }
           }
         }
       }
     }
   }
+  adminDetail?.let { detail ->
+    AdminUserDialog(state, detail,
+      onClose = { adminDetail = null },
+      onChanged = {
+        adminDetail = null
+        state.refreshProofs()
+        state.refreshAdminUsers()
+      })
+  }
 }
 
 // ---------------- الترتيب ----------------
 
+/** شارة مكافأة قصيرة: «مكافأة = الرقم» وأيقونة جوهرة بس. */
+@Composable
+private fun ExpectedRewardPill(amount: Long, onPodium: Boolean = false) {
+  val label = "مكافأة = ${fmt(amount)}"
+  val fontSize = when {
+    onPodium && label.length <= 16 -> 11.sp
+    onPodium && label.length <= 20 -> 10.sp
+    onPodium -> 9.sp
+    label.length <= 16 -> 13.sp
+    label.length <= 20 -> 12.sp
+    label.length <= 24 -> 11.sp
+    else -> 10.sp
+  }
+  Box(
+    Modifier.fillMaxWidth()
+      .clip(RoundedCornerShape(50))
+      .background(
+        if (onPodium) Color.White.copy(alpha = 0.22f)
+        else Color(0xFFC9A227).copy(alpha = 0.16f),
+      )
+      .border(
+        1.dp,
+        if (onPodium) Color.White.copy(alpha = 0.55f)
+        else Color(0xFFC9A227).copy(alpha = 0.55f),
+        RoundedCornerShape(50),
+      )
+      .padding(horizontal = 4.dp, vertical = 3.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      Text(
+        label,
+        color = if (onPodium) Color.White else MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = fontSize,
+        maxLines = 1,
+        softWrap = false,
+        textAlign = TextAlign.Center,
+      )
+      Spacer(Modifier.width(3.dp))
+      GemIcon(Modifier.size(if (onPodium) 13.dp else 15.dp))
+    }
+  }
+}
+
 @Composable
 fun LeaderboardScreen(state: AppState) {
-  var period by remember { mutableStateOf("daily") }
+  var selectedPeriod by remember { mutableStateOf("daily") }
+  val rewardsEnabled = state.leaderboardRewardConfig.normalized().enabled
+  // تعطيل المكافآت يشيل خانات اليوم/الأسبوع/الشهر والمكافآت من
+  // عند المستخدمين؛ الترتيب نفسه يفضل ظاهرًا من بيانات اليوم.
+  val period = if (rewardsEnabled) selectedPeriod else "daily"
   // للأدمن فقط: الضغط على أي مستخدم يفتح تفاصيله كاملة زي لوحة الأدمن
   val scope = rememberCoroutineScope()
   var adminDetail by remember { mutableStateOf<JSONObject?>(null) }
+  var publicProfileRow by remember { mutableStateOf<JSONObject?>(null) }
   fun openAdminDetail(username: String) {
     if (state.me?.isAdmin != true || username.isBlank()) return
     scope.launch {
@@ -1377,6 +1657,9 @@ fun LeaderboardScreen(state: AppState) {
   LaunchedEffect(period) {
     while (true) {
       kotlinx.coroutines.delay(15_000)
+      // الشاشة فضلت مفتوحة عبر نهاية الفترة: كاش الفترة اللي
+      // خلصت يتشال حتى لو التحديث اللي بعده فشل.
+      state.pruneExpiredLeaderboardCache()
       state.refreshLeaderboard(period)
     }
   }
@@ -1384,7 +1667,8 @@ fun LeaderboardScreen(state: AppState) {
   var championCelebrated by remember { mutableStateOf(false) }
   var championTrigger by remember { mutableStateOf(0) }
   val firstIsMe = items.firstOrNull()
-    ?.strOf("username", "user") == state.me?.username &&
+    ?.strOf("username", "user")
+    ?.equals(state.me?.username, ignoreCase = true) == true &&
     state.me?.username?.isNotBlank() == true
   val cachedMyRank = state.leaderboardMeByPeriod[period]
     ?.longOf("rank", default = -1) ?: -1
@@ -1398,19 +1682,70 @@ fun LeaderboardScreen(state: AppState) {
     LeaderboardAnimatedBackground(state.dark, Modifier.matchParentSize())
   Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp)) {
     SectionTitle("ترتيب القراء ")
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      listOf("daily" to "اليوم", "weekly" to "الأسبوع", "monthly" to "الشهر").forEach { (k, label) ->
-        FilterChip(selected = period == k, onClick = { period = k }, label = { Text(label) })
+    if (rewardsEnabled) {
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("daily" to "اليوم", "weekly" to "الأسبوع", "monthly" to "الشهر").forEach { (k, label) ->
+          FilterChip(
+            selected = selectedPeriod == k,
+            onClick = { selectedPeriod = k },
+            label = { Text(label) },
+          )
+        }
+      }
+      Spacer(Modifier.height(12.dp))
+    }
+    val myInfo = state.leaderboardMeByPeriod[period]
+    val myListedIndex = items.indexOfFirst {
+      it.strOf("username", "user")
+        .equals(state.me?.username, ignoreCase = true)
+    }
+    // رقم الترتيب تسلسلي بلا تكرار: اللي في القائمة رقمه موضعه
+    // فيها (16 ثم 17 عند التعادل)، وبره الخمسين رقم الخادم.
+    val myRank = if (myListedIndex >= 0) {
+      (myListedIndex + 1).toLong()
+    } else {
+      myInfo?.longOf("rank", default = -1) ?: -1
+    }
+    // جواهر الفترة من صف «أنت» أو صفي المدرج أيهما أحدث: صف
+    // «أنت» القديم/الناقص ما يخفيش قراءة باينة في القائمة.
+    val myGems = maxOf(
+      myInfo?.longOf("gems", "total_gems", "earned", "score") ?: 0L,
+      items.getOrNull(myListedIndex)
+        ?.longOf("gems", "total_gems", "earned", "score") ?: 0L,
+    )
+    val iAmListed = myListedIndex >= 0
+    var rewardNowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(period) {
+      while (true) {
+        rewardNowMillis = System.currentTimeMillis()
+        kotlinx.coroutines.delay(1_000)
       }
     }
-    Spacer(Modifier.height(12.dp))
-    val myInfo = state.leaderboardMeByPeriod[period]
-    val myRank = myInfo?.longOf("rank", default = -1) ?: -1
-    val myGems = myInfo?.longOf("gems", default = 0) ?: 0
-    val iAmListed = items.any { it.strOf("username", "user") == state.me?.username }
-    when {
-      items.isEmpty() -> EmptyNote("لسه مفيش قراءة متسجلة في الفترة دي. ابدأ أنت وكون الأول ")
-      else -> LazyColumn {
+    val rewardConfig = state.leaderboardRewardConfig.normalized()
+    val rewardMeta = state.leaderboardRewardMetaByPeriod[period]
+    val periodTotalGems = listOf(
+      "period_total_gems", "total_period_gems", "period_gems",
+    ).firstNotNullOfOrNull { key ->
+      rewardMeta?.optLong(key, 0L)?.takeIf { it > 0 }
+    } ?: items.sumOf { it.longOf("gems", "total_gems", "earned", "score") }
+    val rewardPool = rewardMeta?.optLong("reward_pool_gems", 0L)
+      ?.takeIf { it > 0 }
+      ?: leaderboardRewardPool(periodTotalGems, rewardConfig)
+    val expectedRewards = leaderboardRewardsFromPool(rewardPool, rewardConfig)
+    if (rewardsEnabled) GlassCard(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+      CountdownRankRow(
+        leaderboardCountdownText(period, rewardNowMillis, state.dailyTasksConfig.leaderboardDailyResetHourCairo),
+        myRank,
+      )
+    }
+    // صف «أنت» بيظهر دايمًا حتى لو القائمة فاضية أو لسه ما قرأش
+    // في الفترة: محدش يفتح الترتيب ويلاقي نفسه غايب (1.0.74)
+    LazyColumn {
+        if (items.isEmpty()) {
+          item {
+            EmptyNote("لسه مفيش قراءة متسجلة في الفترة دي. ابدأ أنت وكون الأول ")
+          }
+        }
         // منصة الأوائل: الأول والثاني والثالث بأشكال فخمة مميزة
         item {
           val top = items.take(3)
@@ -1426,7 +1761,7 @@ fun LeaderboardScreen(state: AppState) {
               val username = u.strOf("username", "user")
               val displayName = u.strOf("display_name").ifBlank { username.substringBefore("@") }
               val gems = u.longOf("gems", "total_gems", "earned", "score")
-              val isMe = username == state.me?.username
+              val isMe = username.equals(state.me?.username, ignoreCase = true)
               val (grad, icon) = when (idx) {
                 0 -> listOf(Color(0xFFF6D365), Color(0xFFC9A227), Color(0xFF8A6D1F)) to Icons.Rounded.EmojiEvents
                 1 -> listOf(Color(0xFFE8EEF2), Color(0xFF9AA7B1), Color(0xFF5F6B73)) to Icons.Rounded.WorkspacePremium
@@ -1435,8 +1770,7 @@ fun LeaderboardScreen(state: AppState) {
               Column(
                 Modifier.weight(1f)
                   .clip(RoundedCornerShape(20.dp))
-                  .then(if (state.me?.isAdmin == true)
-                    Modifier.clickable { openAdminDetail(username) } else Modifier)
+                  .clickable { publicProfileRow = u }
                   .background(Brush.verticalGradient(grad))
                   .then(if (isMe) Modifier.border(2.dp, Color(0xFF0B7A67), RoundedCornerShape(20.dp)) else Modifier)
                   .padding(horizontal = 6.dp, vertical = if (idx == 0) 16.dp else 11.dp),
@@ -1447,10 +1781,15 @@ fun LeaderboardScreen(state: AppState) {
                 Spacer(Modifier.height(6.dp))
                 FramedAvatar(displayName.ifBlank { "؟" }, u.strOf("avatar_url").ifBlank { null }, (idx + 1).toLong(), if (idx == 0) 40 else 34)
                 Spacer(Modifier.height(6.dp))
-                Text(if (isMe) "$displayName (أنت)" else displayName,
+                Text(leaderboardName(displayName, isMe),
                   color = Color.White, fontWeight = FontWeight.ExtraBold,
-                  fontSize = if (idx == 0) 16.sp else 14.sp, maxLines = 1,
-                  overflow = TextOverflow.Ellipsis)
+                  fontSize = if (idx == 0) 15.sp else 13.sp, maxLines = 1,
+                  overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                  modifier = Modifier.fillMaxWidth())
+                if (u.latestBadge() != null) {
+                  Spacer(Modifier.height(3.dp))
+                  LatestBadgePill(u, onPodium = true)
+                }
                 Text(fmt(idx + 1), color = Color.White.copy(alpha = 0.92f),
                   fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1459,6 +1798,26 @@ fun LeaderboardScreen(state: AppState) {
                   Text(fmt(gems), color = Color.White, fontWeight = FontWeight.ExtraBold,
                     fontSize = 14.sp)
                 }
+                if (rewardsEnabled && idx < rewardConfig.winnerCount) {
+                  Spacer(Modifier.height(3.dp))
+                  ExpectedRewardPill(
+                    expectedRewards.getOrElse(idx) { 0L }, onPodium = true,
+                  )
+                }
+                if (u.firstStreak() >= 2) {
+                  Spacer(Modifier.height(3.dp))
+                  FirstStreakPill(u.firstStreak(), onPodium = true)
+                }
+                Spacer(Modifier.height(4.dp))
+                LeaderboardSupportPill(
+                  state = state,
+                  board = "reading",
+                  period = period,
+                  row = u,
+                  onPodium = true,
+                )
+                Spacer(Modifier.height(4.dp))
+                LeaderboardFollowPill(state, u, onPodium = true)
               }
             }
           }
@@ -1468,20 +1827,20 @@ fun LeaderboardScreen(state: AppState) {
         items(
           items.drop(3).withIndex().toList(),
           key = { (i, u) ->
-            u.strOf("username", "user").ifBlank { "row$i" }
+            "lb-${i + 4}-" +
+              u.strOf("username", "user").ifBlank { "row" }
           },
         ) { (i, u) ->
           val index = i + 3
           val username = u.strOf("username", "user")
           val displayName = u.strOf("display_name").ifBlank { username.substringBefore("@") }
           val gems = u.longOf("gems", "total_gems", "earned", "score")
-          val rank = u.longOf("rank", default = (index + 1).toLong())
-          val isMe = username == state.me?.username
+          val rank = (index + 1).toLong()
+          val isMe = username.equals(state.me?.username, ignoreCase = true)
           GlassCard(
             Modifier.fillMaxWidth().padding(vertical = 4.dp)
               .then(if (isMe) Modifier.border(1.5.dp, Color(0xFFC9A227), RoundedCornerShape(22.dp)) else Modifier)
-              .then(if (state.me?.isAdmin == true)
-                Modifier.clickable { openAdminDetail(username) } else Modifier)
+              .clickable { publicProfileRow = u }
           ) {
             Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
               Box(
@@ -1496,13 +1855,36 @@ fun LeaderboardScreen(state: AppState) {
               FramedAvatar(displayName.ifBlank { "؟" }, u.strOf("avatar_url").ifBlank { null }, rank, 32)
               Spacer(Modifier.width(10.dp))
               Column(Modifier.weight(1f)) {
-                Text(if (isMe) "$displayName (أنت)" else displayName,
-                  fontWeight = FontWeight.SemiBold, maxLines = 1,
+                Text(leaderboardName(displayName, isMe),
+                  fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1,
                   overflow = TextOverflow.Ellipsis)
                 val lvl = u.longOf("level", default = -1)
                 if (lvl >= 0) Text("ليفل ${fmt(lvl)}", fontSize = 12.sp,
                   color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (u.latestBadge() != null) {
+                  Spacer(Modifier.height(3.dp))
+                  LatestBadgePill(u)
+                }
+                if (rewardsEnabled && rank <= rewardConfig.winnerCount) {
+                  Spacer(Modifier.height(3.dp))
+                  ExpectedRewardPill(
+                    expectedRewards.getOrElse((rank - 1).toInt()) { 0L },
+                  )
+                }
+                if (u.firstStreak() >= 2) {
+                  Spacer(Modifier.height(3.dp))
+                  FirstStreakPill(u.firstStreak())
+                }
+                // متابعة تحت الاسم مش جنبه، فالاسم ياخد عرض
+                // الصف كله والجواهر بس اللي على الطرف.
+                if (!username.equals(state.me?.username, ignoreCase = true)) {
+                  Spacer(Modifier.height(4.dp))
+                  Box(Modifier.width(92.dp)) {
+                    LeaderboardFollowPill(state, u)
+                  }
+                }
               }
+              Spacer(Modifier.width(8.dp))
               Row(verticalAlignment = Alignment.CenterVertically) {
                 GemIcon(Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
@@ -1512,8 +1894,9 @@ fun LeaderboardScreen(state: AppState) {
             }
           }
         }
-        // لو مش في أعلى 50 يظهر ترتيبه الحالي وجمع كام
-        if (!iAmListed && myRank > 0) {
+        // صف «أنت» دايمًا لو مش في أعلى 50: برقمه لو معروف،
+        // وبجواهره على أي حال، وحتى لو لسه صفر في الفترة دي
+        if (!iAmListed) {
           item {
             Spacer(Modifier.height(8.dp))
             GlassCard(
@@ -1526,16 +1909,38 @@ fun LeaderboardScreen(state: AppState) {
                     .background(Brush.verticalGradient(listOf(Color(0xFF12A58C), Color(0xFF065F56)))),
                   contentAlignment = Alignment.Center,
                 ) {
-                  Text(fmt(myRank), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold,
+                  Text(if (myRank > 0) fmt(myRank) else "—", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold,
                     color = Color.White)
                 }
                 Spacer(Modifier.width(10.dp))
-                FramedAvatar(state.me?.displayName?.ifBlank { "؟" } ?: "؟", myInfo?.strOf("avatar_url")?.ifBlank { null } ?: state.me?.avatarUrl, myRank, 32)
+                FramedAvatar(state.me?.displayName?.ifBlank { "؟" } ?: "؟", myInfo?.strOf("avatar_url")?.ifBlank { null } ?: state.me?.avatarUrl, myRank.coerceAtLeast(1), 32)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                  Text("${state.me?.displayName?.ifBlank { state.me?.username?.substringBefore("@") ?: "" } ?: ""} (أنت)", fontWeight = FontWeight.SemiBold)
-                  Text("ترتيبك الحالي", fontSize = 12.sp,
+                  Text(leaderboardName(state.me?.displayName?.ifBlank { state.me?.username?.substringBefore("@") ?: "" } ?: "", isMe = true),
+                    fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                  Text(
+                    when {
+                      myRank > 0 -> "ترتيبك الحالي"
+                      myGems > 0 -> "جواهرك في الفترة دي"
+                      else -> "لسه ما قرأتش في الفترة دي، ابدأ وادخل الترتيب"
+                    },
+                    fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  if (myInfo?.latestBadge() != null) {
+                    Spacer(Modifier.height(3.dp))
+                    myInfo?.let { LatestBadgePill(it) }
+                  }
+                  if (rewardsEnabled && myRank in 1..rewardConfig.winnerCount.toLong()) {
+                    Spacer(Modifier.height(3.dp))
+                    ExpectedRewardPill(
+                      expectedRewards.getOrElse((myRank - 1).toInt()) { 0L },
+                    )
+                  }
+                  if ((myInfo?.firstStreak() ?: 0L) >= 2) {
+                    Spacer(Modifier.height(3.dp))
+                    FirstStreakPill(myInfo?.firstStreak() ?: 0L)
+                  }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                   GemIcon(Modifier.size(18.dp))
@@ -1548,10 +1953,20 @@ fun LeaderboardScreen(state: AppState) {
             Spacer(Modifier.height(10.dp))
           }
         }
-      }
     }
   }
     ChampionFireworks(championTrigger)
+  }
+  publicProfileRow?.let { row ->
+    PublicProfileDialog(
+      state = state,
+      row = row,
+      onClose = { publicProfileRow = null },
+      onAdminDetail = { username ->
+        publicProfileRow = null
+        openAdminDetail(username)
+      },
+    )
   }
   adminDetail?.let { detail ->
     AdminUserDialog(state, detail,
@@ -1602,6 +2017,8 @@ fun BroadcastsScreen(state: AppState) {
         items(state.broadcasts.take(50)) { b ->
           val id = b.strOf("id", "_id")
           val read = id in state.store.readBroadcastIds()
+          val winnerNotice = com.iqra.app.data.isLeaderboardWinnerBroadcast(b) ||
+            com.iqra.app.data.isStreakBadgeBroadcast(b)
           val image = b.strOf("image_url", "image")
           val link = b.strOf("link_url", "link", "url")
           Card(
@@ -1613,20 +2030,28 @@ fun BroadcastsScreen(state: AppState) {
                   scope.launch { runCatching { Api.markBroadcastRead(id) } }
                 }
                 if (link.isNotBlank()) runCatching {
-                  context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+                  // روابط الإذاعة https/http بس؛ intent/file/tel
+                  // وغيرها ما تتفتحش من إشعار أبدًا.
+                  val uri = Uri.parse(link)
+                  if (uri.scheme.equals("https", true) ||
+                    uri.scheme.equals("http", true)) {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                  }
                 }
               },
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(
-              containerColor = if (read) MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+              containerColor = if (winnerNotice) Color(0xFFC9A227).copy(alpha = 0.20f)
+              else if (read) MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
               else Color(0xFFC9A227).copy(alpha = 0.16f)),
           ) {
             Column(Modifier.padding(16.dp)) {
               Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Notifications, contentDescription = null,
+                if (winnerNotice) GemIcon(Modifier.size(26.dp))
+                else Icon(Icons.Rounded.Notifications, contentDescription = null,
                   tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(8.dp))
-                Text(b.strOf("title").ifBlank { "رسالة من الإدارة" },
+                Text(com.iqra.app.data.broadcastDisplayTitle(b),
                   fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 if (!read) Box(Modifier.size(10.dp).clip(CircleShape)
                   .background(MaterialTheme.colorScheme.error))
@@ -1638,7 +2063,7 @@ fun BroadcastsScreen(state: AppState) {
                     modifier = Modifier.size(20.dp))
                 }
               }
-              val body = b.strOf("body", "message", "text")
+              val body = com.iqra.app.data.broadcastDisplayBody(b)
               if (body.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
                 Text(body, fontSize = 14.sp)
@@ -1725,6 +2150,47 @@ fun SettingsScreen(state: AppState) {
       Box(Modifier.weight(1f).height(1.5.dp)
         .background(Brush.horizontalGradient(listOf(Color(0xFFC9A227), Color.Transparent))))
     }
+
+    // لوحة الأدمن أول خانة في الإعدادات، للأدمن بس؛ المستخدم
+    // العادي ما يشوفهاش أصلًا (طلب أحمد تجريبي 1.0.73).
+    if (state.me?.canAdmin == true) {
+      GlassCard(
+        Modifier.fillMaxWidth().clickable { state.screen = Screen.ADMIN }
+      ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+          Icon(Icons.Rounded.AdminPanelSettings,
+            contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+          Spacer(Modifier.width(12.dp))
+          Column(Modifier.weight(1f)) {
+            Text("لوحة الأدمن", fontWeight = FontWeight.ExtraBold)
+            Text(
+              if (state.adminPendingWithdrawals > 0) {
+                "طلبات سحب مستنية: ${fmt(state.adminPendingWithdrawals)}"
+              } else "إدارة التطبيق والمستخدمين والسحب",
+              fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+          if (state.adminPendingWithdrawals > 0) {
+            Box(
+              Modifier.clip(CircleShape)
+                .background(Color(0xFFC2410C))
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              Text(fmt(state.adminPendingWithdrawals), color = Color.White,
+                fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+            }
+            Spacer(Modifier.width(8.dp))
+          }
+          Text("‹", fontSize = 22.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+      }
+      Spacer(Modifier.height(12.dp))
+    }
+
+    // تبديل الحساب العائلي بنفس الجيميل: ما يظهرش إلا لو
+    // الصلاحية مفعّلة أو فيه حسابات إضافية (1.0.74).
+    FamilyAccountSection(state)
 
     GlassCard(Modifier.fillMaxWidth()) {
       Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1968,21 +2434,27 @@ fun SettingsScreen(state: AppState) {
 
     Spacer(Modifier.height(16.dp))
     Text("محرك القراءة", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-    Text(
-      "الخفيف مضمّن جوه التطبيق وهو الافتراضي، فالمايك يجهز من غير تنزيل. الكامل اختياري وينزّل حوالي ٦٥ ميجا لو عايز تجرّبه. ولو محرك وقع على جهازك، البديل الاحتياطي يشتغل لوحده.",
-      fontSize = 13.sp,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-      lineHeight = 20.sp,
-    )
     Spacer(Modifier.height(10.dp))
-    var modelChoice by remember { mutableStateOf(state.tilawa.modelChoice) }
+    // محركات مرقمة في مربع واحد (أحمد): 1 الافتراضي المفعل،
+    // 2 تنزيل حوالي 65 ميجا، 3 تنزيل حوالي 88 ميجا، 4 محرك 1
+    // + مساعد Gemini الاختياري بمفتاح المستخدم نفسه.
+    var engineChoice by remember { mutableStateOf(state.tilawa.engineChoice) }
     var modelBusy by remember { mutableStateOf(false) }
     var modelError by remember { mutableStateOf("") }
     var fullProgress by remember { mutableStateOf(state.tilawa.fullDownloadProgress) }
     var fullDownloading by remember { mutableStateOf(state.tilawa.fullDownloading) }
     var fullDownloaded by remember { mutableStateOf(state.tilawa.fullDownloaded) }
     var downloadJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    var confirmMeteredDownload by remember { mutableStateOf(false) }
+    var confirmMeteredDownload by remember { mutableStateOf(0) }
+    var geminiHasKey by remember { mutableStateOf(state.tilawa.geminiHasKey) }
+    var geminiKeyInput by remember { mutableStateOf("") }
+    var geminiMsg by remember { mutableStateOf("") }
+    val fastContext = LocalContext.current
+    var fastDownloaded by remember {
+      mutableStateOf(EnsembleQuranAsr.fastDownloaded(fastContext))
+    }
+    var fastDownloading by remember { mutableStateOf(false) }
+    var fastProgress by remember { mutableStateOf(0) }
     LaunchedEffect(fullDownloading) {
       while (fullDownloading) {
         fullProgress = state.tilawa.fullDownloadProgress
@@ -1993,20 +2465,22 @@ fun SettingsScreen(state: AppState) {
       fullProgress = state.tilawa.fullDownloadProgress
       fullDownloaded = state.tilawa.fullDownloaded
     }
-    fun chooseModel(tier: String) {
+    fun chooseEngine(choice: Int) {
       if (modelBusy) return
       modelBusy = true
       modelError = ""
       scope.launch {
-        val ok = runCatching { state.tilawa.setModelChoice(tier) }
+        val ok = runCatching { state.tilawa.setEngineChoice(choice) }
           .getOrDefault(false)
-        modelChoice = state.tilawa.modelChoice
+        engineChoice = state.tilawa.engineChoice
         fullDownloaded = state.tilawa.fullDownloaded
+        fastDownloaded = EnsembleQuranAsr.fastDownloaded(fastContext)
         if (!ok) {
-          modelError = if (tier == "full") {
-            "النموذج الكامل لسه مش منزّل وسليم، نزّله الأول وبعدين اختاره"
-          } else {
-            "معرفناش نبدّل المحرك دلوقتي، حاول تاني"
+          modelError = when (choice) {
+            2 -> "نزّل محرك رقم ٢ الأول من الزرار اللي تحت"
+            3 -> "نزّل محرك رقم ٣ الأول من الزرار اللي تحت"
+            4 -> "حط مفتاح Gemini بتاعك الأول من الخانة اللي تحت"
+            else -> "معرفناش نبدّل المحرك دلوقتي، حاول تاني"
           }
         }
         modelBusy = false
@@ -2025,10 +2499,10 @@ fun SettingsScreen(state: AppState) {
           val ok = state.tilawa.downloadFull { pct -> fullProgress = pct }
           fullDownloaded = state.tilawa.fullDownloaded
           if (ok) {
-            chooseModel("full")
+            chooseEngine(2)
           } else {
             modelError = state.tilawa.fullDownloadError
-              .ifBlank { "معرفناش ننزّل النموذج الكامل، حاول تاني" }
+              .ifBlank { "معرفناش ننزّل محرك رقم ٢، حاول تاني" }
           }
         } catch (e: kotlinx.coroutines.CancellationException) {
           // إيقاف مقصود، والجزئي محفوظ للاستئناف.
@@ -2039,14 +2513,38 @@ fun SettingsScreen(state: AppState) {
         }
       }
     }
+    fun startFastDownload() {
+      if (fastDownloading || fastDownloaded) return
+      if (state.netKind() == NetKind.OFFLINE) {
+        modelError = "مفيش نت دلوقتي، وصّل نت وحاول تاني"
+        return
+      }
+      modelError = ""
+      fastDownloading = true
+      scope.launch {
+        val ok = runCatching {
+          kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            EnsembleQuranAsr.downloadFast(fastContext) { pct -> fastProgress = pct }
+          }
+        }.getOrDefault(false)
+        fastDownloaded = EnsembleQuranAsr.fastDownloaded(fastContext)
+        fastDownloading = false
+        if (ok && fastDownloaded) {
+          chooseEngine(3)
+        } else if (!ok) {
+          modelError = "معرفناش ننزّل محرك رقم ٣، حاول تاني والجزئي محفوظ للاستئناف"
+        }
+      }
+    }
     GlassCard(Modifier.fillMaxWidth()) {
       Column(Modifier.padding(16.dp)) {
         listOf(
-          "lite" to ("النموذج الخفيف المضمون" to "مضمّن جوه التطبيق وافتراضي، أخف على الموبايلات الضعيفة"),
-          "full" to ("النموذج الكامل الاختياري" to "تنزيل حوالي ٦٥ ميجا، ويتحقق منه قبل ما يشتغل"),
-          "asr" to ("البديل الاحتياطي" to "تعرف أندرويد على الكلام على الجهاز نفسه، بيشتغل لوحده لو الأساسي وقع، والقبول من النتيجة النهائية بس"),
-        ).forEach { (tier, texts) ->
-          val selected = modelChoice == tier
+          Triple(1, "محرك رقم ١", "الافتراضي"),
+          Triple(2, "محرك رقم ٢", "تنزيل حوالي ٦٥ ميجا"),
+          Triple(3, "محرك رقم ٣", "تنزيل حوالي ٨٨ ميجا"),
+          Triple(4, "محرك رقم ٤", "مساعد Gemini بمفتاحك، اختياري"),
+        ).forEach { (choice, title, subtitle) ->
+          val selected = engineChoice == choice
           Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
               .background(
@@ -2060,10 +2558,14 @@ fun SettingsScreen(state: AppState) {
                 RoundedCornerShape(14.dp),
               )
               .clickable(enabled = !modelBusy) {
-                if (tier == "full" && !fullDownloaded) {
-                  modelError = "نزّل النموذج الكامل الأول من الزرار اللي تحت"
-                } else {
-                  chooseModel(tier)
+                when {
+                  choice == 2 && !fullDownloaded ->
+                    modelError = "نزّل محرك رقم ٢ الأول من الزرار اللي تحت"
+                  choice == 3 && !fastDownloaded ->
+                    modelError = "نزّل محرك رقم ٣ الأول من الزرار اللي تحت"
+                  choice == 4 && !geminiHasKey ->
+                    modelError = "حط مفتاح Gemini بتاعك الأول من الخانة اللي تحت"
+                  else -> chooseEngine(choice)
                 }
               }
               .padding(horizontal = 12.dp, vertical = 11.dp),
@@ -2077,9 +2579,9 @@ fun SettingsScreen(state: AppState) {
             )
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-              Text(texts.first, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+              Text(title, fontWeight = FontWeight.Bold, fontSize = 15.sp)
               Text(
-                texts.second,
+                subtitle,
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 lineHeight = 18.sp,
@@ -2093,7 +2595,6 @@ fun SettingsScreen(state: AppState) {
           Spacer(Modifier.height(8.dp))
         }
         if (fullDownloading || fullProgress in 1..99) {
-          Spacer(Modifier.height(4.dp))
           Box(
             Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(50))
               .background(MaterialTheme.colorScheme.surfaceVariant)
@@ -2106,13 +2607,29 @@ fun SettingsScreen(state: AppState) {
             )
           }
           Text(
-            "تنزيل النموذج الكامل: ${fmt(fullProgress)}٪ من حوالي ٦٥ ميجا",
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(top = 6.dp),
+            "تنزيل محرك رقم ٢: ${fmt(fullProgress)}٪ من حوالي ٦٥ ميجا",
+            fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 6.dp, bottom = 6.dp),
           )
         }
-        Spacer(Modifier.height(6.dp))
+        if (fastDownloading || fastProgress in 1..99) {
+          Box(
+            Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(50))
+              .background(MaterialTheme.colorScheme.surfaceVariant)
+          ) {
+            Box(
+              Modifier.fillMaxWidth((fastProgress / 100f).coerceIn(0.02f, 1f))
+                .height(12.dp).clip(RoundedCornerShape(50))
+                .background(Brush.horizontalGradient(
+                  listOf(Color(0xFF0B7A67), Color(0xFFF3D27A))))
+            )
+          }
+          Text(
+            "تنزيل محرك رقم ٣: ${fmt(fastProgress)}٪ من حوالي ٨٨ ميجا",
+            fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 6.dp, bottom = 6.dp),
+          )
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
           Button(
             onClick = {
@@ -2121,11 +2638,8 @@ fun SettingsScreen(state: AppState) {
                   downloadJob?.cancel()
                   fullDownloading = false
                 }
-                fullDownloaded -> Unit
-                // تحذير باقة (1.0.69): بيانات موبايل أو شبكة محسوبة
-                // تسأل نعم/لا الأول، وواي فاي عادية تنزّل مباشرة.
-                state.netKind() == NetKind.METERED ->
-                  confirmMeteredDownload = true
+                fullDownloaded -> chooseEngine(2)
+                state.netKind() == NetKind.METERED -> confirmMeteredDownload = 2
                 state.netKind() == NetKind.OFFLINE ->
                   modelError = "مفيش نت دلوقتي، وصّل نت وحاول تاني"
                 else -> startFullDownload()
@@ -2137,10 +2651,10 @@ fun SettingsScreen(state: AppState) {
           ) {
             Text(
               when {
-                fullDownloading -> "أوقف التنزيل"
-                fullDownloaded -> "النموذج الكامل منزّل"
-                state.tilawa.fullPartBytes > 0 -> "كمّل تنزيل الكامل"
-                else -> "نزّل النموذج الكامل"
+                fullDownloading -> "أوقف تنزيل ٢"
+                fullDownloaded -> "محرك رقم ٢ منزّل"
+                state.tilawa.fullPartBytes > 0 -> "كمّل تنزيل ٢"
+                else -> "نزّل محرك رقم ٢"
               },
               fontWeight = FontWeight.Bold,
             )
@@ -2150,7 +2664,7 @@ fun SettingsScreen(state: AppState) {
               onClick = {
                 scope.launch {
                   state.tilawa.deleteFullModel()
-                  modelChoice = state.tilawa.modelChoice
+                  engineChoice = state.tilawa.engineChoice
                   fullDownloaded = false
                   fullProgress = 0
                 }
@@ -2158,10 +2672,182 @@ fun SettingsScreen(state: AppState) {
               enabled = !modelBusy && !fullDownloading,
               modifier = Modifier.height(50.dp),
               shape = RoundedCornerShape(14.dp),
-            ) {
-              Text("احذفه", fontWeight = FontWeight.Bold)
-            }
+            ) { Text("احذف ٢", fontWeight = FontWeight.Bold) }
           }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          Button(
+            onClick = {
+              when {
+                fastDownloading -> Unit
+                fastDownloaded -> chooseEngine(3)
+                state.netKind() == NetKind.METERED -> confirmMeteredDownload = 3
+                state.netKind() == NetKind.OFFLINE ->
+                  modelError = "مفيش نت دلوقتي، وصّل نت وحاول تاني"
+                else -> startFastDownload()
+              }
+            },
+            enabled = !modelBusy && !fastDownloading,
+            modifier = Modifier.weight(1f).height(50.dp),
+            shape = RoundedCornerShape(14.dp),
+          ) {
+            Text(
+              when {
+                fastDownloading -> "بينزّل ٣…"
+                fastDownloaded -> "محرك رقم ٣ منزّل"
+                EnsembleQuranAsr.fastPartBytes(fastContext) > 0 -> "كمّل تنزيل ٣"
+                else -> "نزّل محرك رقم ٣"
+              },
+              fontWeight = FontWeight.Bold,
+            )
+          }
+          if (fastDownloaded || EnsembleQuranAsr.fastPartBytes(fastContext) > 0) {
+            OutlinedButton(
+              onClick = {
+                scope.launch {
+                  if (engineChoice == 3) {
+                    runCatching { state.tilawa.setEngineChoice(1) }
+                    engineChoice = state.tilawa.engineChoice
+                  }
+                  EnsembleQuranAsr.deleteFast(fastContext)
+                  fastDownloaded = false
+                  fastProgress = 0
+                }
+              },
+              enabled = !modelBusy && !fastDownloading,
+              modifier = Modifier.height(50.dp),
+              shape = RoundedCornerShape(14.dp),
+            ) { Text("احذف ٣", fontWeight = FontWeight.Bold) }
+          }
+        }
+
+        // محرك رقم ٤: مساعد Gemini اختياري بمفتاح المستخدم.
+        // الشرح والخطوات هنا عشان المستخدم يجيب مفتاحه بنفسه،
+        // والمفتاح يتحفظ مشفرًا على الجهاز بس.
+        Spacer(Modifier.height(14.dp))
+        Text(
+          "مفتاح Gemini لمحرك رقم ٤",
+          fontWeight = FontWeight.Bold, fontSize = 15.sp,
+        )
+        Text(
+          "ده اختياري خالص، ومحرك رقم ١ هو الافتراضي زي ما هو. " +
+            "لو شغّلت محرك رقم ٤ صوتك وقت القراءة هيروح لجوجل " +
+            "مباشرة بمفتاحك انت، وGemini مساعد بس: ما بيعدّيش " +
+            "كلمة لوحده، لازم المحرك المحلي يأكدها الأول. " +
+            "مفتاحك بيتحفظ مشفرًا على جهازك بس، ومش بيتبعت لينا " +
+            "ولا بيظهر بعد ما تحفظه. الاستخدام على حسابك عند " +
+            "جوجل وله حدود مجانية، وبعدها ممكن يحتاج تفعيل دفع " +
+            "عندهم لو عديت الحد.",
+          fontSize = 13.sp,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          lineHeight = 20.sp,
+          modifier = Modifier.padding(top = 6.dp),
+        )
+        Text(
+          "تجيب المفتاح ازاي؟\n" +
+            "١- دوس زرار «افتح صفحة المفتاح» وسجّل دخول بحساب جوجل.\n" +
+            "٢- وافق على الشروط؛ لو حسابك جديد جوجل هيعملك مشروع ومفتاح لوحده.\n" +
+            "٣- لو عندك مشروع قديم: Dashboard ثم Projects ثم Import projects، وبعدين API Keys ثم Create API key.\n" +
+            "٤- انسخ المفتاح والصقه هنا ودوس «احفظ وفعّل محرك رقم ٤».",
+          fontSize = 13.sp,
+          lineHeight = 20.sp,
+          modifier = Modifier.padding(top = 8.dp),
+        )
+        Spacer(Modifier.height(10.dp))
+        OutlinedButton(
+          onClick = {
+            runCatching {
+              fastContext.startActivity(
+                Intent(
+                  Intent.ACTION_VIEW,
+                  Uri.parse("https://aistudio.google.com/apikey"),
+                ),
+              )
+            }.onFailure {
+              geminiMsg = "معرفناش نفتح الصفحة، افتح aistudio.google.com/apikey من المتصفح"
+            }
+          },
+          modifier = Modifier.fillMaxWidth().height(50.dp),
+          shape = RoundedCornerShape(14.dp),
+        ) { Text("افتح صفحة المفتاح", fontWeight = FontWeight.Bold) }
+        if (geminiHasKey) {
+          Text(
+            "المفتاح محفوظ على جهازك.",
+            fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(top = 10.dp),
+          )
+          Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Button(
+              onClick = { chooseEngine(4) },
+              enabled = !modelBusy && engineChoice != 4,
+              modifier = Modifier.weight(1f).height(50.dp),
+              shape = RoundedCornerShape(14.dp),
+            ) {
+              Text(
+                if (engineChoice == 4) "محرك رقم ٤ شغال" else "فعّل محرك رقم ٤",
+                fontWeight = FontWeight.Bold,
+              )
+            }
+            OutlinedButton(
+              onClick = {
+                state.tilawa.clearGeminiKey()
+                geminiHasKey = false
+                geminiKeyInput = ""
+                engineChoice = state.tilawa.engineChoice
+                geminiMsg = "المفتاح اتمسح من جهازك، ورجعنا لمحرك رقم ١"
+              },
+              enabled = !modelBusy,
+              modifier = Modifier.height(50.dp),
+              shape = RoundedCornerShape(14.dp),
+            ) { Text("احذف المفتاح", fontWeight = FontWeight.Bold) }
+          }
+        } else {
+          OutlinedTextField(
+            value = geminiKeyInput,
+            onValueChange = { geminiKeyInput = it.trim() },
+            label = { Text("الصق مفتاح Gemini هنا") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+            shape = RoundedCornerShape(14.dp),
+          )
+          Button(
+            onClick = {
+              if (state.tilawa.saveGeminiKey(geminiKeyInput)) {
+                geminiHasKey = true
+                geminiKeyInput = ""
+                geminiMsg = "المفتاح اتحفظ على جهازك"
+                chooseEngine(4)
+              } else {
+                geminiMsg = "المفتاح شكله مش مظبوط، انسخه كامل من صفحة جوجل والصقه تاني"
+              }
+            },
+            enabled = !modelBusy && geminiKeyInput.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().height(50.dp)
+              .padding(top = 10.dp),
+            shape = RoundedCornerShape(14.dp),
+          ) { Text("احفظ وفعّل محرك رقم ٤", fontWeight = FontWeight.Bold) }
+        }
+        if (geminiMsg.isNotBlank()) {
+          Text(
+            geminiMsg,
+            fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(top = 8.dp),
+          )
+        }
+        if (state.tilawa.geminiLastError.isNotBlank()) {
+          Text(
+            state.tilawa.geminiLastError,
+            fontSize = 13.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 6.dp),
+          )
         }
         if (modelBusy) {
           Text(
@@ -2181,10 +2867,11 @@ fun SettingsScreen(state: AppState) {
           )
         }
         Text(
-          "المحرك الشغال دلوقتي: " + when (state.tilawa.engineName) {
-            "full" -> "النموذج الكامل"
-            "asr" -> "البديل الاحتياطي"
-            else -> "النموذج الخفيف المضمون"
+          "المحرك الشغال دلوقتي: محرك رقم " + when (engineChoice) {
+            2 -> "٢"
+            3 -> "٣"
+            4 -> "٤"
+            else -> "١"
           },
           fontSize = 12.sp,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2192,32 +2879,37 @@ fun SettingsScreen(state: AppState) {
         )
       }
     }
-    if (confirmMeteredDownload) {
-      val remainingMb =
+    if (confirmMeteredDownload != 0) {
+      val choice = confirmMeteredDownload
+      val remainingMb = if (choice == 2) {
         ((state.tilawa.fullRemainingBytes + 1_048_575L) / 1_048_576L)
           .coerceAtLeast(1L)
+      } else {
+        88L
+      }
       AlertDialog(
-        onDismissRequest = { confirmMeteredDownload = false },
+        onDismissRequest = { confirmMeteredDownload = 0 },
         title = { Text("تنزيل على بيانات الموبايل؟") },
         text = {
           Text(
             "انت شغال دلوقتي ببيانات موبايل أو شبكة محسوبة " +
-              "بالاستهلاك. اللي فاضل تنزيله من النموذج الكامل " +
-              "حوالي ${fmt(remainingMb)} ميجا وهيتخصم من باقتك. " +
-              "النموذج الخفيف شغال أصلًا من غير التنزيل ده. " +
+              "بالاستهلاك. اللي فاضل تنزيله من محرك رقم " +
+              (if (choice == 2) "٢" else "٣") +
+              " حوالي ${fmt(remainingMb)} ميجا وهيتخصم من باقتك. " +
+              "محرك رقم ١ شغال أصلًا من غير التنزيل ده. " +
               "تكمل ولا تستنى واي فاي؟"
           )
         },
         confirmButton = {
           TextButton(onClick = {
-            confirmMeteredDownload = false
-            startFullDownload()
+            confirmMeteredDownload = 0
+            if (choice == 2) startFullDownload() else startFastDownload()
           }) {
             Text("نعم، نزّل دلوقتي", fontWeight = FontWeight.Bold)
           }
         },
         dismissButton = {
-          TextButton(onClick = { confirmMeteredDownload = false }) {
+          TextButton(onClick = { confirmMeteredDownload = 0 }) {
             Text("لا، هستنى واي فاي")
           }
         },
@@ -2267,6 +2959,41 @@ fun SettingsScreen(state: AppState) {
             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Text("‹", fontSize = 26.sp, color = Color(0xFF25D366),
+          fontWeight = FontWeight.Bold)
+      }
+    }
+
+    Spacer(Modifier.height(16.dp))
+    // مشاركة التطبيق (أحمد 2026-12-28): ضغطة واحدة تنسخ رسالة المشاركة
+    // في الكليبورد تلقائيًا وتفتح صفحة التحميل على طول.
+    GlassCard(Modifier.fillMaxWidth().clickable {
+      val shareText = "ده تطبيق لي قراءة القرآن 🌺 وكل ما تقراء هتاخد فلوس 🤑 تشجيع ليك علشان تقراء فقط 🤲\n" +
+        "ده رابط التحميل 👇\nhttps://your-server.example.com"
+      runCatching {
+        val cm = supportContext.getSystemService(Context.CLIPBOARD_SERVICE)
+          as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText("مشاركة إقرأ", shareText))
+      }
+      runCatching {
+        supportContext.startActivity(Intent(Intent.ACTION_VIEW,
+          Uri.parse("https://your-server.example.com")))
+      }
+    }) {
+      Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+          Modifier.size(48.dp).clip(CircleShape).background(Color(0xFF16A34A)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(Icons.Rounded.Share, contentDescription = "مشاركة التطبيق",
+            tint = Color.White, modifier = Modifier.size(28.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+          Text("مشاركة التطبيق", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+          Text("دوس هنا وهيتنسخ رابط التحميل وتتفتح صفحة التحميل",
+            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text("‹", fontSize = 26.sp, color = Color(0xFF16A34A),
           fontWeight = FontWeight.Bold)
       }
     }

@@ -154,49 +154,16 @@ private fun preparePageLocked(context: Context, pageNo: Int): QvpPage? {
 private fun qvpColor(color: Color): Int = QvpColor.rgba(color.toArgb())
 
 /**
- * طلب أحمد النهائي 1.0.22: الشرطة الزيادة (الألف الخنجرية omitted_alif)
- * وأشباهها الصغيرة اللي بتظهر كشرطة (واو/ياء/نون صغيرة) تتشال من
- * العرض خالص في كل حتة. إخفاء بصري فقط: نص الآيات وعدّ الحروف
- * والجواهر والبوابة والتجويد كما هي. بنخفي وبنلوّن شفاف بطبقة عالية
- * معًا، وبنعيد التثبيت بعد أي clearStyles/reveal/تلوين، لأن مسح
- * الأنماط كان بيرجعها (اتحقق بمحرك الويب: clearStyles يعيد alpha).
+ * مطابقة مصحف المدينة حرفيًا في الاحتياطي الفيكتور أيضًا:
+ * لا إخفاء للألف الخنجرية أو الحروف الصغيرة أو الصفر الصامت.
  */
-private val HIDDEN_MARKS = listOf(
-    "omitted_alif", "small_waw", "small_yaa", "small_noon",
-    // 1.0.24: الصفر الصغير فوق الحرف الذي لا يُلفظ (النقطة السودا)
-    "small_high_rounded_zero", "small_high_upright_rectangular_zero",
-    "rounded_zero", "upright_rectangular_zero", "silent_zero",
-)
-
 private fun hideExtraStrokes(p: QvpPage) {
-    for (mark in HIDDEN_MARKS) {
-        runCatching { p.hide(Selector.mark(mark)) }
-        runCatching { p.style(Selector.mark(mark), 0, 0, 99) }
-    }
-}
-
-/** ألوان تجويد بمفتاح صورة المصحف المرجعية */
-private fun tjColor(code: Char?): Int? = when (code) {
-    'm' -> qvpColor(Color(0xFFC2189B))
-    'o' -> qvpColor(Color(0xFFEC1C7C))
-    'p' -> qvpColor(Color(0xFFF57C00))
-    'n' -> qvpColor(Color(0xFFDD9A00))
-    'f', 'c', 'g', 'a', 'i' -> qvpColor(Color(0xFF1A9E4B))
-    'u', 'w', 'd', 'b', 'h', 's', 'l' -> qvpColor(Color(0xFFA8A8A8))
-    'q' -> qvpColor(Color(0xFF1E9BE0))
-    else -> null
+    // مقصودًا بلا أي إخفاء؛ الاسم باقٍ لمواضع الاستدعاء القديمة.
 }
 
 
 private val AllahRedArgb = qvpColor(Color(0xFFC62828))
 
-private fun isAllahWord(word: String): Boolean {
-    val bare = word.filter { it in '\u0621'..'\u064A' || it == '\u0671' }
-        .replace('\u0671', '\u0627')
-    return bare in setOf(
-        "الله", "لله", "بالله", "والله", "فالله", "تالله", "اللهم", "فلله", "ولله",
-    )
-}
 
 private fun normBase(c: Char): Char = when (c) {
     '\u0671', '\u0622', '\u0623', '\u0625' -> '\u0627'
@@ -247,7 +214,7 @@ fun MushafEnginePage(
         }
         runCatching {
             p.setDefaultColor(
-                qvpColor(if (mushafDark) Color.White else Color(0xFF17150F)))
+                qvpColor(if (mushafDark) Color.White else Color.Black))
         }
         val idx = engineIndex(p)
         if (idx < 0) return
@@ -292,37 +259,13 @@ fun MushafEnginePage(
                 val handles = mutableListOf<Int>()
                 appliedTajweed[key] = handles
                 val plainWord = plain.getOrNull(offset + w - 1) ?: ""
-                if (isAllahWord(plainWord)) {
+                if (isDivineWord(plainWord, plain.getOrNull(offset + w - 2), plain.getOrNull(offset + w), plain.getOrNull(offset + w + 1), s, a, offset + w - 1)) {
                     runCatching {
                         handles.add(p.style(Selector.word(wi), if (mushafDark) qvpColor(Color(0xFFFF5252)) else AllahRedArgb, 0, 0))
                     }
                     continue
                 }
-                val segLetters = mutableListOf<Pair<Char, Char?>>()
-                for ((text, code) in taj[w - 1]) {
-                    for (c in text) if (isBaseLetter(c)) segLetters.add(c to code)
-                }
-                val engineLetters = runCatching { p.letters(wi) }.getOrNull()
-                    ?: continue
-                if (engineLetters.size != segLetters.size) continue
-                val aligned = engineLetters.indices.all { i ->
-                    val ec = engineLetters[i].text.firstOrNull { isBaseLetter(it) }
-                    ec != null && normBase(ec) == normBase(segLetters[i].first)
-                }
-                if (!aligned) continue
-                if (mushafDark) continue
-                segLetters.forEachIndexed { i, (_, code) ->
-                    tjColor(code)?.let { color ->
-                        runCatching {
-                            handles.add(
-                                p.style(
-                                    Selector.letter(wi, i, QvpLetterPart.BODY_AND_DOTS),
-                                    color, 0, 0,
-                                )
-                            )
-                        }
-                    }
-                }
+                // النص كله بالحبر الأساسي، والاستثناء الوحيد لفظ الجلالة
             }
         }
         if (!listening) {
@@ -337,7 +280,7 @@ fun MushafEnginePage(
             // تغيير حبرها فألوان تجويدها ولفظ الجلالة يفضلوا ظاهرين
             val style = QvpHighlightStyle(
                 mode = HighlightMode.BAND,
-                ink = qvpColor(if (mushafDark) Color.White else Color(0xFF17150F)),
+                ink = qvpColor(if (mushafDark) Color.White else Color.Black),
                 band = qvpColor(if (mushafDark) Color(0x55DCBD76) else Color(0x33DCBD76)),
             )
             val h = highlightHandle
@@ -377,7 +320,7 @@ fun MushafEnginePage(
             strokesHiddenFor = loaded
             loaded.clearHighlights()
             loaded.setDefaultColor(
-                qvpColor(if (mushafDark) Color.White else Color(0xFF17150F)))
+                qvpColor(if (mushafDark) Color.White else Color.Black))
         }
         if (loaded != null) {
             runCatching { view?.page = loaded }
@@ -388,7 +331,7 @@ fun MushafEnginePage(
                 // داكن المصحف: اللي جاي أبيض واضح واللي اتقال رمادي باهت
                 loaded.revealStart(
                     maxOf(1, idx), false,
-                    qvpColor(if (mushafDark) Color.White else Color(0xFF17150F)),
+                    qvpColor(if (mushafDark) Color.White else Color.Black),
                     qvpColor(if (mushafDark) Color(0xFF9CA3AF) else Color(0xFFB3A88F)),
                     true, 0,
                 )
