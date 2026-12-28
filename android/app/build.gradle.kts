@@ -20,8 +20,8 @@ android {
         applicationId = "com.iqra.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 72
-        versionName = "1.0.72"
+        versionCode = 74
+        versionName = "1.0.74"
         // 32 و64 في نفس التطبيق (أحمد 1.0.61): التليفون يختار اللي
         // تناسبه وقت التثبيت، وأندرويد 7 وطالع زي ما هو
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
@@ -78,11 +78,20 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("dev.tilawa:tilawa-android:2.5.1")
+    // نفس ONNX Runtime اللي جاي مع Tilawa، لنموذجي القرآن الإضافيين
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
     // Quran Engine (quran.ws, MIT): صفحة مصحف مدنية 15 سطرًا فيكتور
     // مطابقة للمطبوع، إبهات/تظليل كلمة وحرف. بيانات الصفحات من CDN
     // quran.ws بشروط مصدرها (مجمع الملك فهد) وتُكاش على الجهاز.
     implementation("ws.quran:qvp-android:0.11.0")
     implementation("androidx.credentials:credentials:1.3.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.3.0")
+    // بديل دخول جوجل القديم لما مزوّد Credential Manager مش متاح على الجهاز:
+    // كلاساته جاية أصلًا تبعيًا مع مكتبات الدخول، وcompileOnly عشان ما
+    // نسحبش تبعيات fragment/loader مش موجودة في المستودع المحلي
+    compileOnly("com.google.android.gms:play-services-auth:21.1.1") { isTransitive = false }
+    compileOnly("com.google.android.gms:play-services-base:18.3.0") { isTransitive = false }
+    compileOnly("com.google.android.gms:play-services-basement:18.3.0") { isTransitive = false }
+    compileOnly("com.google.android.gms:play-services-tasks:18.1.0") { isTransitive = false }
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
 }

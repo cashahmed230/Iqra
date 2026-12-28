@@ -12,3 +12,7 @@
   IBM Plex Arabic) — أغلبها SIL OFL، راجع ترخيص كل خط قبل إعادة التوزيع التجاري.
 - مكتبات AndroidX/Compose/Kotlin بترخيص Apache 2.0.
 - تفاصيل أكتر في `assets/SOURCES.md` وملفات `RESEARCH-*.md`.
+- نماذج quran-asr tiny/small (Abdou) أوزانها MIT ومضمّنة في
+  `android/app/src/main/assets/quran-asr/` مع ترخيصها هناك.
+- محرك Gemini الاختياري (رقم 4) بيشتغل بمفتاح المستخدم نفسه من Google AI
+  Studio، والمفتاح بيتحفظ مشفرًا على جهازه بس.
