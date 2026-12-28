@@ -1013,5 +1013,53 @@
   "parts": [
    "screenshots/web-1.0.8-reading.png.b64"
   ]
+ },
+ {
+  "path": "android/app/src/main/assets/quran-asr/tiny.int8.onnx",
+  "size": 18850806,
+  "sha256": "58de6db034bb4f6516b3bc1c68e7a0ac4e77abffe603a550ee87b39dcd0c7ac6",
+  "parts": [
+   "android/app/src/main/assets/quran-asr/tiny.int8.onnx.b64.part01",
+   "android/app/src/main/assets/quran-asr/tiny.int8.onnx.b64.part02",
+   "android/app/src/main/assets/quran-asr/tiny.int8.onnx.b64.part03",
+   "android/app/src/main/assets/quran-asr/tiny.int8.onnx.b64.part04",
+   "android/app/src/main/assets/quran-asr/tiny.int8.onnx.b64.part05",
+   "android/app/src/main/assets/quran-asr/tiny.int8.onnx.b64.part06",
+   "android/app/src/main/assets/quran-asr/tiny.int8.onnx.b64.part07",
+   "android/app/src/main/assets/quran-asr/tiny.int8.onnx.b64.part08",
+   "android/app/src/main/assets/quran-asr/tiny.int8.onnx.b64.part09",
+   "android/app/src/main/assets/quran-asr/tiny.int8.onnx.b64.part10",
+   "android/app/src/main/assets/quran-asr/tiny.int8.onnx.b64.part11",
+   "android/app/src/main/assets/quran-asr/tiny.int8.onnx.b64.part12"
+  ]
+ },
+ {
+  "path": "android/app/src/main/assets/quran-asr/small.int8.onnx",
+  "size": 36081762,
+  "sha256": "88f9df290d57b8890275d79187b77515aeeb12626a42bc76cbd0f8bfcaff00f0",
+  "parts": [
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part01",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part02",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part03",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part04",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part05",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part06",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part07",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part08",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part09",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part10",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part11",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part12",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part13",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part14",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part15",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part16",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part17",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part18",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part19",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part20",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part21",
+   "android/app/src/main/assets/quran-asr/small.int8.onnx.b64.part22"
+  ]
  }
 ]
